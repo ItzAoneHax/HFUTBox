@@ -1,0 +1,673 @@
+"""工大盒子 - 本地开发服务器
+静态文件服务 + 慧新易校接口转发(/hx_proxy) + webvpn 信息门户转发(/webvpn_proxy)
+（规避浏览器跨域限制；webvpn 上游为 HTTPS，会话 cookie 在服务端 jar 落盘）"""
+import base64
+import hashlib
+import http.cookiejar
+import http.server
+import secrets
+import socket
+import threading
+import time
+import urllib.request
+import urllib.error
+import os
+import ssl
+import sys
+import json
+
+PORT = 8734
+ROOT = os.path.dirname(os.path.abspath(__file__))
+# 仅允许转发到该校服务器，防止被滥用为任意代理
+UPSTREAM = 'http://121.251.19.62/'
+ALLOWED_PREFIXES = ('berserker-', 'charge/', 'blade-pay/')
+# 智慧笑联（洗衣机运营方）API 转发：HTTPS + JSON + accessToken 头
+XL_UPSTREAM = 'https://mapi.xiaolianhb.com'
+XL_ALLOWED_PREFIXES = ('/mp/', '/stu/', '/net/', '/c/')
+# 雨课堂官方节点及附件上传白名单
+YKT_SERVERS = {
+    'yuketang': 'www.yuketang.cn',
+    'changjiang': 'changjiang.yuketang.cn',
+    'pro': 'pro.yuketang.cn',
+    'huanghe': 'huanghe.yuketang.cn',
+}
+YKT_UPLOAD_HOSTS = {
+    'upload.qiniup.com', 'up.qiniup.com',
+    'up-z0.qiniup.com', 'up-z1.qiniup.com', 'up-z2.qiniup.com',
+}
+_YKT_WS_TICKETS = {}
+_YKT_WS_LOCK = threading.Lock()
+# webvpn：信息门户（课程表/教务/图书馆/学工），路径必须以 / 开头（站内绝对路径）
+WEBVPN_UPSTREAM = 'https://webvpn.hfut.edu.cn'
+WEBVPN_JAR = os.path.join(ROOT, '.webvpn_cookies.json')
+# CAS 经 webvpn 的改写前缀（/http/ 方案，验证码恒强制）
+WEBVPN_CAS = '/http/77726476706e69737468656265737421f3f652d22f367d44300d8db9d6562d/cas'
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """webvpn 的 SSO 链必须手动逐跳（跟随 3xx 携带新增 cookie）；
+    redirect_request 返回 None 时 urllib 以 HTTPError 抛出 30x 响应"""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+class WebVpnSession:
+    """webvpn 会话：cookie jar 落盘 + 手动逐跳请求 + CAS 登录（经改写路径，明文密码）"""
+    def __init__(self):
+        self.jar = http.cookiejar.CookieJar()
+        self.execution = None
+        self.opener = urllib.request.build_opener(
+            _NoRedirect,
+            urllib.request.HTTPCookieProcessor(self.jar),
+            urllib.request.HTTPSHandler(context=ssl._create_unverified_context()))
+        self._jar_mtime = 0
+        self._load()
+
+    # ---------- cookie 持久化 ----------
+    def _load(self):
+        try:
+            self._jar_mtime = os.path.getmtime(WEBVPN_JAR)
+        except OSError:
+            self._jar_mtime = 0
+        try:
+            with open(WEBVPN_JAR, encoding='utf-8') as f:
+                d = json.load(f)
+            self.jar = http.cookiejar.CookieJar()
+            for c in d.get('cookies', []):
+                self.jar.set_cookie(http.cookiejar.Cookie(
+                    0, c['name'], c['value'], None, False,
+                    c.get('domain') or 'webvpn.hfut.edu.cn', True, False,
+                    c.get('path') or '/', True, False, None, True, None, {}, {}))
+            self.execution = d.get('execution')
+            # 换用新 jar：整只重建 opener（不可摘换 handler，注册表会失衡）
+            self.opener = urllib.request.build_opener(
+                _NoRedirect,
+                urllib.request.HTTPCookieProcessor(self.jar),
+                urllib.request.HTTPSHandler(context=ssl._create_unverified_context()))
+        except Exception:
+            pass
+
+    def _maybe_reload(self):
+        """外部(如 tools/webvpn_login.py 探针)更新了 jar 文件时自动换用新会话"""
+        try:
+            if os.path.getmtime(WEBVPN_JAR) != self._jar_mtime:
+                self._load()
+        except OSError:
+            pass
+
+    def _save(self):
+        try:
+            d = {'cookies': [{'name': c.name, 'value': c.value,
+                              'domain': c.domain, 'path': c.path} for c in self.jar],
+                 'execution': self.execution, 'saved': __import__('time').strftime('%F %T')}
+            with open(WEBVPN_JAR, 'w', encoding='utf-8') as f:
+                json.dump(d, f, ensure_ascii=False, indent=1)
+        except Exception:
+            pass
+
+    # ---------- 请求 ----------
+    def _raw(self, path, method='GET', data=None, headers=None):
+        """单跳请求；返回 (status, headers, body_bytes)。路径为 webvpn 站内绝对路径"""
+        url = path if path.startswith('http') else WEBVPN_UPSTREAM + path
+        req = urllib.request.Request(url, data=data, method=method)
+        req.add_header('User-Agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
+                        'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36')
+        for k, v in (headers or {}).items():
+            if k.lower() != 'content-length':
+                req.add_header(k, v)
+        try:
+            with self.opener.open(req, timeout=40) as resp:
+                return resp.status, resp.headers, resp.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.headers, e.read()
+
+    @staticmethod
+    def _abs(loc):
+        return loc if loc.startswith('http') else WEBVPN_UPSTREAM + loc
+
+    def follow(self, path, max_hops=10):
+        """手动逐跳 GET，返回最终 (status, final_url, headers, body)"""
+        self._maybe_reload()
+        url = path
+        for _ in range(max_hops):
+            status, headers, body = self._raw(url)
+            self._save()
+            loc = headers.get('Location') if headers else None
+            if status in (301, 302, 303, 307) and loc:
+                url = self._abs(loc)
+                continue
+            return status, url, headers, body
+        return status, url, headers, body
+
+    def request(self, path, method='GET', form=None, body=None, headers=None,
+                binary=False, max_hops=10):
+        """通用请求（POST 首跳后仍逐跳跟随）。返回客户端响应 dict"""
+        if method != 'GET':
+            self._maybe_reload()
+        data = None
+        h = dict(headers or {})
+        if form is not None:
+            data = '&'.join(f'{k}={urllib.parse.quote(str(v), safe="")}'
+                            for k, v in form.items()).encode()
+            h.setdefault('Content-Type', 'application/x-www-form-urlencoded')
+        elif body is not None:
+            data = body.encode() if isinstance(body, str) else body
+            h.setdefault('Content-Type', 'application/json')
+        if method == 'GET':
+            status, url, hh, raw = self.follow(path, max_hops)
+        else:
+            status, hh, raw = self._raw(path, method, data, h)
+            self._save()
+            url = path
+            loc = hh.get('Location') if hh else None
+            if status in (301, 302, 303, 307) and loc and max_hops > 0:
+                status, url, hh, raw = self.follow(self._abs(loc), max_hops)
+        out = {'status': status, 'url': url}
+        if binary:
+            out['b64'] = base64.b64encode(raw).decode()
+        else:
+            out['body'] = self._decode(raw, hh)
+        return out
+
+    @staticmethod
+    def _decode(raw, headers=None):
+        charset = ''
+        if headers is not None:
+            charset = (headers.get('Content-Type') or '').lower()
+        for enc in ('utf-8', 'gbk'):
+            try:
+                return raw.decode(enc)
+            except UnicodeDecodeError:
+                continue
+        if 'gbk' in charset or 'gb2312' in charset:
+            return raw.decode('gbk', 'replace')
+        return raw.decode('utf-8', 'replace')
+
+    # ---------- CAS 登录（改写路径下密码明文，验证码恒强制） ----------
+    def captcha(self):
+        """重新走一遍 CAS 流程取验证码：返回 {execution, captcha(b64)}；
+        ddddocr 可用时附带 ocr 字段（自动识别结果，前端据此免弹窗直接提交）"""
+        # 过期的 wengine ticket 会让 CAS 登录 POST 变成 302 回环（无错误页），
+        # 清掉它使失败形态统一为 401+错误文案，前端重试逻辑才有稳定判据
+        try:
+            for c in list(self.jar):
+                if c.name.startswith('wengine_vpn_ticket'):
+                    self.jar.clear(c.domain, c.path, c.name)
+        except Exception:
+            pass
+        status, hh, raw = self._raw('/login?cas_login=true')
+        loc = hh.get('Location') if hh else None
+        if status in (301, 302, 303, 307) and loc:
+            status, url, hh, raw = self.follow(self._abs(loc), 3)   # follow 返回 4 元组
+        m = None
+        try:
+            m = __import__('re').search(r'name="execution"\s+value="([^"]*)"', raw.decode('utf-8', 'replace'))
+        except Exception:
+            pass
+        self.execution = m.group(1) if m else 'e1s1'
+        self._raw(WEBVPN_CAS + '/checkInitParams')
+        ts = int(__import__('time').time() * 1000)
+        status, hh, raw = self._raw(WEBVPN_CAS + '/vercode?time=' + str(ts))
+        self._save()
+        if status != 200:
+            return {'error': '验证码获取失败(%d)' % status}
+        out = {'execution': self.execution, 'captcha': base64.b64encode(raw).decode()}
+        ocr = _captcha_ocr(raw)
+        if ocr:
+            out['ocr'] = ocr
+        return out
+
+    def login(self, username, password, execution, capcha):
+        """CAS 登录并跟随 ticket 链建立 webvpn 会话；返回 {ok} 或 {ok:False,error}"""
+        form = {'username': username, 'password': password,
+                'execution': execution or self.execution or 'e1s1',
+                '_eventId': 'submit', 'capcha': capcha}
+        status, hh, raw = self._raw(WEBVPN_CAS + '/login', 'POST', self._form_encode(form),
+                                    {'Content-Type': 'application/x-www-form-urlencoded'})
+        loc = hh.get('Location') if hh else None
+        if status != 302 or not loc or 'ticket=' not in loc:
+            text = raw.decode('utf-8', 'replace')
+            import re as _re
+            m = _re.search(r'(冻结|锁定|用户名或密码错误|验证码错误|密码错误|认证失败|capcha[^<]{0,60})', text)
+            self._save()
+            return {'ok': False, 'error': m.group(1) if m else '登录失败（用户名/密码/验证码）'}
+        # ticket 链：→webvpn token-login→/ 门户（TGC 落 webvpn 后端 jar）
+        self.follow(self._abs(loc), 8)
+        # 用门户接口验证会话
+        st2, url2, _, raw2 = self.follow('/user/info', 4)
+        ok = st2 == 200 and '"success"' in raw2.decode('utf-8', 'replace') + url2 and '/login' not in url2.split('?')[0]
+        self._save()
+        if ok:
+            return {'ok': True}
+        return {'ok': False, 'error': '登录后未建立会话，请重试'}
+
+    @staticmethod
+    def _form_encode(form):
+        return '&'.join(f'{k}={urllib.parse.quote(str(v), safe="")}'
+                        for k, v in form.items()).encode()
+
+
+_WEBVPN = WebVpnSession()
+
+# 验证码自动识别（ddddocr，离线模型）：懒加载，未安装/加载失败一律返回 None，
+# 前端拿不到 ocr 字段即降级为手动输入弹窗，功能不劣化。实测工大 CAS 4 位
+# 小写字母数字码 3/3 识别正确（2026-10-02，假密码真值法验证）
+_OCR = {'eng': None, 'tried': False}
+_OCR_LOCK = __import__('threading').Lock()
+
+
+def _captcha_ocr(png_bytes):
+    if not _OCR['tried']:
+        with _OCR_LOCK:   # ThreadingHTTPServer 并发首调：防 tried 先置位而 eng 未就绪
+            if not _OCR['tried']:
+                try:
+                    import ddddocr
+                    _OCR['eng'] = ddddocr.DdddOcr(show_ad=False)
+                except Exception:
+                    _OCR['eng'] = None
+                finally:
+                    _OCR['tried'] = True
+    eng = _OCR['eng']
+    if eng is None:
+        return None
+    try:
+        return (eng.classification(png_bytes) or '').strip().lower()[:6]
+    except Exception:
+        return None
+
+
+def _webvpn_handler(self):
+    """POST /webvpn_proxy  {action:'req'|'captcha'|'login', ...}"""
+    if os.environ.get('HUIXIN_OFFLINE'):
+        # 测试模式：外发一律 503，客户端走"已有缓存+失败提示"分支，结果确定
+        self._json(503, {'error': 'offline (HUIXIN_OFFLINE)'})
+        return
+    length = int(self.headers.get('Content-Length') or 0)
+    raw = self.rfile.read(length) if length else b''
+    try:
+        p = json.loads(raw.decode('utf-8')) if raw else {}
+    except ValueError:
+        self._json(400, {'error': 'bad json'})
+        return
+    action = p.get('action', 'req')
+    try:
+        if action == 'captcha':
+            out = _WEBVPN.captcha()
+        elif action == 'login':
+            out = _WEBVPN.login(p.get('username'), p.get('password'),
+                                p.get('execution'), p.get('capcha'))
+        elif action == 'req':
+            path = str(p.get('path') or '')
+            if not path.startswith('/'):
+                self._json(403, {'error': 'path must be webvpn-absolute'})
+                return
+            out = _WEBVPN.request(path,
+                                  method=str(p.get('method') or 'GET').upper(),
+                                  form=p.get('form'), body=p.get('body'),
+                                  headers=p.get('headers') or {},
+                                  binary=bool(p.get('binary')),
+                                  max_hops=int(p.get('maxHops') or 10))
+        else:
+            out = {'error': 'unknown action'}
+    except Exception as e:
+        out = {'status': 0, 'error': str(e)}
+    self._json(200, out)
+
+
+class Handler(http.server.SimpleHTTPRequestHandler):
+    def __init__(self, *args, **kw):
+        super().__init__(*args, directory=ROOT, **kw)
+
+    def send_head(self):
+        # Only publish the UI and the HTML layout fixtures. The project root
+        # also contains session state, development logs and Android build keys.
+        target = os.path.realpath(self.translate_path(self.path))
+        try:
+            relative = os.path.relpath(target, os.path.realpath(ROOT)).replace(os.sep, '/')
+        except ValueError:
+            self.send_error(404)
+            return None
+        folder, name = os.path.split(relative)
+        if (relative in ('.', 'index.html', 'favicon.png')
+                or (folder == 'js' and name.endswith('.js'))
+                or (folder == 'css' and (name == 'OFL.txt' or name.endswith(('.css', '.svg', '.woff2'))))
+                or (folder == 'tools' and name.endswith(('_test.html', '_shot.html')))):
+            return super().send_head()
+        self.send_error(404)
+        return None
+
+    def log_message(self, fmt, *args):
+        sys.stderr.write('[%s] %s\n' % (self.log_date_time_string(), fmt % args))
+
+    def _proxy(self):
+        length = int(self.headers.get('Content-Length') or 0)
+        body = self.rfile.read(length) if length else None
+        try:
+            payload = json.loads(body.decode('utf-8')) if body else {}
+        except ValueError:
+            self._json(400, {'error': 'bad json'})
+            return
+        path = str(payload.get('path', ''))
+        if not path.startswith(ALLOWED_PREFIXES):
+            self._json(403, {'error': 'path not allowed'})
+            return
+        method = str(payload.get('method', 'GET')).upper()
+        data = payload.get('body')
+        req_headers = dict(payload.get('headers') or {})
+        req_headers.setdefault('User-Agent', 'Dalvik/2.1.0 (Linux; U; Android 13)')
+
+        url = UPSTREAM + path
+        req_data = None
+        if data is not None:
+            if isinstance(data, dict):
+                # 表单编码
+                req_data = '&'.join(
+                    f'{k}={urllib.parse.quote(str(v), safe="")}' for k, v in data.items()
+                ).encode()
+                req_headers.setdefault('Content-Type', 'application/x-www-form-urlencoded')
+            else:
+                req_data = str(data).encode()
+        req = urllib.request.Request(url, data=req_data, headers=req_headers, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=25) as resp:
+                self._json(200, {'status': resp.status, 'body': self._decode(resp)})
+        except urllib.error.HTTPError as e:
+            self._json(200, {'status': e.code, 'body': self._decode(e)})
+        except Exception as e:
+            self._json(200, {'status': 0, 'error': str(e)})
+
+    def _xl_proxy(self):
+        """POST /xl_proxy {path, body, token} -> mapi.xiaolianhb.com（JSON）
+        免登录端点与 accessToken 鉴权端点统一走此通道（协议见 js/huixin.js）"""
+        if os.environ.get('HUIXIN_OFFLINE'):
+            self._json(503, {'error': 'offline (HUIXIN_OFFLINE)'})
+            return
+        length = int(self.headers.get('Content-Length') or 0)
+        raw = self.rfile.read(length) if length else None
+        try:
+            payload = json.loads(raw.decode('utf-8')) if raw else {}
+        except ValueError:
+            self._json(400, {'error': 'bad json'})
+            return
+        path = str(payload.get('path', ''))
+        if not path.startswith(XL_ALLOWED_PREFIXES):
+            self._json(403, {'error': 'path not allowed'})
+            return
+        body = payload.get('body')
+        data = json.dumps(body).encode() if body is not None else None
+        headers = {'Content-Type': 'application/json', 'Accept': 'application/json',
+                   'User-Agent': 'Mozilla/5.0 (Linux; U; Android 13)'}
+        token = payload.get('token')
+        if token:
+            headers['accessToken'] = str(token)
+            headers['refreshToken'] = str(token)
+        req = urllib.request.Request(
+            XL_UPSTREAM + path, data=data, method='POST', headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=25,
+                                        context=ssl._create_unverified_context()) as resp:
+                self._json(200, {'status': resp.status, 'body': self._decode(resp)})
+        except urllib.error.HTTPError as e:
+            self._json(200, {'status': e.code, 'body': self._decode(e)})
+        except Exception as e:
+            self._json(200, {'status': 0, 'error': str(e)})
+
+    @staticmethod
+    def _ykt_allowed(url_str, ai_proxy=False):
+        try:
+            u = urllib.parse.urlparse(url_str)
+            scheme = (u.scheme or '').lower()
+            host = (u.hostname or '').lower()
+            if ai_proxy:
+                return scheme in ('http', 'https') and (u.path or '').endswith('/chat/completions')
+            if scheme != 'https' or not host:
+                return False
+            return (host == 'yuketang.cn' or host.endswith('.yuketang.cn')
+                    or host in YKT_UPLOAD_HOSTS or host.endswith('.qiniup.com'))
+        except Exception:
+            return False
+
+    def _ykt_proxy(self):
+        """POST /ykt_proxy {url, method, headers, body, binary, multipart, timeout, aiProxy}"""
+        if os.environ.get('HUIXIN_OFFLINE'):
+            self._json(503, {'error': 'offline (HUIXIN_OFFLINE)'})
+            return
+        length = int(self.headers.get('Content-Length') or 0)
+        raw = self.rfile.read(length) if length else b''
+        try:
+            p = json.loads(raw.decode('utf-8')) if raw else {}
+        except ValueError:
+            self._json(400, {'error': 'bad json'})
+            return
+        url = str(p.get('url') or '')
+        ai_proxy = bool(p.get('aiProxy'))
+        if not self._ykt_allowed(url, ai_proxy):
+            self._json(403, {'error': 'host not allowed'})
+            return
+        method = str(p.get('method') or 'GET').upper()
+        binary = bool(p.get('binary'))
+        timeout = min(60, max(3, int(p.get('timeout') or 20000) // 1000))
+        headers = {}
+        for k, v in (p.get('headers') or {}).items():
+            if k.lower() != 'content-length':
+                headers[k] = str(v)
+        if not any(k.lower() == 'user-agent' for k in headers):
+            headers['User-Agent'] = (
+                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
+                'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36')
+        data = None
+        mp = p.get('multipart')
+        if isinstance(mp, dict):
+            boundary = '----HXBoundary' + secrets.token_hex(8)
+            headers['Content-Type'] = f'multipart/form-data; boundary={boundary}'
+            parts = []
+            for fk, fv in (mp.get('fields') or {}).items():
+                parts.append(
+                    f'--{boundary}\r\nContent-Disposition: form-data; name="{fk}"\r\n\r\n{fv}\r\n'
+                    .encode('utf-8'))
+            file_field = str(mp.get('fileField') or 'file')
+            file_name = str(mp.get('fileName') or 'upload.jpg')
+            mime = str(mp.get('mime') or 'image/jpeg')
+            file_bytes = base64.b64decode(mp.get('fileB64') or '')
+            parts.append(
+                f'--{boundary}\r\nContent-Disposition: form-data; name="{file_field}"; '
+                f'filename="{file_name}"\r\nContent-Type: {mime}\r\n\r\n'.encode('utf-8'))
+            parts.append(file_bytes)
+            parts.append(f'\r\n--{boundary}--\r\n'.encode('utf-8'))
+            data = b''.join(parts)
+        elif p.get('body') is not None and method != 'GET':
+            b = p.get('body')
+            if isinstance(b, (dict, list)):
+                data = json.dumps(b, ensure_ascii=False).encode('utf-8')
+                if not any(k.lower() == 'content-type' for k in headers):
+                    headers['Content-Type'] = 'application/json; charset=utf-8'
+            else:
+                data = str(b).encode('utf-8')
+        req = urllib.request.Request(url, data=data, headers=headers, method=method)
+        ctx = ssl._create_unverified_context()
+
+        def pack_resp(status, resp_headers, raw_bytes):
+            sc = resp_headers.get_all('Set-Cookie') if hasattr(resp_headers, 'get_all') else []
+            hdrs = {
+                'set-auth': resp_headers.get('set-auth') or resp_headers.get('Set-Auth') or '',
+                'content-type': resp_headers.get('Content-Type') or '',
+                'set-cookie': sc or [],
+            }
+            out = {'status': status, 'headers': hdrs}
+            if binary:
+                out['b64'] = base64.b64encode(raw_bytes).decode('ascii')
+            else:
+                out['body'] = raw_bytes.decode('utf-8', 'replace')
+            return out
+
+        try:
+            with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+                self._json(200, pack_resp(resp.status, resp.headers, resp.read()))
+        except urllib.error.HTTPError as e:
+            self._json(200, pack_resp(e.code, e.headers, e.read()))
+        except Exception as e:
+            self._json(200, {'status': 0, 'error': str(e), 'headers': {'set-cookie': []}})
+
+    def _ykt_ws_ticket(self):
+        """POST /ykt_ws_ticket {server, cookie} -> {ticket}（一次性 60s 有效，避免 cookie 落 URL）"""
+        length = int(self.headers.get('Content-Length') or 0)
+        raw = self.rfile.read(length) if length else b''
+        try:
+            p = json.loads(raw.decode('utf-8')) if raw else {}
+        except ValueError:
+            self._json(400, {'error': 'bad json'})
+            return
+        srv = str(p.get('server') or 'yuketang').lower()
+        host = YKT_SERVERS.get(srv) or YKT_SERVERS['yuketang']
+        cookie = str(p.get('cookie') or '')
+        tk = secrets.token_urlsafe(18)
+        now = time.time()
+        with _YKT_WS_LOCK:
+            for k in [k for k, v in _YKT_WS_TICKETS.items() if now - v[2] > 60]:
+                del _YKT_WS_TICKETS[k]
+            _YKT_WS_TICKETS[tk] = (host, cookie, now)
+        self._json(200, {'ticket': tk})
+
+    def _ykt_ws_relay(self):
+        """GET /ykt_ws?ticket=...  RFC 6455 双向透传到 wss://{host}/wsapp/"""
+        qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        tk = (qs.get('ticket') or [''])[0]
+        with _YKT_WS_LOCK:
+            entry = _YKT_WS_TICKETS.pop(tk, None)
+        ws_key = self.headers.get('Sec-WebSocket-Key')
+        if not entry or not ws_key:
+            self.send_error(400)
+            return
+        host, cookie, _ = entry
+        try:
+            raw_up = socket.create_connection((host, 443), timeout=15)
+            up = ssl._create_unverified_context().wrap_socket(raw_up, server_hostname=host)
+            up_key = base64.b64encode(secrets.token_bytes(16)).decode('ascii')
+            req_lines = [
+                'GET /wsapp/ HTTP/1.1',
+                f'Host: {host}',
+                'Upgrade: websocket',
+                'Connection: Upgrade',
+                f'Sec-WebSocket-Key: {up_key}',
+                'Sec-WebSocket-Version: 13',
+                f'Origin: https://{host}',
+                f'Referer: https://{host}/lesson/fullscreen/v3/',
+                'User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/126.0.0.0 Safari/537.36',
+            ]
+            if cookie:
+                req_lines.append(f'Cookie: {cookie}')
+            up.sendall(('\r\n'.join(req_lines) + '\r\n\r\n').encode('utf-8'))
+            buf = b''
+            while b'\r\n\r\n' not in buf and len(buf) < 16384:
+                chunk = up.recv(4096)
+                if not chunk:
+                    break
+                buf += chunk
+            head, rest = (buf.split(b'\r\n\r\n', 1) + [b''])[:2]
+            if b' 101 ' not in head.split(b'\r\n', 1)[0]:
+                up.close()
+                self.send_error(502)
+                return
+            accept = base64.b64encode(hashlib.sha1(
+                (ws_key.strip() + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').encode('ascii')
+            ).digest()).decode('ascii')
+            cli = self.connection
+            cli.sendall((
+                'HTTP/1.1 101 Switching Protocols\r\n'
+                'Upgrade: websocket\r\n'
+                'Connection: Upgrade\r\n'
+                f'Sec-WebSocket-Accept: {accept}\r\n\r\n'
+            ).encode('ascii'))
+            up.settimeout(None)
+            cli.settimeout(None)
+            if rest:
+                cli.sendall(rest)
+
+            def pipe(src, dst):
+                try:
+                    while True:
+                        d = src.recv(16384)
+                        if not d:
+                            break
+                        dst.sendall(d)
+                except Exception:
+                    pass
+                finally:
+                    for s in (src, dst):
+                        try:
+                            s.shutdown(socket.SHUT_RDWR)
+                        except Exception:
+                            pass
+
+            t = threading.Thread(target=pipe, args=(up, cli), daemon=True)
+            t.start()
+            pipe(cli, up)
+            t.join(timeout=2)
+            try:
+                up.close()
+            except Exception:
+                pass
+            self.close_connection = True
+        except Exception:
+            self.send_error(502)
+
+    @staticmethod
+    def _decode(resp):
+        raw = resp.read()
+        charset = (resp.headers.get('Content-Type') or '').lower()
+        for enc in ('utf-8', 'gbk'):
+            try:
+                return raw.decode(enc)
+            except UnicodeDecodeError:
+                continue
+        if 'gbk' in charset or 'gb2312' in charset:
+            try:
+                return raw.decode('gbk', 'replace')
+            except Exception:
+                pass
+        return raw.decode('utf-8', 'replace')
+
+    def _json(self, code, obj):
+        raw = json.dumps(obj, ensure_ascii=False).encode('utf-8')
+        self.send_response(code)
+        self.send_header('Content-Type', 'application/json; charset=utf-8')
+        self.send_header('Content-Length', str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_GET(self):
+        if self.path.startswith('/ykt_ws'):
+            self._ykt_ws_relay()
+            return
+        super().do_GET()
+
+    def do_POST(self):
+        if self.path == '/hx_proxy':
+            self._proxy()
+        elif self.path == '/webvpn_proxy':
+            _webvpn_handler(self)
+        elif self.path == '/xl_proxy':
+            self._xl_proxy()
+        elif self.path == '/ykt_proxy':
+            self._ykt_proxy()
+        elif self.path == '/ykt_ws_ticket':
+            self._ykt_ws_ticket()
+        else:
+            self.send_error(404)
+
+    def end_headers(self):
+        self.send_header('Cache-Control', 'no-store')
+        super().end_headers()
+
+
+import urllib.parse  # noqa: E402  (_proxy/_webvpn 使用)
+
+if __name__ == '__main__':
+    print(f'工大盒子开发服务器  http://127.0.0.1:{PORT}')
+    print(f'接口转发目标        {UPSTREAM}')
+    print(f'webvpn 转发目标     {WEBVPN_UPSTREAM}  (jar: {WEBVPN_JAR})')
+    srv = http.server.ThreadingHTTPServer(('0.0.0.0', PORT), Handler)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
