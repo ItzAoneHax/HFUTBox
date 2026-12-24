@@ -1,0 +1,562 @@
+/* =========================================================
+ * 信息门户层：webvpn 会话管理 + 教务/学工/图书馆数据
+ *  - PC 网页：经 server.py 的 /webvpn_proxy（HTTPS 上游 + 服务端 cookie jar）
+ *  - APK：经 HXNative.wvRequestAsync（原生 WebVpn 同构实现）
+ *  - 协议全部来自 2026-09-30 真实抓包（见 memory/huixin-webvpn-portal-api.md）
+ * ========================================================= */
+(function () {
+  'use strict';
+
+  /* webvpn 改写前缀（资源清单经 /user/portal_groups 实测；
+   * 尾段 2f367d44300d8db9d6562d 为 .hfut.edu.cn 域名的通用加密尾） */
+  const CIPHER = {
+    cas: '/http/77726476706e69737468656265737421f3f652d22f367d44300d8db9d6562d',
+    e5: '/http-80/77726476706e69737468656265737421faef469034247d1e760e9cb8d6502720ede479',
+    stu: '/https/77726476706e69737468656265737421e3e354d22f367d44300d8db9d6562d',
+    lib: '/https/77726476706e69737468656265737421fcfe43d22f367d44300d8db9d6562d',
+    one: '/https/77726476706e69737468656265737421fff944d22f367d44300d8db9d6562d',
+    ehall: '/https/77726476706e69737468656265737421f5ff40902b7e60566b1cc7a99c406d367f'
+  };
+  const E5_BASE = CIPHER.e5 + '/eams5-student';
+  const STU_BASE = CIPHER.stu + '/xsfw/sys/xggzptapp';
+
+  /* ---------- 传输层 ---------- */
+  let cbSeq = 0;
+  const cbWaiting = {};
+  window.__wvCb = (id, out) => {
+    const fn = cbWaiting[id];
+    if (fn) { delete cbWaiting[id]; fn(out); }
+  };
+
+  async function call(payload) {
+    if (window.HXNative && HXNative.wvRequestAsync) {
+      return new Promise((resolve, reject) => {
+        const id = 'wv' + (++cbSeq);
+        const timer = setTimeout(() => {
+          delete cbWaiting[id];
+          reject(new Error('门户请求超时（60s）'));
+        }, 60000);
+        cbWaiting[id] = out => { clearTimeout(timer); resolve(out); };
+        try {
+          HXNative.wvRequestAsync(JSON.stringify(payload), `window.__wvCb('${id}',`);
+        } catch (e) {
+          clearTimeout(timer); delete cbWaiting[id]; reject(e);
+        }
+      });
+    }
+    const res = await fetch('/webvpn_proxy', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) throw new Error('webvpn 代理不可用（' + res.status + '），请先启动 server.py');
+    return res.json();
+  }
+
+  /* ---------- 会话管理 ---------- */
+  let loginPromise = null;
+
+  async function check() {
+    /* 未登录时 webvpn 将 /user/info 302 到 /login（代理手动逐跳后 url 可见） */
+    try {
+      const r = await call({ action: 'req', path: '/user/info', maxHops: 4 });
+      if (r.error) return { ok: false, error: r.error };
+      const ok = r.status === 200 && !/\/login(\?|$)/.test(r.url || '') && /"success"|"username"|"name"/.test(r.body || '');
+      return { ok, body: ok ? safeJson(r.body) : null };
+    } catch (e) {
+      return { ok: false, error: e.message };
+    }
+  }
+
+  function safeJson(t) {
+    try { return JSON.parse(t); } catch (e) { return null; }
+  }
+  /* HTML 型响应(403/掉应用角色)的错误标记，XGjj._jjCall 据此重放角色链后重试 */
+  function staleErr(msg) {
+    const e = new Error(msg);
+    e.stale = true;
+    return e;
+  }
+
+  /* 登录（含验证码交互）。UI 钩子由 app.js 注入：
+   * WebVpn.hooks.captchaPrompt(b64, refreshFn) -> Promise<code>
+   *   refreshFn(): 就地换一张验证码（不关弹层），返回新 b64
+   * WebVpn.hooks.passwordPrompt() -> Promise<{user,pwd}|null>
+   * quiet=true（后台刷新用）：需要交互时不弹窗直接抛错，由调用方在页内提示 */
+  async function ensureLogin(opts = {}) {
+    const st0 = opts.credentials ? {} : await check();
+    if (st0.ok) return true;
+    if (st0.error) throw new Error(st0.error);
+    if (opts.quiet) throw new Error('门户会话已失效，需要重新登录');
+    if (loginPromise) return loginPromise;
+    loginPromise = (async () => {
+      try {
+        const s = Store.state.settings;
+        let user = opts.credentials?.user || s.webvpnUser || (Store.state.real.studentId || '');
+        let pwd = opts.credentials?.pwd || s.webvpnPwd || '';
+        if (!user || !pwd) {
+          if (!WebVpn.hooks.passwordPrompt) throw new Error('未设置统一认证账号密码');
+          const p = await WebVpn.hooks.passwordPrompt();
+          if (!p || !p.user || !p.pwd) throw new Error('未设置统一认证账号密码');
+          user = p.user; pwd = p.pwd;
+        }
+        let lastErr = '';
+        let autoLeft = 3;   // 自动识别额度：识别偏差消耗；用尽直接终止（不再弹窗打扰）
+        for (let attempt = 0; attempt < 5; attempt++) {
+          let cap = await call({ action: 'captcha' });
+          if (cap.error) throw new Error(cap.error);
+          /* server 侧验证码自动识别（PC 端 ddddocr）：有结果直接提交，免弹窗；
+           * 识别偏差会收到 401 → 循环自动换码重试；APK 端响应无 ocr 字段，
+           * 天然走手动弹窗路径 */
+          let code;
+          if (cap.ocr) {
+            if (autoLeft <= 0) break;
+            autoLeft--;
+            code = cap.ocr;
+          } else {
+            if (!WebVpn.hooks.captchaPrompt) throw new Error('验证码组件未就绪');
+            /* 就地换一张：execution 随新流程同步更新 */
+            const refreshCap = async () => {
+              cap = await call({ action: 'captcha' });
+              if (cap.error) throw new Error(cap.error);
+              return cap.captcha;
+            };
+            try {
+              code = await WebVpn.hooks.captchaPrompt(cap.captcha, refreshCap);
+            } catch (e) {
+              if (e && e.message === '__refresh__') continue;   // 旧版钩子：重取后重开
+              throw e;
+            }
+          }
+          const r = await call({
+            action: 'login',
+            username: user, password: pwd,
+            execution: cap.execution, capcha: code
+          });
+          if (r.ok) {
+            Store.updateSettings({ webvpnUser: user, webvpnPwd: pwd });
+            return true;
+          }
+          lastErr = r.error || '';
+          /* 实测 CAS 对「验证码错误」与「密码错误」返回完全相同的 401 页面
+           * （逐字节差分仅回显提交码 4 字节，2026-10-03），服务端刻意不区分——
+           * 只有锁定/冻结类必须立即停；其余按"可能是识别偏差"换码重试，
+           * 总提交次数由 attempt/额度钳制（3 次 < 学校 5 次锁定阈值） */
+          if (/锁|冻结|次数超限/.test(lastErr)) throw new Error(lastErr);
+          if (WebVpn.hooks.toast && cap.ocr) WebVpn.hooks.toast(
+            `暂未通过，自动换码重试（剩余 ${autoLeft} 次）`, false);
+        }
+        throw new Error('账号/密码或验证码错误（服务端不区分二者），请核对后重试');
+      } finally {
+        loginPromise = null;
+      }
+    })();
+    return loginPromise;
+  }
+
+  async function req(path, opt = {}) {
+    await ensureLogin({ quiet: !!opt.quiet });
+    const r = await call(Object.assign({ action: 'req', path }, opt));
+    if (r.error) throw new Error(r.error);
+    return r;
+  }
+
+  /* ---------- HTML 解析工具 ---------- */
+  function dom(html) {
+    return new DOMParser().parseFromString(html, 'text/html');
+  }
+  /* 页内 var x = JSON.parse('…') 的单引号 JS 串 -> 对象。
+   * 真实页面 parse( 与引号间有换行缩进，串内含 \" 与 \\uXXXX 转义 */
+  function pageJson(html, varName) {
+    const re = new RegExp("var\\s+" + varName + "\\s*=\\s*JSON\\.parse\\(\\s*'((?:[^'\\\\]|\\\\.)*)'\\s*\\)");
+    const m = html.match(re);
+    if (!m) return null;
+    try {
+      return JSON.parse(JSON.parse('"' + m[1] + '"'));
+    } catch (e) { return null; }
+  }
+  function pageVar(html, varName) {
+    const re = new RegExp("var\\s+" + varName + "\\s*=\\s*(\\d+)");
+    const m = html.match(re);
+    return m ? +m[1] : null;
+  }
+  /* 简单表格 -> 二维数组 */
+  function tableRows(doc, title) {
+    const tables = Array.from(doc.querySelectorAll('table'));
+    const tb = tables.find(t => title === undefined || t.textContent.includes(title)) || tables[0];
+    if (!tb) return [];
+    return Array.from(tb.querySelectorAll('tr')).map(tr =>
+      Array.from(tr.querySelectorAll('td,th')).map(td => td.textContent.trim()));
+  }
+
+  /* =========================================================
+   * 教务系统（EAMS5）
+   * ========================================================= */
+  const e5Cache = { meta: null, table: {} };
+
+  /* 课表本地缓存：结构瘦身（room/teacher 展开字段压平），读回时复活成
+   * 与在线结构同形，渲染层不感知数据来源 */
+  function slimTable(t) {
+    return {
+      units: t.units || [],
+      weeks: t.weeks || [],
+      currentWeek: t.currentWeek || 0,
+      scheduleList: (t.scheduleList || []).map(s => ({
+        lessonId: s.lessonId, weekday: s.weekday,
+        startTime: s.startTime, endTime: s.endTime,
+        date: s.date || null, weekIndex: s.weekIndex != null ? +s.weekIndex : null,
+        periods: s.periods != null ? s.periods : null,
+        personName: s.personName || null, customPlace: s.customPlace || null,
+        roomName: (s.room && s.room.nameZh) || null
+      })),
+      lessonMap: Object.fromEntries(Object.entries(t.lessonMap || {}).map(([k, v]) => [k, {
+        courseName: v.courseName || v.nameZh || null,
+        courseTypeName: v.courseTypeName || null,
+        teachers: (v.teacherAssignmentList || []).map(x => x && x.name).filter(Boolean)
+      }])),
+      _ts: Date.now()
+    };
+  }
+  function reviveTable(o) {
+    if (!o || !Array.isArray(o.scheduleList) || !o.scheduleList.length) return null;
+    return {
+      units: o.units || [],
+      weeks: o.weeks || [],
+      currentWeek: o.currentWeek || 0,
+      scheduleList: o.scheduleList.map(s => Object.assign({}, s, {
+        room: s.roomName ? { nameZh: s.roomName } : null
+      })),
+      lessonMap: Object.fromEntries(Object.entries(o.lessonMap || {}).map(([k, v]) => [k, {
+        courseName: v.courseName, courseTypeName: v.courseTypeName,
+        teacherAssignmentList: (v.teachers || []).map(n => ({ name: n }))
+      }])),
+      _ts: o._ts || 0
+    };
+  }
+  /* 教务会话票据失效时页面返回"登入页面"（200），据此自愈：走一次 SSO 再重试 */
+  function looksE5Login(r) {
+    if (!r || r.status !== 200) return false;
+    const head = (r.body || '').slice(0, 6000);
+    return /登入页面|name="username"/.test(head) || /\/eams5-student\/login(\?|$)/.test(r.url || '');
+  }
+
+  const E5 = {
+    /* 课表元信息（dataId/studentId/学期表），localStorage 持久化。
+     * quiet=true：会话失效不弹登录窗，直接抛错（后台校准用） */
+    async meta(force, quiet) {
+      if (!force && e5Cache.meta) return e5Cache.meta;
+      const saved = localStorage.getItem('portal.e5.meta');
+      if (!force && saved) {
+        try { e5Cache.meta = JSON.parse(saved); return e5Cache.meta; } catch (e) { /* 重新拉取 */ }
+      }
+      const r = await req(E5_BASE + '/for-std/course-table', { maxHops: 10, quiet });
+      const html = r.body || '';
+      const dataId = pageVar(html, 'dataId');
+      const studentId = pageVar(html, 'studentId');
+      const semesters = pageJson(html, 'semesters');
+      if (!dataId || !Array.isArray(semesters)) throw new Error('课表页解析失败（会话可能已失效）');
+      e5Cache.meta = { dataId, studentId, semesters };
+      try { localStorage.setItem('portal.e5.meta', JSON.stringify(e5Cache.meta)); } catch (e) { /* 满 */ }
+      return e5Cache.meta;
+    },
+
+    /* 本地缓存的课表（不发任何请求；无缓存返回 null） */
+    cachedTable(semesterId) {
+      if (e5Cache.table[semesterId]) return e5Cache.table[semesterId];
+      try {
+        const t = reviveTable(JSON.parse(localStorage.getItem('portal.e5.table.' + semesterId)));
+        if (t) e5Cache.table[semesterId] = t;
+        return t;
+      } catch (e) { return null; }
+    },
+
+    /* 某学期完整课表。默认缓存优先（无请求）；{fresh:true} 强制走网络并回写缓存 */
+    async courseTable(semesterId, opts = {}) {
+      if (!opts.fresh) {
+        const c = this.cachedTable(semesterId);
+        if (c) return c;
+      }
+      const meta = await this.meta();
+      await ensureLogin({ quiet: !!opts.quiet });
+      const raw = (path, opt = {}) => call(Object.assign({ action: 'req', path }, opt));
+      const getData = () => raw(E5_BASE + '/for-std/course-table/get-data?bizTypeId=2&semesterId=' +
+        semesterId + '&dataId=' + meta.dataId, { maxHops: 10 });
+      let data = safeJson((await getData()).body);
+      if (!data || !Array.isArray(data.lessonIds)) {
+        /* 教务侧票据失效：走一次 SSO 后重试 */
+        await raw(E5_BASE + '/neusoft-sso/login', { maxHops: 10 });
+        data = safeJson((await getData()).body);
+      }
+      if (!data || !Array.isArray(data.lessonIds)) throw new Error('课表数据获取失败');
+      let units = [];
+      if (data.timeTableLayoutId) {
+        try {
+          const ly = await raw(E5_BASE + '/ws/schedule-table/timetable-layout', {
+            method: 'POST',
+            body: JSON.stringify({ timeTableLayoutId: data.timeTableLayoutId }),
+            maxHops: 4
+          });
+          const lj = safeJson(ly.body);
+          units = (lj && lj.result && lj.result.courseUnitList) || [];
+        } catch (e) { /* 布局失败回退空表，由数据推导行 */ }
+      }
+      const dt = await raw(E5_BASE + '/ws/schedule-table/datum', {
+        method: 'POST',
+        body: JSON.stringify({ lessonIds: data.lessonIds, studentId: meta.studentId, weekIndex: '' }),
+        maxHops: 4
+      });
+      const dj = safeJson(dt.body);
+      const result = (dj && dj.result) || {};
+      /* lessonList 为数组：转 id->lesson 映射（courseName 是真实课程名） */
+      const lessonMap = {};
+      (result.lessonList || []).forEach(l => { lessonMap[l.id] = l; });
+      const out = {
+        units,
+        weeks: data.weekIndices || [],
+        currentWeek: +(data.currentWeek || 0),
+        lessons: data.lessons || [],
+        scheduleList: result.scheduleList || [],
+        lessonMap,
+        _ts: Date.now()   // 拉取时间：页脚「更新于」与缓存同口径
+      };
+      e5Cache.table[semesterId] = out;
+      try { localStorage.setItem('portal.e5.table.' + semesterId, JSON.stringify(slimTable(out))); } catch (e) { /* 满 */ }
+      return out;
+    },
+
+    /* 成绩：可查学期列表（仅已出分学期） */
+    async gradeSemesters() {
+      let r = await req(E5_BASE + '/for-std/grade/sheet', { maxHops: 10 });
+      if (looksE5Login(r)) {
+        await req(E5_BASE + '/neusoft-sso/login', { maxHops: 10 });
+        r = await req(E5_BASE + '/for-std/grade/sheet', { maxHops: 10 });
+      }
+      const html = r.body || '';
+      const semesters = pageJson(html, 'semester');
+      if (!Array.isArray(semesters)) throw new Error('成绩学期解析失败');
+      const dataId = (r.url.match(/semester-index\/(\d+)/) || [])[1] || pageVar(html, 'dataId');
+      return { dataId, semesters };
+    },
+
+    /* 某学期成绩单（HTML 表格解析） */
+    async gradeSheet(dataId, semesterId) {
+      let r = await req(E5_BASE + '/for-std/grade/sheet/info/' + dataId +
+        '?semester=' + encodeURIComponent(semesterId), { maxHops: 10 });
+      if (looksE5Login(r)) {
+        await req(E5_BASE + '/neusoft-sso/login', { maxHops: 10 });
+        const r2 = await req(E5_BASE + '/for-std/grade/sheet/info/' + dataId +
+          '?semester=' + encodeURIComponent(semesterId), { maxHops: 10 });
+        r = r2;
+      }
+      const rows = tableRows(dom(r.body || ''), '课程名称');
+      const head = rows.shift() || [];
+      const list = rows.filter(r2 => r2.length >= 6).map(r2 => ({
+        name: r2[0], code: r2[1], clazz: r2[2],
+        credit: parseFloat(r2[3]) || 0, gp: parseFloat(r2[4]) || 0,
+        grade: r2[5] === '--' ? null : r2[5],
+        detail: r2[6] && r2[6] !== '--' ? r2[6] : '',
+        pending: r2[5] === '--',
+        /* 绩点列为 '--'/空 = 该课不计绩点（不参与均分/绩点统计）；数字 0（挂科）仍有效 */
+        hasGp: r2[4] != null && r2[4] !== '--' && !isNaN(parseFloat(r2[4]))
+      }));
+      /* 加权均分只算数字成绩且有绩点的课；平均绩点只算有绩点的课；
+       * 总学分 = 全部已出分课程学分（含不计绩点课） */
+      const graded = list.filter(x => !x.pending && x.credit > 0);
+      const gped = graded.filter(x => x.hasGp);
+      const scored = gped.filter(x => /^[0-9.]+$/.test(String(x.grade)));
+      const gw = gped.reduce((a, x) => a + x.credit, 0);
+      const sw = scored.reduce((a, x) => a + x.credit, 0);
+      const stat = {
+        count: graded.length,
+        pending: list.filter(x => x.pending).length,
+        credits: +graded.reduce((a, x) => a + x.credit, 0).toFixed(1),
+        avg: sw ? +(scored.reduce((a, x) => a + parseFloat(x.grade) * x.credit, 0) / sw).toFixed(1) : null,
+        gpa: gw ? +(gped.reduce((a, x) => a + x.gp * x.credit, 0) / gw).toFixed(2) : null
+      };
+      return { list, stat };
+    },
+
+    /* 考试安排（当前批次，无学期参数）。
+     * 成功后写 localStorage 缓存供课表叠加层秒显；quiet=true 供课表后台拉取（不弹登录） */
+    async exams(opts = {}) {
+      await req(E5_BASE + '/neusoft-sso/login', { maxHops: 10, quiet: !!opts.quiet });
+      const r = await req(E5_BASE + '/for-std/exam-arrange', { maxHops: 10, quiet: !!opts.quiet });
+      const rows = tableRows(dom(r.body || ''), '课程名称');
+      rows.shift();
+      const list = rows.filter(r2 => r2.length >= 5).map(r2 => ({
+        name: r2[0], time: r2[1], room: r2[2], building: r2[3], campus: r2[4]
+      }));
+      try { localStorage.setItem('portal.e5.exams', JSON.stringify({ ts: Date.now(), list })); } catch (e) { /* 满 */ }
+      return list;
+    },
+    /* 本地缓存的考试安排（不发任何请求；无缓存返回 null，空列表也算有效缓存） */
+    cachedExams() {
+      try {
+        const o = JSON.parse(localStorage.getItem('portal.e5.exams') || 'null');
+        return o && Array.isArray(o.list) ? o.list : null;
+      } catch (e) { return null; }
+    }
+  };
+
+  /* =========================================================
+   * 学工系统（正方 xsfw）
+   * 两种请求包装并存（2026-09-30 从 xgjsutil.js 源码实锤）：
+   *  - pubWork 系列（emap 标准）：表单字段 requestParamStr=<JSON>
+   *  - xszm 卡片系列（XGJSUTIL.convertParam）：表单字段 data=<JSON>
+   * 卡片接口路径（相对 ROOT_PATH=/xsfw/sys/xggzptapp）：
+   *  /modules/tz/getTz.do（通知）、/modules/pubWork/getMsgList.do（消息，
+   *  参数 pageNumber/pageSize）、/modules/xszm/getCyfw.do（常用服务）、
+   *  /modules/xszm/getFzxx.do（分组）、/modules/xszm/getFxYy.do（应用）
+   * ========================================================= */
+  const XG = {
+    async userInfo() {
+      const r = await req(STU_BASE + '/modules/pubWork/getUserInfo.do', {
+        method: 'POST',
+        form: { requestParamStr: '{}' },
+        maxHops: 10
+      });
+      const j = safeJson(r.body);
+      if (j && j.code === '0' && j.data) return j.data;
+      throw new Error('学工用户信息获取失败');
+    },
+    async photo(userId) {
+      try {
+        const r = await call({
+          action: 'req', binary: true, maxHops: 6,
+          path: STU_BASE + '/modules/pubWork/getUserPhoto.do?USERID=' + encodeURIComponent(userId)
+        });
+        if (r.status === 200 && r.b64 && r.b64.length > 200) return 'data:image/jpeg;base64,' + r.b64;
+      } catch (e) { /* 头像可选 */ }
+      return null;
+    },
+    /* xszm 卡片系列：data=<JSON> 表单字段；成功判据 code==0，querySyncAuto 语义返回 data 字段 */
+    async _post(path, obj) {
+      const r = await req(STU_BASE + path, {
+        method: 'POST',
+        form: { data: JSON.stringify(obj || {}) },
+        maxHops: 10
+      });
+      const j = safeJson(r.body);
+      if (!j) throw new Error('学工接口返回异常');
+      if (j.code == 0 || j.code === '0') return j.data != null ? j.data : j;
+      if (j.code == 404) throw new Error('该接口未对你开放');
+      throw new Error(j.msg || j.description || '学工接口调用失败');
+    },
+    notices() { return this._post('/modules/tz/getTz.do', { PAGENUM: 1, PAGESIZE: 6 }); },
+    messages() { return this._post('/modules/pubWork/getMsgList.do', { pageNumber: 1, pageSize: 6 }); },
+    cyfw() { return this._post('/modules/xszm/getCyfw.do', {}); },
+    groups() { return this._post('/modules/xszm/getFzxx.do', {}); },
+    apps(fzdm, pageSize, pageNum) {
+      return this._post('/modules/xszm/getFxYy.do',
+        { FZDM: fzdm || 'SCYY', pageSize: pageSize || 16, pageNum: pageNum || 1 });
+    },
+
+    /* ---- 节假日离返校（jjrlfxapp，wisedu commoncall 协议，2026-09-30 真数据实锤）----
+     * callQuery: POST /commoncall/callQuery/{model}-DATAMODEL-QUERY.do
+     *            表单 requestParams/actionType=DATAMODEL/actionName/dataModelAction=QUERY
+     * 结果 resultCode=='00000'，查询数据在 data 数组
+     * 【2026-10-01】jjrlfxapp 启用应用功能授权(funauthapp)：会话未设应用角色时全部 .do 返回 403，
+     * 须先走官方壳角色链 getAppConfig(HEADER.dropMenu)→changeAppRole→setXgCommonAppRole */
+    JJ_BASE: CIPHER.stu + '/xsfw/sys/jjrlfxapp',
+    JJ_APPID: '4646764215281018',
+    _jjRoleReady: null,
+    async _jjRole() {
+      if (!this._jjRoleReady) {
+        this._jjRoleReady = (async () => {
+          const g = await req(CIPHER.stu + '/xsfw/sys/swpubapp/indexmenu/getAppConfig.do', {
+            method: 'POST',
+            form: { appId: this.JJ_APPID, appName: 'jjrlfxapp' }, maxHops: 10
+          });
+          const gj = safeJson(g.body);
+          const role = gj && gj.HEADER && Array.isArray(gj.HEADER.dropMenu) && gj.HEADER.dropMenu[0];
+          if (!role || !role.id) throw new Error('学工应用角色获取失败');
+          await req(CIPHER.stu + '/xsfw/sys/funauthapp/api/changeAppRole/jjrlfxapp/' + role.id + '.do',
+            { method: 'POST', maxHops: 10 });
+          await req(CIPHER.stu + '/xsfw/sys/swpubapp/userinfo/setXgCommonAppRole.do', {
+            method: 'POST',
+            form: { requestParamStr: JSON.stringify({ ROLEID: role.id }) }, maxHops: 10
+          });
+        })().catch(e => { this._jjRoleReady = null; throw e; });
+      }
+      return this._jjRoleReady;
+    },
+    /* 先建角色链再调用；HTML 型响应(403/会话重建掉角色)标记 stale，重放角色链一次后重试 */
+    async _jjCall(fn) {
+      await this._jjRole();
+      try {
+        return await fn();
+      } catch (e) {
+        if (!e.stale) throw e;
+        this._jjRoleReady = null;
+        await this._jjRole();
+        return fn();
+      }
+    },
+    async _cq(model, params) {
+      return this._jjCall(async () => {
+        const r = await req(this.JJ_BASE + '/commoncall/callQuery/' + model + '-DATAMODEL-QUERY.do', {
+          method: 'POST',
+          form: {
+            requestParams: JSON.stringify(params || {}),
+            actionType: 'DATAMODEL', actionName: model, dataModelAction: 'QUERY'
+          },
+          maxHops: 10
+        });
+        const j = safeJson(r.body);
+        if (!j) throw staleErr('节假日查询失败');
+        if (j.resultCode !== '00000') throw new Error(j.msg || '节假日查询失败');
+        return j.data || [];
+      });
+    },
+    /* 当前启用的节假日设置（JJRMC/JJRDM/JJRKSRQ/JJRJSRQ/DJKSRQ/DJJSRQ/XN） */
+    jjSettings() { return this._cq('T_JJR_SZ', { SFSY: 1 }); },
+    /* 我的登记历史：POST /modules/register/xsdjlsjlbg.do → datas.xsdjlsjlbg.rows */
+    async jjHistory() {
+      return this._jjCall(async () => {
+        const r = await req(this.JJ_BASE + '/modules/register/xsdjlsjlbg.do', {
+          method: 'POST', form: { pageSize: '50' }, maxHops: 10
+        });
+        const j = safeJson(r.body);
+        if (!j) throw staleErr('登记历史获取失败');
+        const rows = j.datas && j.datas.xsdjlsjlbg && j.datas.xsdjlsjlbg.rows;
+        if (!Array.isArray(rows)) throw new Error('登记历史获取失败');
+        return rows;
+      });
+    },
+    /* 申请详情：POST /modules/apply/getCurStuApply.do（data= 包装）
+     * → data.DATA(主表 SHZT/SFTH/THYJ/SHYJ/LXRQ/YJFXRQ) + SZOBJ(设置) + MXDATA(去向明细) */
+    async jjDetail(wid) {
+      return this._jjCall(async () => {
+        const r = await req(this.JJ_BASE + '/modules/apply/getCurStuApply.do', {
+          method: 'POST',
+          form: { data: JSON.stringify({ WID: wid }) },
+          maxHops: 10
+        });
+        const j = safeJson(r.body);
+        if (!j) throw staleErr('申请详情获取失败');
+        if (j.code !== '0' || !j.data) throw new Error('申请详情获取失败');
+        return j.data;
+      });
+    }
+  };
+
+  /* =========================================================
+   * 图书馆（汇文 SPA）：物理借阅分块学校侧未部署、
+   * /svc 检索接口需站内 token —— v1 以官方门户页（webvpn 会话）承载
+   * ========================================================= */
+  const LIB = {
+    home() { return CIPHER.lib + '/portal'; },
+    myBorrow() { return CIPHER.lib + '/portal/portal/myBorrow'; }
+  };
+
+  window.WebVpn = {
+    CIPHER, E5_BASE, STU_BASE,
+    hooks: {},
+    call, check, ensureLogin, req,
+    E5, XG, LIB,
+    async logout() {
+      Store.updateSettings({ webvpnPwd: '' });
+      /* webvpn 退出登录（清服务端 jar 需专用端点，v1 仅清本地密码） */
+    }
+  };
+})();
