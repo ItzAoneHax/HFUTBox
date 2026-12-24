@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="UTF-8"><title>tt seed</title></head>
+<body>
+<script>
+/* 端到端种子验证：模拟已缓存课表+考试（真实抓包同构数据），
+ * 验证 renderTimetable 零网络路径下的考试叠加与两行选择栏 */
+localStorage.setItem('portal.e5.meta', JSON.stringify({
+  dataId: 12345, studentId: 67890,
+  semesters: [
+    { id: 99, nameZh: '2026-2027学年第一学期', startDate: '2026-09-07', endDate: '2027-01-17' },
+    { id: 77, nameZh: '2025-2026学年第二学期', startDate: '2026-02-23', endDate: '2026-07-05' }
+  ]
+}));
+localStorage.setItem('portal.e5.table.99', JSON.stringify({
+  units: [
+    { indexNo: 1, startTime: 800, endTime: 940, startTimeText: '08:00', endTimeText: '09:40' },
+    { indexNo: 2, startTime: 1000, endTime: 1140, startTimeText: '10:00', endTimeText: '11:40' },
+    { indexNo: 3, startTime: 1400, endTime: 1550, startTimeText: '14:00', endTimeText: '15:50' },
+    { indexNo: 4, startTime: 1600, endTime: 1750, startTimeText: '16:00', endTimeText: '17:50' },
+    { indexNo: 5, startTime: 1910, endTime: 2040, startTimeText: '19:10', endTimeText: '20:40' },
+    { indexNo: 6, startTime: 2050, endTime: 2220, startTimeText: '20:50', endTimeText: '22:20' }
+  ],
+  weeks: [1,2,3,4,5,6,7,8],
+  currentWeek: 2,
+  scheduleList: [
+    { lessonId: 11, weekday: 1, startTime: 800, endTime: 940, date: '2026-09-14', weekIndex: 2, periods: 2, personName: '张三', customPlace: null, roomName: '翠七教304' },
+    { lessonId: 12, weekday: 3, startTime: 1000, endTime: 1140, date: '2026-09-16', weekIndex: 2, periods: 2, personName: null, customPlace: null, roomName: '翠六教203' },
+    { lessonId: 13, weekday: 5, startTime: 1400, endTime: 1550, date: '2026-09-18', weekIndex: 2, periods: 2, personName: null, customPlace: null, roomName: '翠五教102' }
+  ],
+  lessonMap: {
+    '11': { courseName: '马克思主义基本原理', courseTypeName: '必修', teachers: ['张三'] },
+    '12': { courseName: 'Java技术程序设计', courseTypeName: '选修', teachers: ['李四'] },
+    '13': { courseName: '大学英语(四)', courseTypeName: '必修', teachers: ['王五'] }
+  },
+  _ts: Date.now()
+}));
+/* 19:00 开考但无节次从 19:00 开始：块应从 19:10 行上方 7px 处起、高 69px（非整格吸附） */
+localStorage.setItem('portal.e5.exams', JSON.stringify({ ts: Date.now(), list: [
+  { name: '高等数学A（下）', time: '2026-09-19 19:00~21:00', room: '翠三教202', building: '翠三教', campus: '翡翠湖校区' }
+]}));
+location.href = '/index.html#timetable';
+</script>
+</body>
+</html>
