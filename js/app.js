@@ -1,0 +1,6810 @@
+/* =========================================================
+ * 应用主体：路由、页面渲染与交互
+ *  - 数据源：账号绑定（真实数据）/ 手动抄表；未绑定时显示引导，不展示编造数据
+ * ========================================================= */
+(function () {
+  'use strict';
+
+  /* 版本号唯一出处：改这里，build_apk.py 会解析后注入 APK 的 versionCode/Name */
+  const APP_VERSION = '3.6.2';
+  const APP_VERSION_CODE = 66;
+
+  const $ = s => document.querySelector(s);
+  const $$ = s => Array.from(document.querySelectorAll(s));
+  const st = () => Store.state;
+  const money = v => v.toFixed(2);
+
+  /* ---------- 图标库 ---------- */
+  const I = window.CampusIcons;
+
+  /* ---------- 电表模型：三个校区均为 照明+空调 双表 ---------- */
+  function isReal() {
+    const r = st().real;
+    return st().settings.mode === 'huixin' && !!r.studentId &&
+      (r.campus === 'xc' ? /^\d{3}$/.test(r.xcRoom || '') : !!(r.hf && r.hf.acRoom && r.hf.lightRoom));
+  }
+  function campusName() {
+    return st().real.campus === 'xc' ? '宣城校区' : '合肥校区（翡翠湖 / 屯溪路）';
+  }
+  function meters() {
+    return [
+      { key: 'light', name: '照明用电', icon: I.bulb, color: '#1FA94D' },
+      { key: 'ac', name: '空调用电', icon: I.snow, color: '#F58A07' }
+    ];
+  }
+  const meterName = k => (meters().find(m => m.key === k) || {}).name || k;
+  const METER_UI = {
+    light: { name: '照明用电', icon: I.bulb, color: '#1FA94D' },
+    ac: { name: '空调用电', icon: I.snow, color: '#F58A07' },
+    room: { name: '宿舍电费', icon: I.zap, color: '#2E6BE8' }
+  };
+  const meterInfo = k => METER_UI[k] || METER_UI.room;
+
+  /* ---------- Toast（支持可选操作按钮，如撤销） ---------- */
+  let toastTimer;
+  function toast(msg, ok = true, action = null) {
+    const t = $('#toast');
+    t.innerHTML = (ok
+      ? '<svg viewBox="0 0 24 24" fill="none" stroke="#34C759" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 12.5l5 5L19.5 7"/></svg>'
+      : '<svg viewBox="0 0 24 24" fill="none" stroke="#FF3B30" stroke-width="2.4" stroke-linecap="round"><circle cx="12" cy="12" r="9" stroke-linejoin="round"/><path d="M12 7.5v5.5M12 16.4v.2"/></svg>')
+      + `<span>${escHtml(msg)}</span>`
+      + (action ? `<button class="toast-act" id="toastAct">${escHtml(action.label)}</button>` : '');
+    if (action) {
+      t.querySelector('#toastAct').onclick = () => {
+        t.classList.remove('show');
+        clearTimeout(toastTimer);
+        action.fn();
+      };
+    }
+    t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove('show'), action ? 4000 : 2600);
+  }
+
+  function skeletonHtml(rows = 3) {
+    return `<div class="skel-stack" aria-busy="true" aria-label="加载中">${Array.from({ length: rows }, (_, i) =>
+      `<div class="skel-row"><i class="skel-ico"></i><span class="skel-lines"><b style="width:${62 - (i % 3) * 11}%"></b><em style="width:${42 + (i % 2) * 14}%"></em></span></div>`
+    ).join('')}</div>`;
+  }
+
+  /* ---------- 弹层 ---------- */
+  window.addEventListener('storage-failed', () => toast('本机存储空间不足或不可用，修改未保存',false));
+  const systemMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  const reducedMotion = { get matches() { return systemMotion.matches || st().settings.motion === 'reduce'; } };
+  let sheetTrigger;
+  function openSheet(html) {
+    const root = $('#sheetRoot');
+    const old = root.querySelector('.sheet');
+    if (old) { old.onDismiss?.(); stopXlScanSession(); }
+    const replacing = old && !old.inert;
+    if (!replacing) sheetTrigger = document.activeElement;
+    root.innerHTML = `<div class="sheet-mask"></div><div class="sheet" role="dialog" aria-modal="true" tabindex="-1">
+      <button class="grab" aria-label="关闭"></button>${html}</div>`;
+    const sheet = root.querySelector('.sheet'), mask = root.querySelector('.sheet-mask');
+    if (replacing) {
+      mask.classList.add('show');
+      sheet.classList.add('show','replacing');
+    }
+    sheet.setAttribute('aria-label', sheet.querySelector('.sheet-title')?.textContent || '详情');
+    sheet.focus({ preventScroll:true });
+    for (const el of $$('#pages,#navbar,#tabbar')) el.inert = true;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (sheet.isConnected && !sheet.inert) {
+        mask.classList.add('show');
+        sheet.classList.add('show');
+      }
+    }));
+    const grab = sheet.querySelector('.grab');
+    grab.onclick = mask.onclick = closeSheet;
+    let drag = null;
+    grab.onpointerdown = e => {
+      if (!e.isPrimary || drag) return;
+      drag = { y: e.clientY, t: Date.now(), id: e.pointerId };
+      grab.setPointerCapture(e.pointerId);
+      sheet.style.transition = 'none';
+    };
+    grab.onpointermove = e => {
+      if (!drag || drag.id !== e.pointerId || reducedMotion.matches) return;
+      const raw = e.clientY - drag.y;
+      const offset = raw < 0 ? -Math.pow(-raw, 0.52) : raw;
+      sheet.style.transform = `translate(-50%,${offset.toFixed(1)}px)`;
+    };
+    grab.onpointercancel = grab.onpointerup = e => {
+      if (!drag || drag.id !== e.pointerId) return;
+      const dy = e.clientY - drag.y;
+      const dt = Math.max(16, Date.now() - drag.t);
+      const vy = dy / dt;
+      drag = null;
+      sheet.style.transition = sheet.style.transform = '';
+      if (e.type === 'pointerup' && (dy > 64 || (vy > 0.35 && dy > 24))) closeSheet();
+      else if (Math.abs(dy) > 5) {
+        grab.onclick = null;
+        setTimeout(() => grab.onclick = closeSheet, 100);
+      }
+    };
+    return sheet;
+  }
+  function closeSheet() {
+    const sheet = $('#sheetRoot .sheet');
+    if (!sheet || sheet.inert) return;
+    if (sheet.querySelector('#doFeePay:disabled,#doRealPay:disabled,#xlStart:disabled,#csOk:disabled')) {
+      toast('正在确认操作结果');
+      return;
+    }
+    stopXlScanSession();
+    sheet.inert = true;
+    sheet.onDismiss?.();
+    sheet.onDismiss = null;
+    const mask = $('#sheetRoot .sheet-mask');
+    mask.classList.remove('show');
+    sheet.classList.remove('show','replacing');
+    for (const el of $$('#pages,#navbar,#tabbar')) el.inert = false;
+    if (document.documentElement.classList.contains('keyboard')) sheetTrigger?.focus({preventScroll:true});
+    setTimeout(() => { sheet.remove(); mask.remove(); }, reducedMotion.matches ? 0 : 320);
+  }
+
+  window.addEventListener('resize',()=>{
+    const field = document.activeElement;
+    if (!field?.matches('input,textarea,select')) return;
+    requestAnimationFrame(()=>{
+      if (document.activeElement!==field) return;
+      const sheet = field.closest('.sheet');
+      if (sheet && field.id==='evNote') sheet.scrollTop = sheet.scrollHeight;
+      else field.scrollIntoView({block:'nearest',inline:'nearest'});
+    });
+  });
+  document.addEventListener('pointerdown', () => document.documentElement.classList.remove('keyboard'),true);
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Tab') document.documentElement.classList.add('keyboard');
+    const modal = $('#sheetRoot .sheet:not([inert])');
+    if (e.key === 'Tab' && modal) {
+      const controls = Array.from(modal.querySelectorAll('button,input,select,textarea,a[href],[tabindex="0"]'))
+        .filter(el => el.getClientRects().length && !el.disabled);
+      const first = controls[0], last = controls[controls.length-1];
+      if (e.shiftKey && (document.activeElement === first || document.activeElement === modal)) {
+        e.preventDefault(); last?.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault(); first?.focus();
+      }
+    }
+    if (e.key === 'Escape' && window.HXBack()) e.preventDefault();
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !$('#sheetRoot .sheet')) {
+      e.preventDefault();
+      switchTab('search');
+      $('#srInput')?.focus();
+    }
+    if (['Enter', ' '].includes(e.key) && e.target.matches('div[role=button]')) {
+      e.preventDefault();
+      e.target.click();
+    }
+  });
+  new MutationObserver(changes => {
+    for (const change of changes) for (const node of change.addedNodes) {
+      if (node.nodeType !== 1) continue;
+      const sel = 'div.clickable,div.tt-day,div.tt-slot';
+      for (const row of node.matches(sel) ? [node] : node.querySelectorAll(sel)) {
+        row.tabIndex = 0;
+        row.setAttribute('role', 'button');
+      }
+    }
+  }).observe($('#screen'), { childList:true, subtree:true });
+
+  /* ---------- 分段控件 ---------- */
+  /* root 内可能有多个 .seg（如趋势页的电表选择 + 时间范围），每个都装滑块 */
+  function setupSeg(root, onChange) {
+    root.querySelectorAll('.seg').forEach(seg => {
+      const items = Array.from(seg.querySelectorAll('.seg-item'));
+      if (!items.length) return;
+      const thumb = document.createElement('div');
+      thumb.className = 'seg-thumb';
+      seg.appendChild(thumb);
+      const place = el => {
+        thumb.style.width = 'calc((100% - 4px) / ' + items.length + ')';
+        thumb.style.transform = 'translateX(' + items.indexOf(el) * 100 + '%)';
+        items.forEach(x => {
+          x.classList.toggle('active', x === el);
+          x.setAttribute('aria-pressed', x === el);
+        });
+      };
+      place(items.find(i => i.classList.contains('active')) || items[0]);
+      items.forEach(it => it.onclick = () => {
+        place(it);
+        onChange && onChange(it.dataset.value);
+      });
+    });
+  }
+
+  /* =========================================================
+   * 慧新易校：同步与支付
+   * ========================================================= */
+  /* 第三方缴费服务（feeitemid 于 2026-12-24 按 showFeeitem / getThirdData 重新验证）
+   * 查询维度为 telPhone（level=0），支付复用 blade-pay 三步链路
+   * 浴室由凯路水控（电话号码对接）提供，合肥/宣城分属不同收费项目 */
+  const FEE_SVC = {
+    washer: {
+      key: 'washer', feeitemid: 416, name: '洗衣机充值', short: '洗衣机',
+      provider: '智慧笑联', iconKey: 'washer', color: '#0E9DB8',
+      phoneKey: 'washerPhone', cacheKey: 'washer',
+      remark: '未在智慧笑联注册的同学，充值前需先在智慧笑联注册',
+      parseYuan(data, show) {
+        if (data && data.balance != null) return +Number(data.balance).toFixed(2);
+        const m = String((show && show['账户余额']) || '').match(/-?[0-9][0-9.]*/);
+        return m ? +m[0] : null;
+      }
+    },
+    bath: {
+      key: 'bath', feeitemids: { hf: 448, xc: 445 }, name: '浴室充值', short: '浴室热水',
+      provider: '凯路水控', iconKey: 'droplet', color: '#F5527B',
+      phoneKey: 'bathPhone', cacheKey: 'bath',
+      remark: '未在凯路水控注册的同学，充值前需先在凯路水控注册',
+      parseYuan(data, show) {
+        // 兼容不同水控实现的 showData：现金+赠送优先，其次任一余额/剩余金额字段
+        const num = v => { const m = String(v == null ? '' : v).match(/-?[0-9][0-9.]*/); return m ? +m[0] : null; };
+        const cash = num(show && show['现金金额（单位：元）']);
+        const given = num(show && show['赠送金额（单位：元）']);
+        if (cash != null) return +(cash + (given || 0)).toFixed(2);
+        if (show) {
+          for (const k of Object.keys(show)) {
+            if (/余额|剩余金额|可用金额|现金/.test(k) && !/电量|用量|单价/.test(k)) {
+              const v = num(show[k]);
+              if (v != null) return +v.toFixed(2);
+            }
+          }
+        }
+        if (data && data.balance != null) return +Number(data.balance).toFixed(2);
+        if (data && data.accountMoney != null) {
+          return +(((data.accountMoney || 0) + (data.accountGivenMoney || 0)) / 1000).toFixed(2);
+        }
+        return null;
+      }
+    }
+  };
+  function feeitemIdFor(kind) {
+    const cfg = FEE_SVC[kind];
+    return cfg.feeitemids ? (cfg.feeitemids[st().real.campus] || cfg.feeitemids.hf) : cfg.feeitemid;
+  }
+
+  /* 官方大厅真实服务中的"嵌入兜底"项（原生已实现的不在此列）：
+   * 屯溪路研电控(2026-12 重建为 415，楼栋/房间仍无数据)、绑定/密码重置(短信·安全验证)、
+   * 商户中心·统计·商户账单(商户端)、天气/日程(独立子系统)、搜索/信息查询/全部应用(导航类) */
+  /* 仍以官方页打开的服务（均经实测确认无法原生化）：
+   * - xdtf  屯溪路研电费：新收费项目 feeitemid=415（屯溪路研一研三电控缴费），
+   *   级联 level=1/campus=11 能返回 11/13 号公寓，但下一层楼栋/房间 map.data 仍为空；
+   *   官方入口带 paymentUrl 指向外部 plat 支付平台，缴费环节不在校内接口内。
+   * - bindcard 校园卡绑定：需短信验证码（sendBindUserVerCode），无法用保存的账密自动登录
+   * - weather 天气：数据源为高德第三方接口，官方页自带调用；本地化会把第三方依赖引入盒子
+   * - schedule 日程：接口返回 4030「增值服务未授权」，学校未给账号开通，官方页同样打不开
+   * （商户中心/统计/账单已并入原生「商户服务」页；搜索/信息查询/密码重置已原生） */
+  const OFFICIALS = [
+    { act: 'xdtf', name: '屯溪路研电费', icon: 'zap', color: '#5E5CE6', badge: '官方页',
+      path: '/charge-app/?name=pays&appsourse=ydfwpt&id=415&paymentUrl=http://121.251.19.62/plat' },
+    { act: 'bindcard', name: '校园卡绑定', icon: 'card', color: '#0E9DB8', badge: '官方页', path: '/campus-card/?name=bindCampusCard' },
+    { act: 'weather', name: '天气', icon: 'cloud', color: '#32ADE6', badge: '官方页', path: '/weather/' },
+    { act: 'schedule', name: '日程', icon: 'calendar', color: '#1FA94D', badge: '官方页', path: '/schedule/' }
+  ];
+
+  function sameBinding(patch) {
+    const r = st().real;
+    return isReal() && r.studentId === patch.studentId && r.campus === patch.campus &&
+      (r.campus === 'xc' ? String(r.xcBuilding) === String(patch.xcBuilding) && r.xcRoom === patch.xcRoom :
+        ['acBuilding','acRoom','lightBuilding','lightRoom'].every(k => r.hf[k] === patch.hf[k]));
+  }
+  function applyBinding(patch,snapshot) {
+    Store.replaceBinding(patch,sameBinding(patch));
+    Store.applyRealSnapshot(snapshot.bal,snapshot.payloads,snapshot.units);
+    Real.sync(true);
+  }
+
+  const Real = {
+    tokenAgeOk() {
+      const r = st().real;
+      return r.auth && (Date.now() - r.authTs) < 30 * 60 * 1000;
+    },
+    async relogin() {
+      const r = st().real;
+      if (!r.studentId || !r.password) throw new Error('请先输入学号密码登录');
+      if (this.signing?.account === r) return this.signing.request;
+      const request = HuiXin.login(r.studentId,r.password).then(token => {
+        if (r !== st().real) throw new Error('账号已变更');
+        Store.bindReal({auth:token, authTs:Date.now()});
+        return token;
+      });
+      this.signing = {account:r,request};
+      try { return await request; }
+      finally { if (this.signing?.request === request) this.signing = null; }
+    },
+    async ensureAuth() {
+      return this.tokenAgeOk() ? st().real.auth : await this.relogin();
+    },
+    // 只有只读查询明确报告会话过期，才允许续期后再查一次。写入请求不重放。
+    async attempt(fn, readOnly = true) {
+      const account = st().real;
+      const auth = await this.ensureAuth();
+      if (account !== st().real) throw new Error('账号已变更');
+      try {
+        return await fn(auth);
+      } catch (e) {
+        if (account !== st().real || e.kind !== 'expired') throw e;
+        if (account.auth === auth) Store.bindReal({auth:null, authTs:0});
+        if (!readOnly) throw e;
+        const next = await this.ensureAuth();
+        if (account !== st().real) throw e;
+        return await fn(next);
+      }
+    },
+    submit(fn) { return this.attempt(fn,false); },
+    async options(building, token) {
+      const fetch = async auth => {
+        const list = await HuiXin.hefeiOptions(auth, building);
+        if (!Array.isArray(list) || !list.length) throw new Error('EMPTY');
+        return list;
+      };
+      try { return token ? await fetch(token) : await this.attempt(fetch); }
+      catch (e) {
+        if (e && e.message === 'EMPTY') {
+          throw new Error(building ? '未获取到房间列表' : '未获取到楼栋列表');
+        }
+        throw e;   // 密码错误/未登录等原因如实展示，不再误报为楼栋列表问题
+      }
+    },
+
+    /* 查询全部电表（两校区均为 照明+空调 双表），返回 {meter: 余额} + 单位 */
+    async queryAll(auth, r = st().real) {
+      const out = {}, payloads = {}, units = {};
+      const take = (mk, res) => {
+        if (res.yuan != null) { out[mk] = res.yuan; units[mk] = 'yuan'; }
+        else if (res.kwh != null) { out[mk] = res.kwh; units[mk] = 'kwh'; }
+        else throw new Error(`${meterInfo(mk).name}：返回数据无法解析`);
+        if (res.payload) payloads[mk] = res.payload;
+      };
+      if (r.campus === 'hf') {
+        const h = r.hf;
+        for (const [mk, bVal, rVal] of [['ac', h.acBuilding, h.acRoom], ['light', h.lightBuilding, h.lightRoom]]) {
+          const res = await HuiXin.queryElec(auth, {
+            feeitemid: 408, level: '1', campus: '1sh', building: bVal, room: rVal
+          });
+          if (!res.ok) throw new Error(`${meterInfo(mk).name}：${res.text || '查询失败'}`);
+          take(mk, res);
+        }
+      } else {
+        for (const mk of ['light', 'ac']) {
+          const known = r.ends[mk];
+          let res;
+          if (known) {
+            const code = '300' + r.xcBuilding + r.xcRoom + known;
+            res = await HuiXin.queryElec(auth, { feeitemid: 414, room: code });
+            if (res.ok) res.end = known;
+          } else {
+            res = await HuiXin.queryXuancheng(auth, r.xcBuilding, r.xcRoom, mk);
+          }
+          if (!res.ok) throw new Error(`${meterInfo(mk).name}：${res.text || '查询失败'}`);
+          if (res.end) r.ends[mk] = res.end;
+          take(mk, res);
+        }
+      }
+      return { bal: out, payloads, units };
+    },
+
+    async sync(silent) {
+      const account = st().real;
+      if (this.pending?.account === account) return this.pending.request;
+      const request = this.syncOnce(silent);
+      this.pending = { account, request };
+      try { return await request; }
+      finally { if (this.pending?.request === request) this.pending = null; }
+    },
+    async syncOnce(silent) {
+      const r = st().real;
+      this.problem = null;
+      if (!r.studentId) { if (!silent) toast('请先绑定慧新易校账号', false); return false; }
+      if (!silent) toast('正在同步…');
+      try {
+        const { bal, payloads, units } = await this.attempt(auth => this.queryAll(auth,r));
+        if (r !== st().real || !isReal()) return false;
+        Store.applyRealSnapshot(bal, payloads, units);
+        r.cardUpdated = false;
+        // APK 模式：把账号与房间绑定交给原生层，供后台每 12 小时定时同步
+        if (HuiXin.saveSchedule) {
+          HuiXin.saveSchedule({
+            studentId: r.studentId, password: r.password, campus: r.campus,
+            hf: r.campus === 'hf' && r.hf ? {
+              acBuilding: r.hf.acBuilding, acRoom: r.hf.acRoom,
+              lightBuilding: r.hf.lightBuilding, lightRoom: r.hf.lightRoom
+            } : null,
+            xc: r.campus === 'xc' ? {
+              building: r.xcBuilding, room: r.xcRoom, ends: r.ends || {}
+            } : null
+          });
+        }
+        // 顺带取校园卡余额（失败不影响主流程）
+        try {
+          const info = await this.attempt(a => HuiXin.cardInfo(a));
+          /* 实测结构 {data:{card:[{db_balance:354(分),...}]}}，兼容旧数组结构 */
+          const cardArr = (info && info.data && Array.isArray(info.data.card) && info.data.card)
+            || (Array.isArray(info && info.data) ? info.data : null);
+          const c = cardArr && cardArr[0];
+          const raw = c ? (c.dbBalance ?? c.db_balance) : null;
+          if (raw != null && Number.isFinite(Number(raw)) && r === st().real) Store.bindReal({ cardUpdated:true, cardYue: +(Number(raw) / 100).toFixed(2) });
+        }
+        catch (e) { if (r === st().real) this.problem = e; }
+        if (r !== st().real) return false;
+        if (!silent) {
+          toast('已同步最新电费');
+          if (currentTab === 'overview') renderOverview($('#page-overview'),false);
+        }
+        return true;
+      } catch (e) {
+        if (r === st().real) this.problem = e;
+        if (!silent) toast(e.message || '同步失败', false);
+        return false;
+      }
+    },
+
+    /* 真实充值：三步校园卡支付（宣城 feeitemid=414，合肥=408） */
+    async pay(meterKey, amount, psk) {
+      const r = st().real;
+      const auth = await this.ensureAuth();
+      const payload = r.payloads[meterKey];
+      if (!payload) throw new Error('缺少电表信息，请先同步一次');
+      const feeitemid = r.campus === 'xc' ? 414 : 408;
+      const thirdParty = JSON.stringify(payload);
+      return this.cardPayment(auth, {feeitemid,tranamt:amount,thirdParty},psk);
+    },
+
+    /* 洗衣/浴室账户查询（按手机号，真实接口） */
+    async queryFeeService(kind) {
+      const account = st().real;
+      const cfg = FEE_SVC[kind];
+      const phone = (st().settings[cfg.phoneKey] || '').trim();
+      if (!phone) throw new Error(`请先设置${cfg.provider}绑定的手机号`);
+      return this.attempt(async auth => {
+        const feeid = feeitemIdFor(kind);
+        const res = await HuiXin.feeitemQuery(auth, { feeitemid: feeid, telPhone: phone });
+        const map = (res && res.map) || {};
+        if (!map.data) throw new Error(map.tipinfo || '未查询到账户信息');
+        const yue = cfg.parseYuan(map.data, map.showData);
+        if (account !== st().real || phone !== st().settings[cfg.phoneKey] || feeid !== feeitemIdFor(kind)) throw new Error('账号已变更');
+        Store.bindReal({ [cfg.cacheKey]: { phone, feeitemid: feeid, yue, show: map.showData || null, data: map.data, ts: Date.now() } });
+        return { yue, show: map.showData || null };
+      });
+    },
+
+    /* 洗衣/浴室充值：与电费同款三步支付，third_party 为查询返回的账户数据 */
+    async payFeeitem(kind, amount, psk) {
+      const cfg = FEE_SVC[kind];
+      const cache = st().real[cfg.cacheKey];
+      const feeid = feeitemIdFor(kind);
+      if (!cache || !cache.data || cache.phone !== st().settings[cfg.phoneKey] || cache.feeitemid !== feeid) throw new Error('请先查询一次余额');
+      const auth = await this.ensureAuth();
+      return this.cardPayment(auth, {
+        feeitemid:feeid, tranamt:amount, thirdParty:JSON.stringify(cache.data)
+      },psk);
+    },
+
+    async cardPayment(auth, item, psk) {
+      const {orderId,payTypeId} = await HuiXin.payStep1(auth,item);
+      const {uuid,passwordKey} = await HuiXin.payStep2(auth,orderId,payTypeId);
+      try {
+        await HuiXin.payStep3(auth,orderId,payTypeId,uuid,passwordKey,psk);
+      } catch (e) {
+        if (['network','server','unknown'].includes(e.kind)) e.pendingOrder = orderId;
+        throw e;
+      }
+      return orderId;
+    },
+
+    /* 静默刷新已配置手机号的服务余额（失败不提示） */
+    async syncFeeServices() {
+      const s = st(), account = s.real;
+      const kinds = Object.keys(FEE_SVC).filter(k => (s.settings[FEE_SVC[k].phoneKey] || '').trim());
+      const ok = await Promise.all(kinds.map(async k => {
+        try { await this.queryFeeService(k); return true; }
+        catch (e) { if (account === st().real && e.kind === 'denied') this.problem = e; return false; }
+      }));
+      return ok.every(Boolean);
+    }
+  };
+
+  /* =========================================================
+   * 导航与路由
+   *  - 首页、课程表、我的为固定页，另可选择最多 3 个快捷应用
+   *  - 其余为子页：进入时 navbar 左侧出现返回按钮，所属 tab 保持高亮
+   * ========================================================= */
+  const NAV = {
+    home: { title: '工大盒子', large: '工大盒子' },
+    agenda: { title: '日程', large: '日程' },
+    overview: { title: '概览', large: '宿舍用电' },
+    trend: { title: '用电趋势', large: '用电趋势' },
+    records: { title: '用电记录', large: '用电记录' },
+    recharge: { title: '充值', large: '电费充值' },
+    appearance: { title: '外观', large: '外观' },
+    settings: { title: '设置', large: '设置' },
+    me: { title: '我的', large: '我的' },
+    washer: { title: '洗衣机充值', large: '洗衣机' },
+    bath: { title: '浴室充值', large: '浴室热水' },
+    bills: { title: '缴费记录', large: '缴费记录' },
+    paycode: { title: '付款码', large: '付款码' },
+    authcode: { title: '认证码', large: '认证码' },
+    cardbag: { title: '卡包', large: '卡包' },
+    cardlost: { title: '挂失·解挂', large: '校园卡' },
+    cbills: { title: '校园卡账单', large: '消费账单' },
+    messages: { title: '我的消息', large: '我的消息' },
+    feedback: { title: '意见反馈', large: '意见反馈' },
+    search: { title: '搜索', large: '搜索' },
+    profile: { title: '个人信息', large: '个人信息' },
+    cardpwd: { title: '卡片密码', large: '卡片密码' },
+    merc: { title: '商户服务', large: '商户服务' },
+    scan: { title: '扫一扫', large: '扫一扫' },
+    offlinecode: { title: '离线码', large: '离线码' },
+    codesort: { title: '付款码排序', large: '付款码排序' },
+    devices: { title: '设备管理', large: '设备管理' },
+    logs: { title: '登录日志', large: '登录日志' },
+    portal: { title: '信息门户', large: '信息门户' },
+    timetable: { title: '课程表', large: '课程表' },
+    grades: { title: '成绩单', large: '成绩单' },
+    exams: { title: '考试安排', large: '考试安排' },
+    lib: { title: '我的图书馆', large: '我的图书馆' },
+    xg: { title: '学工桌面', large: '学工桌面' },
+    xgjj: { title: '节假日离返校', large: '节假日离返校' },
+    focus: { title: '番茄专注', large: '番茄专注' },
+    countdown: { title: '倒数日', large: '倒数日' },
+    gpa: { title: '绩点模拟', large: '绩点模拟' },
+    oracle: { title: '灵感签', large: '灵感签' },
+    ykt: { title: '雨课堂', large: '雨课堂' },
+    yktclass: { title: '课堂', large: '课堂' },
+    yktcheckin: { title: '签到记录', large: '签到记录' },
+    yktrefs: { title: '题库重温', large: '题库重温' },
+    yktstatus: { title: '节点测速', large: '节点测速' }
+  };
+  /* ============ 快捷栏（tabbar）：首页 / 课程表 / 我的 固定，中间最多 3 个自选 ============ */
+  const QUICK_APPS = [
+    { key: 'ykt', name: '雨课堂', icon: 'rain' },
+    { key: 'grades', name: '成绩单', icon: 'trend' },
+    { key: 'exams', name: '考试安排', icon: 'doc' },
+    { key: 'lib', name: '图书馆', icon: 'book' },
+    { key: 'authcode', name: '认证码', icon: 'identity' },
+    { key: 'agenda', name: '日程', icon: 'records' },
+    { key: 'focus', name: '番茄专注', icon: 'focus' },
+    { key: 'countdown', name: '倒数日', icon: 'flag' },
+    { key: 'gpa', name: '绩点模拟', icon: 'calc' },
+    { key: 'oracle', name: '灵感签', icon: 'spark' },
+    { key: 'overview', name: '宿舍用电', icon: 'zap' },
+    { key: 'washer', name: '洗衣机', icon: 'washer' },
+    { key: 'bath', name: '浴室', icon: 'droplet' },
+    { key: 'paycode', name: '付款码', icon: 'qrcode' },
+    { key: 'cardbag', name: '卡包', icon: 'card' },
+    { key: 'cbills', name: '卡账单', icon: 'bill' },
+    { key: 'bills', name: '缴费记录', icon: 'records' },
+    { key: 'messages', name: '消息', icon: 'message' },
+    { key: 'search', name: '搜索', icon: 'search' },
+    { key: 'scan', name: '扫一扫', icon: 'scan' }
+  ];
+  const QUICK_MAX = 3;
+  const quickbar = () => (st().settings.quickbar || []).filter(k => QUICK_APPS.some(a => a.key === k)).slice(0, QUICK_MAX);
+  const isRoot = t => t === 'home' || t === 'me' || t === 'timetable' || quickbar().includes(t);
+  /* 页面 -> 快捷栏高亮：电费族在「用电概览」入栏时归属它，否则归属首页 */
+  function ownerTab(t) {
+    if (isRoot(t)) return t;
+    if (trail.length && isRoot(trail[0].tab)) return trail[0].tab;
+    if (['appearance','settings','devices','logs','profile','feedback'].includes(t)) return 'me';
+    if (/^(overview|trend|records|recharge)$/.test(t) && quickbar().includes('overview')) return 'overview';
+    if (/^ykt/.test(t) && quickbar().includes('ykt')) return 'ykt';
+    return 'home';
+  }
+  /* 深链直接进入子页时的默认返回目标。 */
+  const DEFAULT_BACK = {
+    trend: 'overview', records: 'overview', recharge: 'overview', settings: 'me', appearance: 'settings',
+    washer: 'home', bath: 'home', bills: 'home',
+    paycode: 'home', authcode: 'home', cardbag: 'home', cardlost: 'home',
+    cbills: 'home', messages: 'home', feedback: 'home',
+    search: 'home', profile: 'home', cardpwd: 'home', merc: 'home',
+    scan: 'home', offlinecode: 'paycode', codesort: 'paycode',
+    devices: 'me', logs: 'devices',
+    portal: 'home', grades: 'portal',
+    exams: 'portal', lib: 'portal', xg: 'portal', xgjj: 'xg',
+    focus: 'home', countdown: 'home', gpa: 'home', oracle: 'home',
+    ykt: 'home', yktclass: 'ykt', yktcheckin: 'ykt', yktrefs: 'ykt', yktstatus: 'ykt'
+  };
+  function renderTabbar() {
+    const items = [
+      { key: 'home', label: '首页', svg: I.home },
+      { key: 'timetable', label: '课程表', svg: I.calendar },
+      ...quickbar().map(k => {
+        const a = QUICK_APPS.find(x => x.key === k);
+        return { key: k, label: a.name, svg: I[a.icon] };
+      }),
+      { key: 'me', label: '我的', svg: I.user }
+    ];
+    $('#tabbar').innerHTML = '<div class="rail-brand"><img src="favicon.png" alt="">工大盒子</div>' + items.map(it => `
+      <button class="tab-item" data-tab="${it.key}">
+        <i class="tab-marker"></i>${it.svg}<span>${it.label}</span>
+      </button>`).join('');
+    if (currentTab) markActiveTab(currentTab);
+  }
+
+  function markActiveTab(tab) {
+    const activeTab = ownerTab(tab);
+    const from = $('.tab-item.active')?.getBoundingClientRect();
+    $$('.tab-item').forEach(b => {
+      b.classList.toggle('active', b.dataset.tab === activeTab);
+      if (b.dataset.tab === activeTab) b.setAttribute('aria-current','page');
+      else b.removeAttribute('aria-current');
+    });
+    const active = $('.tab-item.active');
+    if (!from || !active || reducedMotion.matches || !active.animate) return;
+    const to = active.getBoundingClientRect();
+    const dx = from.x - to.x, dy = from.y - to.y;
+    if (!dx && !dy) return;
+    // 高亮跟随目标标签，横竖布局共用相对位移。
+    const marker = active.querySelector('.tab-marker');
+    marker.animate([{transform:`translate(${dx}px,${dy}px)`},{transform:'none'}],
+      {duration:245,easing:'cubic-bezier(.22,1,.36,1)'});
+  }
+
+  const trail = [];
+  const pagesEl = $('#pages');
+  let currentTab = null;
+  function navigateBack() {
+    const entry = trail.pop();
+    switchTab(entry?.tab || DEFAULT_BACK[currentTab] || 'home', true, true);
+    pagesEl.scrollTop = entry?.top || 0;
+  }
+  function setNav(tab) {
+    $('#screen').dataset.route = tab;
+    $('#navTitle').textContent = NAV[tab].large;
+    const right = $('#navRight'), left = $('#navLeft');
+    right.replaceChildren();
+    left.replaceChildren();
+    const action = (parent, id, title, icon, fn) => {
+      const el = document.createElement('button');
+      el.id = id;
+      el.className = 'nav-btn';
+      el.setAttribute('aria-label', title);
+      el.title = title;
+      el.innerHTML = icon;
+      el.onclick = fn;
+      parent.appendChild(el);
+    };
+    if (trail.length || !isRoot(tab)) action(left,'navBack','返回',TT_CHEV_L,navigateBack);
+    if (tab === 'home') {
+      if (!quickbar().includes('search')) action(right,'navSearch','搜索',I.search,() => switchTab('search'));
+      if (!quickbar().includes('scan')) action(right,'navScan','扫一扫',I.scan,() => switchTab('scan'));
+    }
+    if (tab === 'overview' && isReal()) action(right,'navRefresh','同步电费',I.refresh,async e => {
+      const button = e.currentTarget;
+      button.disabled = true;
+      try { await Real.sync(false); } finally { button.disabled = false; }
+    });
+    if (tab === 'agenda') action(right,'navAdd','新建日程',I.plus,() => editEvent({date:agendaDate}));
+    if (tab === 'records') action(right,'navExport','导出 CSV',I.export,exportCSV);
+    if (tab === 'devices' && isReal()) action(right,'navLogs','登录日志',I.clock||I.doc,()=>switchTab('logs'));
+    if (tab === 'me') action(right,'meSettings','设置',I.settings,() => switchTab('settings'));
+    if (tab === 'grades') action(right,'navGpa','绩点模拟',I.calc,() => {
+      const n = lastGradeList?.length ? CampusTools.importGradesToGpa(lastGradeList) : 0;
+      switchTab('gpa');
+      if (n) toast(`已导入 ${n} 门课程`);
+    });
+    if (tab === 'timetable' && !quickbar().includes('agenda'))
+      action(right,'navAgenda','日程',I.records,() => openService('agenda'));
+    if (tab === 'ykt' && window.YktUI) {
+      action(right,'navYktScan','动态码签到',I.scan,() => YktUI.openQrCheckinSheet(yktCtx(), info => {
+        YktUI.openClassroom({ mode:'live', lessonId:info.lesson_id, server:info.server, lessonToken:info.lesson_token, bearerToken:info.bearer_token, presId:info.active_presentation_id, presList:info.presentation_list }, yktCtx());
+        switchTab('yktclass');
+      }));
+      action(right,'navYktRefresh','刷新课堂',I.refresh,() => YktUI.renderHub(ensurePage('ykt'), yktCtx(), { refresh:true, loud:true }));
+    }
+    if (tab === 'yktclass' && window.YktUI) {
+      action(right,'navYktClsRefresh','刷新课件',I.refresh,() => YktUI.refreshClassroom());
+      action(right,'navYktClsSet','随堂设置',I.settings,() => YktUI.openSettingsSheet(yktCtx()));
+    }
+    if (tab === 'yktcheckin' && window.YktUI) {
+      action(right,'navYktCkRefresh','刷新记录',I.refresh,() => YktUI.renderCheckin(ensurePage('yktcheckin'), yktCtx(), { refresh:true, loud:true }));
+    }
+    if (tab === 'yktrefs' && window.YktUI) {
+      action(right,'navYktRefsBatch','批量管理',I.edit,() => YktUI.toggleRefsBatch());
+    }
+    if (tab === 'yktstatus' && window.YktUI) {
+      action(right,'navYktStRefresh','重新测速',I.refresh,() => YktUI.renderStatus(ensurePage('yktstatus'), yktCtx()));
+    }
+  }
+
+  function switchTab(tab, force, back, fromBar = false) {
+    if (!Object.prototype.hasOwnProperty.call(NAV,tab)) tab = 'home';
+    if (!back && tab === 'agenda' && !agendaTarget) agendaDate = fmtDate(new Date());
+    if (tab === 'agenda' && agendaTarget) {
+      agendaDate = agendaTarget;
+      agendaTarget = '';
+    }
+    if (tab === currentTab && !force) {
+      if (fromBar && trail.length) { trail.length = 0; setNav(tab); }
+      if (tab === 'agenda') renderAgenda($('#page-agenda'));
+      pagesEl.scrollTo({top:0,behavior:reducedMotion.matches ? 'auto' : 'smooth'});
+      return;
+    }
+    if (tab === 'search' && !back) lastSearch = '';
+    if (currentTab && tab !== currentTab) $('#toast').classList.remove('show');
+    if (!back && tab !== currentTab) {
+      if (fromBar || (isRoot(tab) && currentTab !== 'search' && tab !== 'agenda')) trail.length = 0;
+      else if (currentTab) trail.push({ tab:currentTab, top:pagesEl.scrollTop });
+    }
+    $('#screen').classList.toggle('going-back', !!back);
+    if (tab !== 'paycode' && tab !== 'authcode') {
+      clearInterval(codeTimer); clearInterval(codeTick);   // 离开动态码页即停轮换
+    }
+    if (tab !== 'timetable') ttRolloverStop();   // 离开课表页即停跨天跟随
+    if (tab !== 'scan') stopScanSession();   // 离开扫一扫页即停相机与识别循环
+    if (tab !== 'yktclass' && window.YktUI) YktUI.cleanupClassroom();
+    currentTab = tab;
+    markActiveTab(tab);
+    $$('.page').forEach(p => p.classList.toggle('active', p.id === 'page-' + tab));
+    setNav(tab);
+    render(tab);
+    const pg = $('#page-' + tab);
+    if (pg) pg.classList.add('active');
+    pagesEl.scrollTop = 0;
+    $('#navbar').classList.remove('scrolled');
+  }
+
+  $('#tabbar').addEventListener('click', e => {
+    const btn = e.target.closest('.tab-item');
+    if (btn) {
+      switchTab(btn.dataset.tab,false,false,true);
+    }
+  });
+  pagesEl.addEventListener('scroll', () => {
+    $('#navbar').classList.toggle('scrolled', pagesEl.scrollTop > 3);
+  }, { passive:true });
+
+  function ensurePage(tab) {
+    let p = $('#page-' + tab);
+    if (!p) {
+      p = document.createElement('div');
+      p.className = 'page' + (tab === currentTab ? ' active' : '');
+      p.id = 'page-' + tab;
+      pagesEl.appendChild(p);
+    }
+    return p;
+  }
+
+  function render(tab) {
+    const p = ensurePage(tab);
+    const map = {
+      home: renderHome, agenda: renderAgenda, overview: renderOverview, trend: renderTrend, records: renderRecords,
+      recharge: renderRecharge, settings: renderSettings, me: renderMe,
+      appearance: p => Appearance.render(p,{setupSeg,applyTheme,serviceGrid,confirmAction}),
+      washer: p2 => renderFeeService(p2, 'washer'), bath: p2 => renderFeeService(p2, 'bath'),
+      bills: renderBills,
+      paycode: p2 => renderCodePage(p2, 'paycode'),
+      authcode: p2 => renderCodePage(p2, 'authcode'),
+      cardbag: renderCardBag, cardlost: renderCardLost, cbills: renderCardBills,
+      messages: renderMessages, feedback: renderFeedback,
+      search: renderSearch, profile: renderProfile, cardpwd: renderCardPwd, merc: renderMerc,
+      scan: renderScan, offlinecode: renderOfflineCode, codesort: renderCodeSort,
+      devices: renderDevices, logs: renderLogs,
+      portal: renderPortal, timetable: renderTimetable, grades: renderGrades,
+      exams: renderExams, lib: renderLib, xg: renderXg, xgjj: renderXgjj,
+      focus: p2 => CampusTools.renderFocusPage(p2, {
+        I, setupSeg, toast, todayCourses: scheduleDays(fmtDate(new Date()), 1)[0]?.courses || []
+      }),
+      countdown: p2 => CampusTools.renderCountdownPage(p2, {
+        I, openSheet, closeSheet, confirmAction, toast, openAgenda,
+        exams: examEntries(WebVpn.E5.cachedExams() || [], fmtDate(new Date()), new Date().getHours() * 100 + new Date().getMinutes()).filter(x => x.tm)
+      }),
+      gpa: p2 => CampusTools.renderGpaPage(p2, { I, setupSeg, toast }),
+      oracle: p2 => CampusTools.renderOraclePage(p2, { I, setupSeg, toast }),
+      ykt: p2 => YktUI.renderHub(p2, yktCtx()),
+      yktclass: p2 => YktUI.renderClassroom(p2, yktCtx()),
+      yktcheckin: p2 => YktUI.renderCheckin(p2, yktCtx()),
+      yktrefs: p2 => YktUI.renderRefs(p2, yktCtx()),
+      yktstatus: p2 => YktUI.renderStatus(p2, yktCtx())
+    };
+    (map[tab] || renderHome)(p);
+  }
+
+  function yktCtx() {
+    return { I, openSheet, closeSheet, setupSeg, switchTab, toast, copyText, skeletonHtml, decodeQrImage };
+  }
+
+  /* =========================================================
+   * 概览
+   * ========================================================= */
+  let rechargeMeter = null;
+  let lastGradeList = null;
+
+  function renderOverview(p, auto = true) {
+    const s = st(), r = s.real;
+    const t = Store.today();
+    const week = Store.lastNDays(7);
+    const month = Store.monthTotal();
+    const ms = meters();
+
+    /* 未绑定时显示引导，不展示任何编造数据 */
+    if (!isReal() && s.settings.mode === 'demo') {
+      unboundGuide(p,'obBind');
+      p.querySelector('.card').insertAdjacentHTML('beforeend',
+        '<button class="btn ghost" id="obManual">手动抄表</button>');
+      p.querySelector('#obManual').onclick = () => {
+        Store.updateSettings({ mode:'manual' });
+        render(currentTab);
+        if (!s.readings.length) UI.openMeterSheet();
+      };
+      if (s.days.length || s.transactions.length) {
+        p.insertAdjacentHTML('beforeend',menuRow('priorRecords','records','历史记录'));
+        $('#priorRecords').onclick = () => switchTab('records');
+      }
+      return;
+    }
+
+    const unitOf = k => (r.units && r.units[k]) || 'yuan';
+    const balText = k => s.balances[k] == null ? '—'
+      : (unitOf(k) === 'kwh'
+        ? `${s.balances[k].toFixed(2)}<small style="margin-left:3px">度</small>`
+        : `<small>¥</small>${money(s.balances[k])}`);
+    const balYuan = k => s.balances[k] == null ? 0 : (unitOf(k) === 'kwh'
+      ? s.balances[k] * (k === 'light' ? s.settings.lightPrice : s.settings.acPrice)
+      : s.balances[k]);
+    const monthCost = ms.reduce((sum, m) => {
+      const v = month[m.key] || 0;
+      const price = m.key === 'light' ? s.settings.lightPrice : s.settings.acPrice;
+      return sum + v * price;
+    }, 0);
+    const budget = s.settings.monthlyBudget;
+    const manual = !isReal();
+    const room = manual ? '手动抄表' : r.campus === 'xc' ? r.xcBuilding + ' 号楼 ' + r.xcRoom + ' 室' : r.hf.base + ' · ' + r.hf.roomName;
+    const weekTotal = Store.rangeTotal(week);
+    const weekAvgYuan = (weekTotal.ac * s.settings.acPrice + weekTotal.light * s.settings.lightPrice) / 7;
+    const totalBalYuan = ms.reduce((sum, m) => sum + balYuan(m.key), 0);
+    const estDays = !manual && totalBalYuan > 0 && weekAvgYuan > 0.05 ? Math.max(1, Math.round(totalBalYuan / weekAvgYuan)) : null;
+    p.innerHTML = `
+      <section class="power-summary">
+        <div class="summary-head">${I.pin}<b>${escHtml(room)}</b>
+          ${!manual && r.lastSync ? `<small>${fmtTs(r.lastSync)} 更新</small>` : ''}</div>
+        <div class="summary-body">
+          <div><small>本月预估电费</small><b>¥${monthCost.toFixed(2)}</b></div>
+          <button id="powerAction">${manual ? '抄表' : '充值'} ${TT_CHEV_R}</button>
+        </div>
+        ${budget > 0 ? `<div class="budget"><progress max="${budget}" value="${monthCost}"></progress>
+          <span>预算 ¥${budget}</span> <strong>${budget < monthCost ? '已超出' : '剩余'} ¥${money(Math.abs(monthCost-budget))}</strong></div>` : ''}
+      </section>
+      <div class="meter-grid">
+        ${ms.map(m => {
+          const bal = s.balances[m.key];
+          const tv = t ? t[m.key] : null;
+          const mVal = s.meters[m.key];
+          return `
+          <button type="button" class="meter-card ${m.key === 'ac' ? 'ac' : (m.key === 'light' ? 'light' : 'roomcard')}" data-meter="${m.key}">
+            <div class="mc-head">${m.icon}<span class="mc-name">${m.name}</span>${bal != null && s.settings.lowThreshold > 0 && balYuan(m.key) < s.settings.lowThreshold ? '<span class="mc-warn">偏低</span>' : ''}</div>
+            <div class="mc-balance">${manual ? (mVal == null ? '—' : mVal + '<small> 度</small>') : balText(m.key)}</div>
+            <div class="mc-sub"><span>${manual ? '表读数' : '余额'} · 今日 ${tv != null ? tv + ' 度' : '—'}</span></div>
+          </button>`;
+        }).join('')}
+      </div>
+
+      <div class="usage-strip">
+        <span>今日 <b>${t ? (t.ac+t.light).toFixed(1) + ' 度' : '—'}</b></span>
+        <span>本月 <b>${(month.ac+month.light).toFixed(1)} 度</b></span>
+        ${estDays != null ? `<span>约可用 <b>${estDays} 天</b></span>` : ''}
+      </div>
+
+      <div class="card">
+        <div class="mini-card-head">
+          <span class="mch-title">近 7 天走势</span>
+          <button class="mch-link" data-goto="trend">查看趋势 ›</button>
+        </div>
+        <div class="chart-wrap">
+          <canvas class="chart" id="miniChart"></canvas>
+          <div class="chart-tip" id="miniTip"></div>
+        </div>
+        <div class="chart-legend">
+          ${ms.map(m => `<span class="lg"><i style="background:${m.color}"></i>${m.name.replace('用电', '').replace('电费', '')}</span>`).join('')}
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="mini-card-head">
+          <span class="mch-title">用电记录</span>
+          <button class="mch-link" data-goto="records">全部记录 ›</button>
+        </div>
+        ${Store.dayList().slice(-3).reverse().map(d => `<div class="info-row"><span>${d.date}</span><b>${(d.ac + d.light).toFixed(1)} 度 · ¥${money(Store.costOf(d))}</b></div>`).join('') || '<div class="day-empty">暂无记录</div>'}
+      </div>`;
+    $('#powerAction').onclick = () => manual ? UI.openMeterSheet() : switchTab('recharge');
+    p.querySelectorAll('.meter-card[data-meter]').forEach(card => card.onclick = () => {
+      if (manual) UI.openMeterSheet(card.dataset.meter);
+      else { rechargeMeter = card.dataset.meter; switchTab('recharge'); }
+    });
+    p.querySelectorAll('[data-goto]').forEach(b => b.onclick = () => switchTab(b.dataset.goto));
+
+    const chart = new LineChart($('#miniChart'), $('#miniTip'), { height: 148, series: [] });
+    chart.opts.dates = week.map(d => d.date);
+    chart.setData(ms.map(m => ({
+      key: m.key, label: m.name, color: m.color,
+      data: week.map(d => ({ x: d.date.slice(5).replace('-', '/'), y: d[m.key] || 0 }))
+    })));
+
+    if (auto && isReal()) Real.sync(true).then(ok => {
+      if (currentTab !== 'overview' || r !== st().real) return;
+      if (ok) renderOverview(p,false);
+      else if (Real.problem) {
+        const note = document.createElement('div');
+        note.className = 'sync-note';
+        note.textContent = Real.problem.message;
+        p.querySelector('.power-summary')?.after(note);
+      }
+    });
+  }
+
+  function txRow(tx) {
+    const m = meterInfo(tx.meter);
+    return `
+      <div class="group-row" style="padding:12px 16px">
+        <div class="row-icon" style="background:${m.color};width:34px;height:34px;border-radius:10px">${m.icon}</div>
+        <div class="row-main">
+          <div class="row-title" style="font-size:0.9375rem">${m.name}充值</div>
+          <div class="row-sub">${tx.method} · ${new Date(tx.ts).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' })}</div>
+        </div>
+        <div class="row-value strong">+¥${tx.amount.toFixed(2)}</div>
+      </div>`;
+  }
+
+  /* =========================================================
+   * 趋势
+   * ========================================================= */
+  function renderTrend(p) {
+    const ms = meters();
+    const bothFirst = ms.length > 1;   // 多表时默认展示对比，对比按钮放最左
+    p.innerHTML = `
+      <div class="seg" id="trendMetric">
+        ${bothFirst ? '<button class="seg-item active" data-value="both">对比</button>' : ''}
+        ${ms.map((m, i) => `<button class="seg-item ${!bothFirst && i === 0 ? 'active' : ''}" data-value="${m.key}">${m.name.replace('用电', '').replace('电费', '')}</button>`).join('')}
+      </div>
+      <div class="seg" id="trendRange">
+        <button class="seg-item active" data-value="7">近 7 天</button>
+        <button class="seg-item" data-value="30">近 30 天</button>
+        <button class="seg-item" data-value="90">近 90 天</button>
+      </div>
+      ${Store.dayList().length ? '' : '<div class="day-empty">暂无用电数据</div>'}
+      <div class="card">
+        <div class="chart-wrap">
+          <canvas class="chart" id="trendChart"></canvas>
+          <div class="chart-tip" id="trendTip"></div>
+        </div>
+        <div class="chart-legend" id="trendLegend"></div>
+      </div>
+      <div class="stat-row" id="trendStats"></div>
+      <div class="card usage-split" id="trendSplit"></div>
+    `;
+
+    const metric = { v: bothFirst ? 'both' : ms[0].key }, range = { v: '7' };
+    let chart = null;
+
+    function priceOf(key) {
+      const s = st().settings;
+      return key === 'light' ? s.lightPrice : (key === 'ac' ? s.acPrice : (s.acPrice + s.lightPrice) / 2);
+    }
+
+    function update() {
+      const days = Store.lastNDays(Number(range.v));
+      let series;
+      if (metric.v === 'both') {
+        series = ms.map(m => ({
+          key: m.key, label: m.name, color: m.color,
+          data: days.map(d => ({ x: d.date.slice(5).replace('-', '/'), y: d[m.key] || 0 }))
+        }));
+      } else {
+        const m = ms.find(x => x.key === metric.v) || ms[0];
+        series = [{ key: m.key, label: m.name, color: m.color, data: days.map(d => ({ x: d.date.slice(5).replace('-', '/'), y: d[m.key] || 0 })) }];
+      }
+      if (!chart) {
+        chart = new LineChart($('#trendChart'), $('#trendTip'), { height: 250, series: [] });
+      }
+      chart.opts.dates = days.map(d => d.date);
+      chart.setData(series);
+
+      $('#trendLegend').innerHTML = series.map(s =>
+        `<span class="lg"><i style="background:${s.color}"></i>${s.label}</span>`).join('');
+
+      const pick = d => metric.v === 'both' ? ms.reduce((a, m) => a + (d[m.key] || 0), 0) : (d[metric.v] || 0);
+      const vals = days.map(pick);
+      const total = vals.reduce((a,b)=>a+b,0);
+      const avg = +(total/days.length).toFixed(2);
+      const parts = series.map(s=>{
+        const kwh = s.data.reduce((n,d)=>n+d.y,0);
+        return {...s,kwh,fee:kwh*priceOf(s.key)};
+      });
+      const cost = money(parts.reduce((sum,x)=>sum+x.fee,0));
+      $('#trendSplit').innerHTML = parts.map(m=>`<div class="usage-part">
+        <div><b>${m.label}</b><small>¥${priceOf(m.key)}/度</small>
+          <strong>${+m.kwh.toFixed(2)} 度 · ¥${money(m.fee)}</strong></div>
+        <div class="usage-track"><i style="background:${m.color};width:${total?100*m.kwh/total:0}%"></i></div>
+      </div>`).join('');
+      const maxIdx = vals.indexOf(Math.max(...vals));
+      $('#trendStats').innerHTML = `
+        <div class="stat-cell"><div class="sc-num">${+total.toFixed(2)}<small>度</small></div><div class="sc-label">合计用电</div></div>
+        <div class="stat-cell"><div class="sc-num">${avg}<small>度</small></div><div class="sc-label">日均用电</div></div>
+        <div class="stat-cell"><div class="sc-num">¥${cost}</div><div class="sc-label">预估电费</div></div>
+      `;
+      if (vals[maxIdx] === 0) return;
+      const peakDay = days[maxIdx];
+      $('#trendStats').insertAdjacentHTML('beforeend',
+        `<div style="grid-column:1/-1;text-align:center;margin-top:2px">
+          <span class="peak-tag">用电峰值 ${peakDay.date.slice(5).replace('-', '/')} · ${+pick(peakDay).toFixed(2)} 度</span>
+        </div>`);
+    }
+
+    setupSeg(p, () => {});
+    p.querySelector('#trendMetric').onclick = e => {
+      const it = e.target.closest('.seg-item'); if (!it) return;
+      metric.v = it.dataset.value; update();
+    };
+    p.querySelector('#trendRange').onclick = e => {
+      const it = e.target.closest('.seg-item'); if (!it) return;
+      range.v = it.dataset.value; update();
+    };
+    update();
+  }
+
+  /* =========================================================
+   * 记录
+   * ========================================================= */
+  function renderRecords(p, saved = {}) {
+    p.innerHTML = `
+      <div class="seg" id="recSeg">
+        <button class="seg-item active" data-value="usage">每日用电</button>
+        <button class="seg-item" data-value="tx">充值流水</button>
+      </div>
+      <div class="record-controls"></div>
+      <div id="recBody"></div>
+    `;
+
+    const view = { v:'usage', month:'', ...saved };
+    const months = [...new Set([
+      ...st().days.map(d => d.date.slice(0,7)),
+      ...st().transactions.map(t => fmtDate(new Date(t.ts)).slice(0,7))
+    ])].sort().reverse();
+    if (months.length > 1) {
+      const filter = document.createElement('select');
+      filter.setAttribute('aria-label','记录月份');
+      filter.className = 'ios-input month-filter';
+      filter.add(new Option('全部月份',''));
+      months.forEach(m => filter.add(new Option(m,m)));
+      filter.value = view.month;
+      filter.onchange = () => { view.month = filter.value; update(); };
+      p.querySelector('.record-controls').appendChild(filter);
+    }
+
+    function update() {
+      const body = p.querySelector('#recBody');
+      const manual = st().settings.mode==='manual';
+      p.querySelector('.record-controls button')?.remove();
+      if (manual && view.v==='usage') {
+        const add = document.createElement('button');
+        add.className = 'text-link';
+        add.id = 'recMeterBtn';
+        add.innerHTML = I.plus+' 抄表';
+        add.onclick = ()=>UI.openMeterSheet();
+        p.querySelector('.record-controls').appendChild(add);
+      }
+      if (view.v === 'usage') {
+        const s = st(), ms = meters();
+        const list = Store.dayList().filter(d => d.date.startsWith(view.month)).reverse();
+        if (!list.length) {
+          body.innerHTML = `<div class="empty-hint">${I.doc}<br>暂无用电记录</div>`;
+          return;
+        }
+        const sum = Store.rangeTotal(list);
+        const readings = new Map(s.readings.map(x=>[x.date+x.meter,x.reading]));
+        body.innerHTML = `<div class="ledger-total"><span>${list.length} 天</span>
+          <b>${+(sum.ac+sum.light).toFixed(2)} 度 · ¥${money(Store.costOf(sum))}</b></div>
+          <div class="group reading-list">${list.map(d => {
+            const total = d.ac + d.light;
+            const today = d.date===fmtDate(new Date());
+            return `<details class="reading-day" ${d.date===saved.expanded?'open':''}>
+              <summary><span>${today?'今天':d.date}</span><b>${+total.toFixed(2)} 度</b>
+                <strong>¥${money(Store.costOf(d))}</strong>${I.down}</summary>
+              ${ms.map(m=>{
+                const price = s.settings[m.key+'Price'];
+                const reading = readings.get(d.date+m.key);
+                const tag = manual?'button':'div';
+                const hint = manual ? reading==null ? '补录' : '读数 '+reading : '¥'+price+'/度';
+                return `<${tag} class="rec-line" data-date="${d.date}" data-meter="${m.key}">
+                  <span class="rec-ico ${m.key}">${m.icon}</span>
+                  <span class="rec-name"><span class="rn-t">${m.name}</span><span class="rn-s">${hint}</span></span>
+                  <span class="rec-val"><span class="rv-kwh">${d[m.key]||0} 度</span>
+                    <span class="rv-yuan">¥${money((d[m.key]||0)*price)}</span></span>
+                  ${manual?I.edit:''}</${tag}>`;
+              }).join('')}</details>`;
+          }).join('')}</div>`;
+        body.querySelectorAll('button.rec-line').forEach(btn=>btn.onclick=()=>{
+          const {date,meter} = btn.dataset;
+          UI.openMeterSheet(meter,date,day=>{
+            const top = pagesEl.scrollTop;
+            renderRecords(p,{month:view.month?day.slice(0,7):'',expanded:day});
+            pagesEl.scrollTop = top;
+          });
+        });
+      } else {
+        const txs = st().transactions.filter(t => fmtDate(new Date(t.ts)).startsWith(view.month));
+        body.innerHTML = txs.length
+          ? `<div class="ledger-total"><span>${txs.length} 笔</span><b>合计 ¥${money(txs.reduce((sum,t)=>sum+t.amount,0))}</b></div><div class="group">${txs.map(txRow).join('')}</div>`
+          : `<div class="empty-hint">${I.card}<br>暂无充值记录</div>`;
+      }
+    }
+
+    setupSeg(p, () => {});
+    p.querySelector('#recSeg').onclick = e => {
+      const it = e.target.closest('.seg-item'); if (!it) return;
+      view.v = it.dataset.value; update();
+    };
+    update();
+  }
+
+  /* =========================================================
+   * 充值
+   * ========================================================= */
+  // 三类充值使用同一金额选择器。清空自填金额后保持未选，避免误用预设值。
+  function amountPicker(presets,inputId) {
+    return `<div class="section-title">充值金额</div>
+      <div class="amt-grid">${presets.map(v=>`<button class="amt-item" data-amt="${v}">
+        <span class="a-num"><small>¥</small>${v}</span></button>`).join('')}</div>
+      <input class="ios-input custom-amount" id="${inputId}" inputmode="decimal" type="text"
+        autocomplete="off" maxlength="12" placeholder="其他金额（元）" aria-label="其他金额（元）">
+      <div class="amount-error" role="alert" hidden>金额为 1 至 500 元，最多两位小数</div>
+      <button class="btn primary pay-action" id="${inputId==='customAmt'?'payBtn':'fsPay'}"></button>`;
+  }
+  function wireAmounts(p,sel,confirm) {
+    const input = p.querySelector('.custom-amount'), action = p.querySelector('.pay-action');
+    const error = p.querySelector('.amount-error');
+    input.value = sel.custom;
+    const amount = () => sel.custom ? Number(sel.custom) : sel.amount;
+    const valid = () => (!sel.custom || /^\d+(?:\.\d{1,2})?$/.test(sel.custom)) && amount()>=1 && amount()<=500;
+    function paint() {
+      p.querySelectorAll('[data-amt]').forEach(btn=>{
+        const on = !sel.custom && +btn.dataset.amt===sel.amount;
+        btn.classList.toggle('selected',on);
+        btn.setAttribute('aria-pressed',on);
+      });
+      action.textContent = valid() ? '校园卡充值  ¥'+money(amount()) : '校园卡充值';
+      error.hidden = true;
+      input.setAttribute('aria-invalid',!!sel.custom && !valid());
+    }
+    p.querySelectorAll('[data-amt]').forEach(btn=>btn.onclick=()=>{
+      sel.amount = +btn.dataset.amt;
+      sel.custom = input.value = '';
+      paint();
+    });
+    input.oninput = () => {
+      sel.custom = input.value.trim();
+      sel.amount = null;
+      paint();
+    };
+    action.onclick = () => {
+      if (!valid()) {
+        error.hidden = false;
+        input.setAttribute('aria-invalid','true');
+        input.focus();
+        return;
+      }
+      confirm(amount());
+    };
+    paint();
+  }
+  function renderRecharge(p) {
+    const s = st(), r = s.real;
+
+    if (!isReal()) return unboundGuide(p,'rcBind');
+
+    const ms = meters();
+    const unitOfR = k => (r.units && r.units[k]) || 'yuan';
+    const preferred = rechargeMeter && ms.some(m => m.key === rechargeMeter) ? rechargeMeter : ms[0].key;
+    rechargeMeter = null;
+    const sel = { meter: preferred, amount: 50, custom: '' };
+    const h5PayUrl = () => {
+      const id = r.campus === 'xc' ? 414 : 408;
+      return `http://121.251.19.62/charge-app/?name=pays&appsourse=ydfwpt&id=${id}&paymentUrl=http://121.251.19.62/plat&token=${r.auth || ''}`;
+    };
+
+    p.innerHTML = `
+      <div class="meter-pick" style="${ms.length === 1 ? 'grid-template-columns:1fr' : ''}">
+        ${ms.map(m => `
+          <button aria-pressed="${sel.meter === m.key}" class="mp-item ${sel.meter === m.key ? 'selected sel-' + m.key : ''}" data-meter="${m.key}">
+            <svg class="mp-check" viewBox="0 0 24 24" fill="none" stroke="#007AFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+            <div class="mp-dot" style="background:${m.color}">${m.icon}</div>
+            <div class="mp-name">${m.name}</div>
+            <div class="mp-bal">当前余额 ${s.balances[m.key] == null ? '—' : (unitOfR(m.key) === 'kwh' ? s.balances[m.key].toFixed(2) + ' 度' : '¥' + money(s.balances[m.key]))}</div>
+          </button>`).join('')}
+      </div>
+
+      ${amountPicker([20,50,100,150,200,300],'customAmt')}
+      <button class="text-link official-link" id="h5PayLink">学校缴费页 ›</button>
+    `;
+
+    wireAmounts(p,sel,amt=>UI.openRealPaySheet(sel.meter,amt));
+    p.querySelectorAll('.mp-item').forEach(b => b.onclick = () => {
+      sel.meter = b.dataset.meter;
+      p.querySelectorAll('.mp-item').forEach(x => {
+        x.classList.remove('selected', 'sel-ac', 'sel-light', 'sel-room');
+        x.setAttribute('aria-pressed',x===b);
+      });
+      b.classList.add('selected', 'sel-' + sel.meter);
+    });
+    const h5 = $('#h5PayLink');
+    if (h5) h5.onclick = e => { e.preventDefault(); window.open(h5PayUrl(), '_blank'); };
+  }
+
+  function renderSettings(p) {
+    const s = st().settings;
+    p.innerHTML = `
+      <div class="group">
+        ${menuRow('meAppearance','tune','外观',Appearance.label())}
+        ${menuRow('meQuickbar','apps','快捷栏',quickbar().length + ' / ' + QUICK_MAX)}
+      </div>
+      <div class="section-title">宿舍用电</div>
+      <div class="group">
+        ${!isReal() ? `<button class="menu-row group-row clickable" id="meModeSw" role="switch" aria-checked="${s.mode === 'manual'}">
+          <span class="menu-icon">${I.meter}</span><span class="row-main">手动抄表</span><span class="ios-switch ${s.mode === 'manual' ? 'on' : ''}"></span></button>` : ''}
+        ${menuRow('mePrice','zap','电价','¥' + s.acPrice + ' / ¥' + s.lightPrice)}
+        ${menuRow('meBudget','trend','每月电费预算',s.monthlyBudget ? '¥' + s.monthlyBudget : '未设置')}
+        ${menuRow('meThreshold','warn','低余额提醒',s.lowThreshold ? '¥' + s.lowThreshold : '关闭')}
+      </div>
+      <div class="section-title">本机数据</div>
+      <div class="group">
+        ${menuRow('meReset','trash','清空本机数据','',true)}
+      </div>`;
+    $('#meAppearance').onclick = () => switchTab('appearance');
+    $('#meQuickbar').onclick = () => UI.openQuickbarSheet();
+    $('#mePrice').onclick = () => UI.openPriceSheet();
+    $('#meThreshold').onclick = () => UI.openThresholdSheet();
+    $('#meBudget').onclick = () => {
+      const sheet = openSheet(`<div class="sheet-title">每月电费预算</div>
+        <div class="sheet-sub">按空调和照明用量估算</div>
+        <input class="ios-input" type="number" inputmode="decimal" id="inBudget" min="0" step=".01" value="${s.monthlyBudget || ''}" placeholder="每月预算（元）">
+        <button class="btn primary" id="saveBudget">保存</button>
+        ${s.monthlyBudget ? '<button class="btn ghost" id="clearBudget">关闭预算</button>' : ''}`);
+      const save = monthlyBudget => { Store.updateSettings({monthlyBudget}); closeSheet(); renderSettings(p); };
+      sheet.querySelector('#saveBudget').onclick = () => {
+        const input = sheet.querySelector('#inBudget');
+        if (!(input.valueAsNumber > 0) || !input.validity.valid) return toast('请输入有效预算',false);
+        save(input.valueAsNumber);
+      };
+      if (s.monthlyBudget) sheet.querySelector('#clearBudget').onclick = () => save(0);
+    };
+    const mode = p.querySelector('#meModeSw');
+    if (mode) mode.onclick = () => {
+      const manual = s.mode !== 'manual';
+      Store.updateSettings({mode:manual ? 'manual' : 'demo'});
+      mode.setAttribute('aria-checked',manual);
+      mode.querySelector('.ios-switch').classList.toggle('on',manual);
+    };
+    $('#meReset').onclick = () => confirmAction('清空本机数据','删除本机账号、日程、待办、缓存、用电记录和设置，无法恢复。',() => Store.resetAll());
+  }
+
+
+  function exportCSV() {
+    const csv = '\uFEFF' + Store.exportCSV();
+    if (window.HXNative?.exportCsv) {
+      HXNative.exportCsv(csv, `宿舍电费记录_${fmtDate(new Date())}.csv`);
+      return;
+    }
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `宿舍电费记录_${fmtDate(new Date())}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
+  /* =========================================================
+   * 业务弹层
+   * ========================================================= */
+  const UI = {
+
+    /* ---------- 慧新易校账号绑定 ---------- */
+    openAccountSheet(roomOnly = false) {
+      const r = st().real;
+      const XC_BUILDINGS = [];
+      for (let i = 1; i <= 5; i++) XC_BUILDINGS.push({ v: String(i), n: `北${'一二三四五'[i - 1]}号楼` });
+      for (let i = 6; i <= 10; i++) XC_BUILDINGS.push({ v: String(i), n: `南${'六七八九十'[i - 6]}号楼` });
+      const hasFreshAuth = Real.tokenAgeOk();
+
+      const sheet = openSheet(`
+        <div id="accPick" style="display:none"></div>
+        <div id="accForm">
+        <div class="sheet-title">${roomOnly?'更换宿舍':isReal()?'慧新易校账号':'绑定慧新易校账号'}</div>
+        <div ${roomOnly?'hidden':''}>
+          <input class="ios-input" id="accSid" style="margin-bottom:10px" placeholder="学号" aria-label="学号" autocomplete="username" value="${escHtml(r.studentId || '')}" inputmode="numeric">
+          <div class="password-field">
+            <input class="ios-input" id="accPwd" type="password" autocomplete="current-password" aria-label="密码" placeholder="${hasFreshAuth ? '密码（留空沿用）' : '密码'}">
+            <button id="showPassword" aria-label="显示密码">${I.eye}</button>
+          </div>
+        </div>
+        <div class="seg" id="campusSeg">
+          <button class="seg-item ${r.campus !== 'xc' ? 'active' : ''}" data-value="hf">合肥校区</button>
+          <button class="seg-item ${r.campus === 'xc' ? 'active' : ''}" data-value="xc">宣城校区</button>
+        </div>
+        <div id="hfPicker" style="display:${r.campus !== 'xc' ? 'block' : 'none'}; margin-bottom:10px">
+          <div style="display:flex;gap:10px">
+            <button class="btn ghost" id="hfBuilding" style="height:46px;font-size:0.9375rem">${r.hf ? escHtml(r.hf.base) : '选择楼栋'}</button>
+            <button class="btn ghost" id="hfRoom" style="height:46px;font-size:0.9375rem">${r.hf ? escHtml(r.hf.roomName) : '选择房间'}</button>
+          </div>
+        </div>
+        <div id="xcPicker" style="display:${r.campus === 'xc' ? 'block' : 'none'}; margin-bottom:10px">
+          <div style="display:flex;gap:10px">
+            <select class="ios-input" id="xcBuilding" aria-label="楼栋" style="flex:1">
+              ${XC_BUILDINGS.map(b => `<option value="${b.v}" ${String(r.xcBuilding) === b.v ? 'selected' : ''}>${b.n}</option>`).join('')}
+            </select>
+            <input class="ios-input" id="xcRoom" aria-label="寝室号" style="flex:1" placeholder="寝室号（3位）" value="${r.xcRoom || ''}" inputmode="numeric" maxlength="3">
+          </div>
+        </div>
+        <p id="accMsg" role="status"></p>
+        <button class="btn primary" id="accLogin">${roomOnly?'确认更换':isReal()?'保存':'登录并绑定'}</button>
+        </div>`);
+
+      const pwdField = sheet.querySelector('#accPwd');
+      const reveal = sheet.querySelector('#showPassword');
+      reveal.onclick = () => {
+        const show = pwdField.type==='password';
+        pwdField.type = show?'text':'password';
+        reveal.innerHTML = show ? I.hidden : I.eye;
+        reveal.setAttribute('aria-label',show?'隐藏密码':'显示密码');
+      };
+      const ctx = { campus: r.campus, hf: r.hf ? { ...r.hf } : null };
+      const msg = (t, err) => { sheet.querySelector('#accMsg').textContent = t; sheet.querySelector('#accMsg').style.color = err ? 'var(--danger)' : 'var(--ios-label3)'; };
+
+      const needAuth = async () => {
+        if (roomOnly) return null; // 复用 Real.attempt 的只读续期逻辑
+
+        const sid = sheet.querySelector('#accSid').value.trim();
+        const pwd = sheet.querySelector('#accPwd').value;
+        if (ctx.sid === sid && ctx.pwd === pwd) return ctx.token;
+        if (sid === r.studentId && !pwd && hasFreshAuth && Real.tokenAgeOk()) return r.auth;
+        if (!sid || !pwd) throw new Error('请先输入学号和密码登录');
+        msg('登录中…');
+        const token = await HuiXin.login(sid, pwd);
+        Object.assign(ctx,{sid,pwd,token});
+        return token;
+      };
+
+      setupSeg(sheet, v => {
+        ctx.lookup = null;
+        ctx.campus = v;
+        msg('');
+        sheet.querySelector('#hfPicker').style.display = v === 'hf' ? 'block' : 'none';
+        sheet.querySelector('#xcPicker').style.display = v === 'xc' ? 'block' : 'none';
+      });
+
+      /* 楼栋：拉取级联列表，按「楼栋+表类型」分组配对出空调/照明两路 */
+      sheet.querySelector('#hfBuilding').onclick = async () => {
+        const request = ctx.lookup = Symbol();
+        msg('正在获取楼栋…');
+        try {
+          const token = await needAuth();   // 尚未登录时，用表单输入的学号密码自动登录
+          const list = await Real.options(null,token);
+          if (!sheet.isConnected || sheet.inert || ctx.campus !== 'hf' || ctx.lookup !== request) return;
+          const groups = Object.create(null);
+          list.forEach(it => {
+            const base = it.name.replace(/(空调|照明)$/, '');
+            (groups[base] = groups[base] || {})[it.name.endsWith('空调') ? 'ac' : 'light'] = it.value;
+          });
+          const paired = Object.keys(groups)
+            .filter(b => groups[b].ac && groups[b].light)
+            .sort((a, b) => a.localeCompare(b, 'zh'))
+            .map(b => ({ name: b, ac: groups[b].ac, light: groups[b].light }));
+          if (!paired.length) return msg('暂无可选楼栋',true);
+          UI.inlinePicker(sheet.querySelector('#accPick'), '选择楼栋', paired, async item => {
+            ctx.hf = { base: item.name, acBuilding: item.ac, lightBuilding: item.light, acRoom: null, lightRoom: null, roomName: '' };
+            sheet.querySelector('#hfBuilding').textContent = item.name;
+            sheet.querySelector('#hfRoom').textContent = '选择房间';
+            sheet.querySelector('#hfRoom').click();
+          }, sheet.querySelector('#accForm'));
+          msg('');
+        } catch (e) { if (ctx.lookup === request) msg(e.message, true); }
+      };
+
+      /* 房间：分别拉空调/照明房间列表，取交集，选择时记录两路编码 */
+      sheet.querySelector('#hfRoom').onclick = async () => {
+        if (!ctx.hf) return msg('请先选择楼栋', true);
+        const request = ctx.lookup = Symbol();
+        msg('正在获取房间列表…');
+        try {
+          const token = await needAuth();   // 兜底：楼栋步骤未走完时也能登录
+          const [acList, lightList] = await Promise.all([
+            Real.options(ctx.hf.acBuilding,token),
+            Real.options(ctx.hf.lightBuilding,token)
+          ]);
+          if (!sheet.isConnected || sheet.inert || ctx.campus !== 'hf' || ctx.lookup !== request) return;
+          const strip = n => n.replace(/(空调|照明)$/, '');
+          const lightMap = new Map((lightList || []).map(it => [strip(it.name), it]));
+          const rooms = (acList || [])
+            .filter(it => lightMap.has(strip(it.name)))
+            .map(it => ({ name: strip(it.name), ac: it.value, light: lightMap.get(strip(it.name)).value }))
+            .sort((a, b) => a.name.localeCompare(b.name, 'zh'));
+          if (!rooms.length) return msg('该楼栋没有可用房间', true);
+          UI.inlinePicker(sheet.querySelector('#accPick'), '选择房间', rooms, item => {
+            ctx.hf.acRoom = item.ac;
+            ctx.hf.lightRoom = item.light;
+            ctx.hf.roomName = item.name;
+            sheet.querySelector('#hfRoom').textContent = item.name;
+            msg('');
+          }, sheet.querySelector('#accForm'));
+        } catch (e) { if (ctx.lookup === request) msg(e.message, true); }
+      };
+
+      sheet.querySelector('#accLogin').onclick = async () => {
+        const sid = sheet.querySelector('#accSid').value.trim();
+        const pwd = sheet.querySelector('#accPwd').value;
+        if (!sid) return msg('请输入学号', true);
+        const btn = sheet.querySelector('#accLogin');
+        if (ctx.campus==='xc' && !/^\d{3}$/.test(sheet.querySelector('#xcRoom').value.trim()))
+          return msg('请输入 3 位寝室号',true);
+        if (ctx.campus==='hf' && (!ctx.hf?.acRoom || !ctx.hf?.lightRoom)) {
+          sheet.querySelector(ctx.hf?.acBuilding?'#hfRoom':'#hfBuilding').click();
+          return;
+        }
+        btn.disabled = true;
+        ctx.lookup = null;
+        sheet.querySelector('#accForm').inert = true;
+        try {
+          const auth = await needAuth();
+          const patch = {
+            studentId: sid, auth, authTs: pwd ? Date.now() : r.authTs,
+            campus: ctx.campus, ends: {light:null,ac:null}
+          };
+          if (pwd) patch.password = pwd;
+          if (ctx.campus === 'xc') {
+            const room = sheet.querySelector('#xcRoom').value.trim();
+            patch.xcBuilding = sheet.querySelector('#xcBuilding').value;
+            patch.xcRoom = room;
+          } else {
+            patch.hf = ctx.hf;
+          }
+          msg('正在验证宿舍电费…');
+          const snapshot = roomOnly ? await Real.attempt(a=>Real.queryAll(a,patch)) : await Real.queryAll(auth,patch);
+          if (roomOnly) {
+            delete patch.auth;
+            delete patch.authTs;
+            delete patch.password;
+          }
+          if (!sheet.isConnected || sheet.inert || r!==st().real) return;
+          const commit = () => {
+            applyBinding(patch,snapshot);
+            closeSheet();
+            switchTab(currentTab==='home'?'overview':currentTab,true);
+            toast(roomOnly?'宿舍已更新':'绑定成功');
+          };
+          if (!sameBinding(patch) && (st().days.length || st().transactions.length || st().readings.length)) {
+            const form = sheet.querySelector('#accForm');
+            form.hidden = true;
+            const warning = sheet.querySelector('#accPick');
+            warning.style.display = 'block';
+            warning.innerHTML = `<div class="sheet-title">更换用电账户</div>
+              <div class="sheet-sub">将清空本机用电记录和充值流水。</div>
+              <button class="btn ghost" id="saveHistory">导出旧记录</button>
+              <button class="btn destructive" id="replaceHistory" style="margin-top:10px">确认更换</button>
+              <button class="btn ghost pick-back">返回</button>`;
+            warning.querySelector('#saveHistory').onclick = exportCSV;
+            warning.querySelector('#replaceHistory').onclick = commit;
+            warning.querySelector('.pick-back').onclick = () => {
+              warning.replaceChildren();
+              warning.style.display = 'none';
+              form.hidden = false;
+              msg('');
+            };
+          } else commit();
+        } catch (e) {
+          msg(e.message || '绑定失败',true);
+        } finally {
+          sheet.querySelector('#accForm').inert = false;
+          btn.disabled = false;
+        }
+      };
+    },
+
+    /* ---------- 弹层内嵌选择器（在指定容器中切换视图，不销毁弹层） ---------- */
+    inlinePicker(container, title, items, onPick, hideEl) {
+      if (hideEl) hideEl.style.display = 'none';
+      container.style.display = 'block';
+      container.innerHTML = `
+        <div class="sheet-title">${title}<button class="text-link pick-back">返回</button></div>
+        ${items.length>6?`<div class="srch-bar">${I.search}<input type="search" aria-label="筛选" placeholder="输入名称或编号"></div>`:''}
+        <div class="pick-results">
+          ${items.map((it,i)=>`<button class="group-row clickable pick-item" data-i="${i}">
+            <span class="row-main">${escHtml(it.name)}</span><span class="chev"></span>
+          </button>`).join('')}
+          <div class="empty-hint" hidden>无匹配项</div>
+        </div>`;
+      const input = container.querySelector('input');
+      if (input) input.oninput = () => {
+        const q = input.value.trim().toLowerCase();
+        const rows = container.querySelectorAll('.pick-item');
+        rows.forEach((row,i)=>row.hidden = !items[i].name.toLowerCase().includes(q));
+        container.querySelector('.empty-hint').hidden = !!container.querySelector('.pick-item:not([hidden])');
+      };
+      const restore = () => {
+        container.style.display = 'none';
+        container.innerHTML = '';
+        if (hideEl) hideEl.style.display = '';
+      };
+      container.querySelector('.pick-back').onclick = restore;
+      container.querySelectorAll('.pick-item').forEach(el => el.onclick = () => {
+        onPick(items[Number(el.dataset.i)]);
+        restore();
+      });
+    },
+
+    /* ---------- 真实充值（校园卡三步支付） ---------- */
+    openRealPaySheet(meterKey, amount) {
+      if (!(amount > 0)) return toast('请选择或输入充值金额', false);
+      if (amount > 500) return toast('单笔充值不可超过 500 元', false);
+      const r = st().real;
+      if (!r.payloads[meterKey]) {
+        return toast('请先回到概览页同步一次电费数据', false);
+      }
+      const m = meterInfo(meterKey);
+      const room = r.campus === 'xc' ? `${r.xcBuilding} 号楼 ${r.xcRoom} 室` : `${r.hf.base} ${r.hf.roomName}`;
+      UI.confirmCharge({
+        amount, label:m.name, target:room, icon:'zap',
+        submit:psk=>Real.pay(meterKey,amount,psk),
+        record:order=>Store.addRealTx(meterKey,amount,null,order),
+        refresh:async()=>{
+          const ok = await Real.sync(true);
+          if (currentTab === 'recharge') render('recharge');
+          return ok;
+        }
+      });
+    },
+
+    openPriceSheet() {
+      const s = st().settings;
+      const sheet = openSheet(`
+        <div class="sheet-title">电价设置</div>
+        <div style="display:flex;gap:10px;margin:12px 0 4px;align-items:center">
+          <span style="width:64px;font-size:0.9375rem;font-weight:600;color:var(--ac-deep)">空调</span>
+          <input class="ios-input" id="inAcPrice" type="number" step="0.01" min="0" value="${s.acPrice}">
+          <span style="font-size:0.875rem;color:var(--ios-label3)">元/度</span>
+        </div>
+        <div style="display:flex;gap:10px;margin:10px 0 4px;align-items:center">
+          <span style="width:64px;font-size:0.9375rem;font-weight:600;color:var(--light-deep)">照明</span>
+          <input class="ios-input" id="inLPrice" type="number" step="0.01" min="0" value="${s.lightPrice}">
+          <span style="font-size:0.875rem;color:var(--ios-label3)">元/度</span>
+        </div>
+        <button class="btn primary" id="savePrice" style="margin-top:16px">保存</button>
+      `);
+      sheet.querySelector('#savePrice').onclick = () => {
+        const ac = Number(sheet.querySelector('#inAcPrice').value);
+        const l = Number(sheet.querySelector('#inLPrice').value);
+        if (!(ac > 0) || !(l > 0)) return toast('请输入有效电价', false);
+        Store.updateSettings({ acPrice: ac, lightPrice: l });
+        closeSheet(); toast('电价已更新');
+        render(currentTab);
+      };
+    },
+
+    openThresholdSheet() {
+      const s = st().settings;
+      const sheet = openSheet(`
+        <div class="sheet-title">低余额提醒（元）</div>
+        <input class="ios-input" id="inTh" type="number" min="0" step="1" placeholder="填 0 关闭" value="${s.lowThreshold}" style="margin-top:12px">
+        <button class="btn primary" id="saveTh" style="margin-top:16px">保存</button>
+      `);
+      sheet.querySelector('#saveTh').onclick = () => {
+        const v = sheet.querySelector('#inTh').valueAsNumber;
+        if (!(v >= 0)) return toast('请输入有效数值', false);
+        Store.updateSettings({ lowThreshold: v });
+        closeSheet(); toast('阈值已更新');
+        render(currentTab);
+      };
+    },
+
+    openMeterSheet(meter='ac',date=fmtDate(new Date()),saved) {
+      const sheet = openSheet(`
+        <div class="sheet-title">抄表</div>
+        <div class="seg" id="meterSeg">
+          ${meters().reverse().map(m=>`<button class="seg-item ${meter===m.key?'active':''}" data-value="${m.key}">${m.name}</button>`).join('')}
+        </div>
+        <input class="ios-input" aria-label="抄表日期" id="inDate" type="date" max="${fmtDate(new Date())}" value="${date}">
+        <input class="ios-input" aria-label="电表读数" id="inReading" type="number" inputmode="decimal" min="0" step="any" placeholder="电表读数（度）">
+        <div id="readingPreview" role="status"></div>
+        <button class="btn primary" id="saveReading">保存读数</button>`);
+      const input = sheet.querySelector('#inReading'), dateField = sheet.querySelector('#inDate');
+      const preview = sheet.querySelector('#readingPreview'), button = sheet.querySelector('#saveReading');
+      const drafts = new Map();
+      const key = ()=>meter+date;
+      function load() {
+        const current = st().readings.find(r=>r.date===date && r.meter===meter);
+        input.value = drafts.get(key()) ?? current?.reading ?? '';
+        button.textContent = current ? '更新读数' : '保存读数';
+        previewDelta();
+      }
+      function previewDelta() {
+        const prior = st().readings.filter(r=>r.meter===meter && r.date<date).pop();
+        const delta = input.valueAsNumber-(prior?.reading||0);
+        const unit = st().settings[meter+'Price'];
+        preview.textContent = !prior ? '首次抄表 · 基准读数' :
+          '上次 '+prior.reading+' 度'+(Number.isFinite(delta) && delta>=0 ? '　+'+(+delta.toFixed(2))+' 度 · ¥'+money(delta*unit) : '');
+      }
+      setupSeg(sheet,v=>{meter=v;load();});
+      dateField.onchange = ()=>{date=dateField.value;load();};
+      input.oninput = ()=>{drafts.set(key(),input.value);previewDelta();};
+      load();
+      button.onclick = () => {
+        if (!date || !dateField.validity.valid) return toast('请选择有效日期',false);
+        const res = Store.addReading(meter,input.valueAsNumber,date);
+        if (!res.ok) return toast(res.msg,false);
+        closeSheet();
+        if (saved) saved(date); else render(currentTab);
+        toast(res.first ? '已保存基准读数' : `${meterName(meter)} +${res.delta} 度`);
+      };
+    },
+
+    /* ---------- 洗衣/浴室：绑定手机号 ---------- */
+    openPhoneSheet(kind) {
+      const cfg = FEE_SVC[kind];
+      const s = st();
+      const sheet = openSheet(`
+        <div class="sheet-title">${cfg.name} · 手机号</div>
+        <input class="ios-input" id="inPhone" type="tel" maxlength="11" inputmode="numeric" placeholder="${cfg.provider}手机号" value="${s.settings[cfg.phoneKey] || ''}" style="margin-top:12px">
+        <button class="btn primary" id="savePhone" style="margin-top:16px">保存</button>
+        <button class="btn ghost" style="margin-top:10px" onclick="document.querySelector('.sheet-mask').click()">取消</button>
+      `);
+      sheet.querySelector('#savePhone').onclick = async () => {
+        const v = sheet.querySelector('#inPhone').value.trim();
+        if (!/^1\d{10}$/.test(v)) return toast('请输入 11 位手机号', false);
+        if (v !== s.settings[cfg.phoneKey]) s.real[cfg.cacheKey] = null;
+        Store.updateSettings({ [cfg.phoneKey]: v });
+        closeSheet();
+        toast('手机号已保存');
+        render(currentTab);   // 当前页立即反映（我的行数值/首页角标/洗浴页自动重新查询）
+      };
+    },
+
+    /* ---------- 洗衣/浴室：三步支付充值 ---------- */
+    openFeePaySheet(kind, amount) {
+      const cfg = FEE_SVC[kind];
+      UI.confirmCharge({
+        amount, label:cfg.name + ' · ' + cfg.provider,
+        target:(st().settings[cfg.phoneKey] || '').trim(), icon:cfg.iconKey,
+        submit:psk=>Real.payFeeitem(kind,amount,psk),
+        refresh:async()=>{
+          await Real.queryFeeService(kind);
+          if (currentTab === cfg.key) renderFeeService($('#page-' + kind),kind,{auto:false});
+          return true;
+        }
+      });
+    },
+
+    confirmCharge({amount,label,target,icon,submit,record,refresh}) {
+      const r = st().real, price = '¥' + Number(amount).toFixed(2);
+      const action = record ? 'doRealPay' : 'doFeePay';
+      const sheet = openSheet(`
+        <div class="sheet-title">确认充值</div>
+        <div class="sheet-sub">${escHtml(label)} · ${escHtml(target)}</div>
+        <div class="pay-summary">
+          <span class="ps-l">充值金额</span><span class="ps-r">${price}</span>
+        </div>
+        <div class="pay-summary" style="margin-bottom:14px">
+          <span class="ps-l">支付方式</span>
+          <span class="ps-r" style="font-size:1.0625rem;color:var(--ios-label)">校园卡${r.cardYue != null && !st().settings.hideBalances ? `（余额 ¥${money(r.cardYue)}）` : ''}</span>
+        </div>
+        <input class="ios-input psk-input" id="${record?'payPsk':'feePsk'}" type="password" maxlength="6" inputmode="numeric" aria-label="支付密码" placeholder="6 位支付密码" style="margin-bottom:14px">
+        <button class="btn primary" id="${action}">${I[icon]} 支付 ${price}</button>
+        <button class="btn ghost" style="margin-top:10px">取消</button>`);
+      const field = sheet.querySelector('input'), btn = sheet.querySelector('#'+action);
+      sheet.querySelector('.ghost').onclick = closeSheet;
+      btn.onclick = async () => {
+        if (btn.disabled || r !== st().real) return;
+        if (!/^\d{6}$/.test(field.value)) {
+          field.focus();
+          return toast('请输入 6 位支付密码',false);
+        }
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spin"></span> 正在支付…';
+        field.disabled = true;
+        try {
+          const order = await submit(field.value);
+          if (st().real === r) record?.(order);
+        } catch (e) {
+          if (e.pendingOrder != null) {
+            sheet.innerHTML = `<div class="sheet-title">支付结果待确认</div>
+              <div class="sheet-sub">${escHtml(label)} · ${price}<br>订单号 ${escHtml(String(e.pendingOrder))}</div>
+              <button class="btn primary" id="checkCharge">查看缴费记录</button>
+              <button class="btn ghost" style="margin-top:10px">关闭</button>`;
+            sheet.querySelector('#checkCharge').onclick = () => { closeSheet(); switchTab('bills'); };
+            sheet.querySelector('.ghost').onclick = closeSheet;
+            return;
+          }
+          field.value = '';
+          btn.disabled = field.disabled = false;
+          btn.textContent = '支付 ' + price;
+          return toast(e.message || '支付失败',false);
+        }
+        sheet.innerHTML = `
+          <div class="pay-ok">
+            <div class="ok-ring">${I.check}</div>
+            <div class="ok-amount">+${price}</div>
+            <h2>充值成功</h2>
+            <p>${escHtml(label)} · 校园卡支付</p>
+            <button class="btn primary" style="margin-top:20px" id="${record?'payDone':'feeDone'}">完成</button>
+          </div>`;
+        sheet.querySelector('button').onclick = async () => {
+          closeSheet();
+          if (st().real !== r) return;
+          const ok = await refresh().catch(()=>false);
+          toast(ok ? '余额已刷新' : '已充值，余额待同步',ok);
+        };
+      };
+    },
+
+    /* ---------- 校园卡余额 ---------- */
+    openCardSheet() {
+      const r = st().real;
+      if (!isReal()) return UI.openAccountSheet();
+      const sheet = openSheet(`
+        <div class="sheet-title">校园卡余额</div>
+        <div style="text-align:center;padding:8px 0 4px">
+          <div style="font-size:2.75rem;font-weight:800;letter-spacing:-1px;font-variant-numeric:tabular-nums">
+            <small style="font-size:1.125rem;font-weight:600;color:var(--ios-label3)">¥</small>${r.cardYue != null ? money(r.cardYue) : '—'}
+          </div>
+          <div style="font-size:0.78125rem;color:var(--ios-label3);margin-top:4px">学号 ${escHtml(r.studentId)}</div>
+        </div>
+        <button class="btn ghost" id="cardRefresh" style="margin-top:10px">刷新余额</button>
+        <button class="btn ghost" style="margin-top:10px" onclick="document.querySelector('.sheet-mask').click()">关闭</button>
+      `);
+      sheet.querySelector('#cardRefresh').onclick = async () => {
+        const btn = sheet.querySelector('#cardRefresh');
+        btn.innerHTML = '<span class="spin" style="border-color:rgba(0,122,255,.3);border-top-color:#007AFF"></span> 刷新中…';
+        try {
+          const ok = await Real.sync(true);
+          if (!ok || !r.cardUpdated) throw new Error('余额刷新失败');
+          if (currentTab === 'home') renderHome($('#page-home'),{auto:false});
+          closeSheet();
+          toast('余额已刷新');
+        } catch (e) { toast(e.message || '刷新失败', false); btn.textContent = '刷新余额'; }
+      };
+    },
+
+    /* ---------- 内嵌官方 H5 服务页 ----------
+     * 页面仍由学校服务器运行，本应用只负责装载与传登录态：
+     *  - campus-card 族：官方支持 URL 参数 synjones-auth 免登（bundle 证实）
+     *  - charge-app 族：URL 参数 token（电费官方页同款）
+     *  - plat/merchant 族：附带 synjones-auth（页面不认时需在页面内登录一次，会话内保持） */
+    openOfficial(name, path, opts = {}) {
+      const r = st().real;
+      const sep = path.includes('?') ? '&' : '?';
+      const url = 'http://121.251.19.62' + path +
+        (r.auth ? sep + (path.startsWith('/charge-app') ? 'token=' : 'synjones-auth=') + r.auth : '');
+      const openEmbed = () => this.openEmbedViewer(name, url);
+      if (!opts.confirm) { openEmbed(); return; }
+      const sheet = openSheet(`
+        <div class="sheet-title">${escHtml(name)}</div>
+        <button class="btn primary" id="openOfficial" style="margin-top:14px">打开官方页</button>
+        <button class="btn ghost" style="margin-top:10px" onclick="document.querySelector('.sheet-mask').click()">取消</button>
+      `);
+      sheet.querySelector('#openOfficial').onclick = () => {
+        closeSheet();
+        openEmbed();
+      };
+    },
+
+    openEmbedViewer(name, url) {
+      /* 挂到 #screen 而非 #sheetRoot：closeSheet 会清空 sheetRoot，销毁确认弹层后打开的内嵌页 */
+      const root = $('#screen') || document.body;
+      const view = document.createElement('div');
+      view.className = 'embed-view';
+      view.innerHTML = `
+        <div class="embed-head">
+          <div class="embed-head-inner">
+            <button class="embed-btn" id="embClose">‹ 关闭</button>
+            <div class="embed-title">${escHtml(name)}</div>
+            <button class="embed-btn" id="embExternal" title="在新窗口打开">↗</button>
+          </div>
+        </div>
+        <div class="embed-frame-wrap">
+          <iframe id="embFrame"></iframe>
+          <div class="embed-loading" id="embLoading"><span class="spin"></span></div>
+        </div>`;
+      view.querySelector('#embFrame').src = url;
+      root.appendChild(view);
+      /* 用定时器而非 rAF 触发入场：rAF 在后台标签页/部分 WebView 会被节流导致弹层卡在屏外 */
+      setTimeout(() => view.classList.add('show'), 30);
+      view.querySelector('#embClose').onclick = () => {
+        view.classList.remove('show');
+        setTimeout(() => view.remove(), 340);
+      };
+      view.querySelector('#embExternal').onclick = () => window.open(url, '_blank');
+      const frame = view.querySelector('#embFrame');
+      const hideLoading = () => {
+        const ld = view.querySelector('#embLoading');
+        if (ld) { ld.classList.add('hide'); setTimeout(() => ld.remove(), 300); }
+      };
+      frame.addEventListener('load', hideLoading);
+      setTimeout(hideLoading, 8000);   // 极慢或被拦截时也给出口（右上 ↗ 可换新窗口）
+    },
+
+    /* ---------- 首页置顶应用管理（开关 + 拖动排序） ---------- */
+    openPinnedSheet() { editServices('pinned'); },
+    openQuickbarSheet() { editServices('quickbar'); },
+
+    /* ---------- 关于 ---------- */
+    openAboutSheet() {
+      openSheet(`
+        <img class="about-logo" src="favicon.png" alt="">
+        <div class="sheet-title">工大盒子</div>
+        <div class="sheet-sub">合肥工业大学校园服务工具 · v${APP_VERSION}</div>
+        <div class="info-rows" style="margin-bottom:4px">
+          <div class="info-row"><span class="ik">服务来源</span><span class="iv">慧新易校 · 信息门户 · 雨课堂 · 智慧笑联 · 凯路水控</span></div>
+          <div class="info-row"><span class="ik">雨课堂致谢</span><span class="iv">工小湖 (StalinDev54/gongxiaohu)</span></div>
+          <div class="info-row"><span class="ik">隐私</span><span class="iv">账号与记录保存在本机</span></div>
+          <div class="info-row"><span class="ik">性质</span><span class="iv">学生自制非官方工具</span></div>
+        </div>
+        <div class="license">Noto Sans SC · SIL OFL 1.1<br>工小湖 (gongxiaohu) · MIT License</div>
+        <button class="btn ghost" onclick="document.querySelector('.sheet-mask').click()">完成</button>
+      `);
+    }
+  };
+
+  /* =========================================================
+   * 首页（服务宫格 + 余额一览）
+   * ========================================================= */
+  const pinCatalog = () => Campus.catalog.filter(it => !['search','scan','me','timetable','agenda','cardyue'].includes(it.act));
+  const HOME_CARDS = [
+    {act:'agenda',name:'今日安排',icon:'calendar'},
+    {act:'tasks',name:'待办清单',icon:'tick'},
+    {act:'exam',name:'考试倒计时',icon:'doc'},
+    {act:'power',name:'近七天用电',icon:'zap'},
+    {act:'focus',name:'专注自习',icon:'focus'}
+  ];
+  function editServices(mode) {
+    const sheet = openSheet(`
+      <div class="editor-head">
+        <div class="seg" role="group" aria-label="编辑位置">
+          <button class="seg-item ${mode==='pinned'?'active':''}" data-value="pinned">常用</button>
+          <button class="seg-item" data-value="homeCards">卡片</button>
+          <button class="seg-item ${mode==='quickbar'?'active':''}" data-value="quickbar">快捷栏</button>
+        </div>
+        <button class="text-link" id="serviceDone">完成</button>
+      </div>
+      <div class="srch-bar">${I.search}<input type="search" placeholder="查找服务" aria-label="查找服务" id="serviceFilter"></div>
+      <div class="editor-list"></div>`);
+    sheet.setAttribute('aria-label','编辑服务');
+    const list = sheet.querySelector('.editor-list'), filter = sheet.querySelector('input');
+    sheet.querySelector('#serviceDone').onclick = closeSheet;
+    const selected = () => mode === 'quickbar' ? quickbar() : st().settings[mode].slice();
+    let drag;
+    function save(sel) {
+      Store.updateSettings({[mode]:sel});
+      if (mode === 'quickbar') {
+        renderTabbar();
+        setNav(currentTab);
+        const count = $('#meQuickbar .row-value');
+        if (count) count.textContent = sel.length + ' / ' + QUICK_MAX;
+      }
+      if (currentTab === 'home') renderHome($('#page-home'), {auto:false});
+    }
+    function paint(focusKey) {
+      const quick = mode === 'quickbar', sel = selected();
+      const cards = mode === 'homeCards';
+      filter.closest('.srch-bar').hidden = cards;
+      const items = cards ? HOME_CARDS : quick ? QUICK_APPS.map(a => Campus.catalog.find(x => x.route === a.key)) :
+        pinCatalog().filter(x => !quickbar().includes(x.route));
+      const key = it => quick ? it.route : it.act;
+      const matches = filter.value.trim() ? Campus.match(filter.value) : null;
+      const visible = items.filter(it => !matches || matches.includes(it) || it.name.includes(filter.value.trim()));
+      const chosen = sel.map(k=>visible.find(it=>key(it)===k)).filter(Boolean);
+      const rest = visible.filter(it=>!sel.includes(key(it)));
+      const positions = new Map([...list.children].map(el=>[el.dataset.key,el.getBoundingClientRect().top]));
+      const row = (it,on) => `<div class="choice-row" data-key="${key(it)}">
+        <button class="group-row ${quick?'':'pin-row'}" data-act="${it.act}" data-k="${key(it)}" aria-pressed="${on}">
+          <span class="menu-icon">${I[it.icon]}</span>${it.name}
+          <span class="choice-check">${on ? I.tick : I.plus}</span>
+        </button>
+        ${on && !matches && chosen.length>1 ? `<button class="sort-grip" aria-label="调整${it.name}顺序" title="拖动或用方向键排序">${I.grip}</button>` : ''}
+      </div>`;
+      list.id = cards ? 'homeCardList' : quick ? 'qbList' : 'pinList';
+      list.innerHTML = (chosen.length || quick ? `<h3>已选 ${quick?sel.length:chosen.length}${quick?' / '+QUICK_MAX:''}</h3>` : '') +
+        chosen.map(it=>row(it,true)).join('') + (rest.length && chosen.length ? (cards?'<h3>其他卡片</h3>':'<h3>其他服务</h3>') : '') +
+        rest.map(it=>row(it,false)).join('') + (!visible.length ? '<div class="empty-hint">无匹配服务</div>' : '');
+      for (const el of list.querySelectorAll('.choice-row')) {
+        const y = positions.get(el.dataset.key);
+        if (focusKey && !reducedMotion.matches && el.animate && y != null) {
+          const dy = y - el.getBoundingClientRect().top;
+          if (Math.abs(dy) <= 180 && dy) el.animate([{transform:`translateY(${dy}px)`},{transform:'none'}],
+            {duration:180,easing:'ease-out'});
+        }
+        if (focusKey === el.dataset.key && document.documentElement.classList.contains('keyboard'))
+          el.querySelector('.sort-grip, .group-row').focus();
+      }
+    }
+    setupSeg(sheet,v=>{mode=v;filter.value='';sheet.scrollTop=0;paint();});
+    filter.oninput = () => paint();
+    list.onclick = e => {
+      const btn = e.target.closest('[data-k]');
+      if (!btn) return;
+      const k = btn.dataset.k, sel = selected(), i = sel.indexOf(k);
+      if (i >= 0) sel.splice(i,1);
+      else if (mode === 'quickbar' && sel.length >= QUICK_MAX) return toast('快捷栏最多 3 个',false);
+      else sel.push(k);
+      save(sel);
+      paint(k);
+    };
+    function move(row,offset) {
+      const rows = [...list.querySelectorAll('.sort-grip')].map(b=>b.parentElement);
+      const idx = rows.indexOf(row);
+      const dest = Math.max(0, Math.min(rows.length-1,idx+offset));
+      if (idx < 0 || dest === idx) return;
+      const sel = selected(), k = row.dataset.key, to = sel.indexOf(rows[dest].dataset.key);
+      sel.splice(sel.indexOf(k),1);
+      sel.splice(to,0,k);
+      save(sel);
+      paint(k);
+      if (document.documentElement.classList.contains('keyboard'))
+        list.querySelector(`[data-key="${k}"] .sort-grip`)?.focus();
+    }
+    list.onkeydown = e => {
+      if (!e.target.closest('.sort-grip') || !['ArrowUp','ArrowDown'].includes(e.key)) return;
+      e.preventDefault();
+      move(e.target.parentElement,e.key==='ArrowUp'?-1:1);
+    };
+    list.onpointerdown = e => {
+      const grip = e.target.closest('.sort-grip');
+      if (!grip || !e.isPrimary) return;
+      const row = grip.parentElement;
+      drag = {row,y:e.clientY,id:e.pointerId};
+      grip.setPointerCapture(e.pointerId);
+      row.classList.add('moving');
+    };
+    list.onpointermove = e => {
+      if (drag?.id === e.pointerId) drag.row.style.transform = `translateY(${e.clientY-drag.y}px)`;
+    };
+    list.onpointercancel = list.onpointerup = e => {
+      if (drag?.id !== e.pointerId) return;
+      const {row,y} = drag;
+      drag = null;
+      row.classList.remove('moving');
+      row.style.transform = '';
+      if (e.type === 'pointerup') move(row,Math.round((e.clientY-y)/row.offsetHeight));
+    };
+    paint();
+  }
+  function openService(act) {
+    const official = OFFICIALS.find(o => o.act === act);
+    if (official) return UI.openOfficial(official.name, official.path, {});
+    if (act === 'cardyue') return UI.openCardSheet();
+    if (act === 'agenda') return openAgenda(fmtDate(new Date()));
+    switchTab(Campus.find(act)?.route || act);
+  }
+  function serviceGrid(items) {
+    return `<div class="svc-grid">${items.map(it => `
+      <button class="svc-item" data-act="${it.act}" style="--ink:${it.color}">
+        <span class="svc-ico">${I[it.icon]}</span><span class="svc-name">${it.name}</span>
+      </button>`).join('')}</div>`;
+  }
+  function bentoGrid(items, metaFn) {
+    return `<div class="bento-grid">${items.map(it => {
+      const meta = metaFn ? metaFn(it) : null;
+      const badge = meta?.badge || '';
+      const sub = meta?.sub || it.sub || '';
+      return `<button class="bento-item" data-act="${it.act}" style="--ink:${it.color}">
+        <span class="bento-main">
+          ${badge ? `<span class="bento-tag${meta?.warn ? ' warn' : ''}">${escHtml(badge)}</span>` : ''}
+          <strong class="bento-title">${it.name}</strong>
+          ${sub ? `<span class="bento-sub">${escHtml(sub)}</span>` : ''}
+        </span>
+        <span class="svc-ico">${I[it.icon]}</span>
+      </button>`;
+    }).join('')}</div>`;
+  }
+  function wireServices(p) {
+    p.querySelectorAll('[data-act]').forEach(el => el.onclick = () => openService(el.dataset.act));
+  }
+  function readTasks() {
+    let data;
+    try { data = JSON.parse(localStorage.getItem('campus.tasks.v1')); } catch {}
+    return Array.isArray(data) ? data.filter(t=>typeof t?.text === 'string') : [];
+  }
+  function taskRows(tasks,limit) {
+    return tasks.map((t,i)=>({t,i})).sort((a,b)=>Number(a.t.done)-Number(b.t.done))
+      .slice(0,limit).map(({t,i})=>`<div class="task-row">
+      <button data-check="${i}" aria-label="${escHtml(t.text)}" aria-pressed="${!!t.done}">${I.tick}</button>
+      <button data-task="${i}">${escHtml(t.text)}</button></div>`).join('');
+  }
+  function renderTasks(box) {
+    const tasks = readTasks(), remaining = tasks.filter(t=>!t.done).length;
+    function commit(next) {
+      try { localStorage.setItem('campus.tasks.v1',JSON.stringify(next)); }
+      catch { toast('待办未保存，请检查本机存储',false); return false; }
+      const current = $('#page-home [data-widget="tasks"]');
+      if (current) renderTasks(current);
+      return true;
+    }
+    function edit(index) {
+      const task = tasks[index];
+      const sheet = openSheet(`<div class="sheet-title">${task?'编辑':'添加'}待办</div>
+        <form class="task-form"><input class="ios-input" maxlength="120" required aria-label="待办内容" placeholder="待办内容" value="${escHtml(task?.text||'')}">
+        <button class="btn primary">${task?'保存':'添加'}</button></form>
+        ${task?'<button class="btn ghost task-delete">删除</button>':''}`);
+      const input = sheet.querySelector('input');
+      input.focus();
+      sheet.querySelector('form').onsubmit = e=>{
+        e.preventDefault();
+        const text = input.value.trim();
+        if (!text) return input.focus();
+        const next = tasks.slice();
+        if (task) next[index] = {...task,text};
+        else next.unshift({text,done:false});
+        if (commit(next)) closeSheet();
+      };
+      if (task) sheet.querySelector('.task-delete').onclick = ()=>{
+        const prev = tasks.slice();
+        if (commit(tasks.filter(t=>t!==task))) {
+          closeSheet();
+          toast('已删除', true, { label: '撤销', fn: () => commit(prev) });
+        }
+      };
+    }
+    function all() {
+      const doneCnt = tasks.filter(t => t.done).length;
+      const sheet = openSheet(`<div class="sheet-title">待办清单</div>
+        <div class="task-all"></div>
+        ${doneCnt ? `<button class="btn ghost" id="clearDoneTasks" style="margin-top:12px">清除已完成（${doneCnt}）</button>` : ''}`);
+      sheet.querySelector('.task-all').innerHTML = taskRows(tasks,tasks.length);
+      const clearBtn = sheet.querySelector('#clearDoneTasks');
+      if (clearBtn) clearBtn.onclick = () => {
+        const prev = tasks.slice();
+        if (commit(tasks.filter(t => !t.done))) {
+          closeSheet();
+          toast('已清除已完成', true, { label: '撤销', fn: () => commit(prev) });
+        }
+      };
+      sheet.onclick = handle;
+    }
+    function handle(e) {
+      const b = e.target.closest('button');
+      if (!b || b.id === 'clearDoneTasks') return;
+      if (b.hasAttribute('data-all')) return tasks.length ? all() : edit();
+      if (b.hasAttribute('data-task')) return edit(+b.dataset.task);
+      if (!b.hasAttribute('data-check')) return;
+      const index = +b.dataset.check;
+      const next = tasks.slice();
+      next[index] = {...next[index],done:!next[index].done};
+      const panel = b.closest('.task-all');
+      const container = panel||box;
+      const positions = [...container.children].map(row=>[row.querySelector('[data-check]')?.dataset.check,row.getBoundingClientRect().top]);
+      if (!commit(next)) return;
+      if (panel) {
+        tasks[index] = next[index];
+        panel.innerHTML = taskRows(tasks,tasks.length);
+        const clr = panel.parentElement?.querySelector('#clearDoneTasks');
+        const doneNow = tasks.filter(t => t.done).length;
+        if (clr) {
+          clr.hidden = !doneNow;
+          clr.textContent = `清除已完成（${doneNow}）`;
+        }
+      }
+      if (!reducedMotion.matches) for (const [i,top] of positions) {
+        if (i==null) continue;
+        const row = container.querySelector(`[data-check="${i}"]`)?.parentElement;
+        if (!row) continue;
+        const dy = top-row.getBoundingClientRect().top;
+        if (dy) row.animate?.([{transform:`translateY(${dy}px)`},{transform:'none'}],{duration:200,easing:'ease-out'});
+      }
+      if (document.documentElement.classList.contains('keyboard'))
+        container.querySelector(`[data-check="${index}"]`)?.focus({preventScroll:true});
+    }
+    box.innerHTML = `<div class="section-head"><button data-all>待办清单 ${tasks.length?`<small>${tasks.length-remaining}/${tasks.length}</small> ${TT_CHEV_R}`:''}</button>
+      <button class="task-plus" data-task="-1" aria-label="添加待办">${I.plus}</button></div>
+      ${taskRows(tasks,3)}`;
+    box.onclick = handle;
+  }
+
+  function renderHomeCards(p,today,time,shownExams) {
+    const column = p.querySelector('.day-column'), agenda = column.querySelector('.day-preview');
+    agenda.remove();
+    for (const key of st().settings.homeCards) {
+      if (key==='agenda') { column.append(agenda); continue; }
+      if (key==='tasks') {
+        const box = document.createElement('section');
+        box.className = 'home-widget';
+        box.dataset.widget = key;
+        column.append(box);
+        renderTasks(box);
+        continue;
+      }
+      if (key==='focus') {
+        const box = document.createElement('section');
+        box.className = 'home-widget';
+        box.dataset.widget = key;
+        column.append(box);
+        CampusTools.renderFocusHomeCard(box, { switchTab, I, chevr: TT_CHEV_R });
+        continue;
+      }
+      const card = document.createElement('button');
+      card.className = 'home-widget brief-card';
+      card.dataset.widget = key;
+      if (key==='exam') {
+        const entry = examEntries(WebVpn.E5.cachedExams()||[],today,time).find(x=>x.tm && !x.ended);
+        if (entry && !shownExams.has(entry.tm.date+entry.ex.name)) {
+          const {ex,tm,days} = entry;
+          card.innerHTML = `<span class="exam-count">${days?`<b>${days}</b>天后`:'今天'}</span>
+            <span><small>考试 · ${tm.date.slice(5)} ${hhmm(tm.start)}</small><b>${escHtml(ex.name)}</b>
+            ${ex.room?`<small>${escHtml(ex.room)}</small>`:''}</span>${TT_CHEV_R}`;
+          card.onclick = ()=>openAgenda(tm.date);
+        } else {
+          const cd = CampusTools.nearestCountdown(today);
+          if (!cd) continue;
+          card.innerHTML = `<span class="exam-count">${cd.days?`<b>${cd.days}</b>天后`:'今天'}</span>
+            <span><small>倒数日 · ${cd.date.slice(5)}</small><b>${escHtml(cd.title)}</b></span>${TT_CHEV_R}`;
+          card.onclick = ()=>switchTab('countdown');
+        }
+      } else if (key==='power') {
+        if (!st().days.some(d=>d.date>=addDays(today,-6) && d.date<=today)) continue;
+        const data = Store.lastNDays(7).map(d=>d.ac+d.light), max = Math.max(...data,0.01);
+        card.innerHTML = `<span><small>近七天用电</small><b>${+data.reduce((a,b)=>a+b,0).toFixed(2)} 度</b></span>
+          <span class="micro-bars" aria-hidden="true">${data.map(v=>`<i style="height:${Math.max(6,100*v/max)}%"></i>`).join('')}</span>${TT_CHEV_R}`;
+        card.onclick = ()=>switchTab('trend');
+      } else continue;
+      column.append(card);
+    }
+  }
+  function renderHome(p, opts = {}) {
+    const s = st(), r = s.real, bound = isReal(), hidden = s.settings.hideBalances;
+    const now = new Date(), today = fmtDate(now);
+    const quick = quickbar();
+    const catalog = pinCatalog();
+    const pinned = s.settings.pinned.map(Campus.find)
+      .filter(x => x && catalog.includes(x) && !quick.includes(x.route));
+    const sections = [{ title:'常用',items:pinned, bento:true }, ...Campus.groups.filter(g => g.title).map(g => ({
+      title:g.title,
+      bento: g.title === '生活缴费' || g.title === '校园工具',
+      items:g.items.filter(x => !pinned.includes(x) && !quick.includes(x.route))
+    }))].filter(g => g.items.length);
+    const price = k => r.units?.[k] === 'kwh' ? s.settings[k + 'Price'] : 1;
+    const balances = {
+      elec: s.balances.ac == null || s.balances.light == null ? null :
+        s.balances.light * price('light') + s.balances.ac * price('ac'),
+      washer:r.washer?.yue, bath:r.bath?.yue
+    };
+    const elecLow = bound && s.settings.lowThreshold > 0 && balances.elec != null && balances.elec < s.settings.lowThreshold;
+    const amount = v => hidden ? '••••' : v == null ? '—' : '¥' + money(v);
+    const [day,tomorrow] = scheduleDays(today,2);
+    const time = now.getHours() * 100 + now.getMinutes();
+    const upcoming = day.courses.filter(c => c.t !== 'stop' && c.e > time);
+    const preview = upcoming.length ? upcoming : tomorrow.courses.filter(c=>c.t !== 'stop');
+    const showing = !upcoming.length && preview.length ? tomorrow : day;
+    const next = preview[0];
+    const hour = now.getHours();
+    const greet = hour < 6 ? '夜深了' : hour < 11 ? '上午好' : hour < 14 ? '中午好' : hour < 18 ? '下午好' : '晚上好';
+    const greetIcon = hour >= 6 && hour < 18 ? I.sun : I.moon;
+    const fc = CampusTools.focus.state;
+    const ws = CampusTools.focus.weekStats();
+    const cdTop = CampusTools.nearestCountdown(today);
+    const yktLiveList = window.YktUI ? YktUI.getLiveLessons() : [];
+    const yktLive = yktLiveList[0] || null;
+    let livePill;
+    if (fc.running) {
+      livePill = { live: true, label: `专注中 ${CampusTools.focus.fmtTimer(fc.leftSec)}`, right: fc.tag, action: 'focus' };
+    } else if (yktLive) {
+      livePill = { live: true, label: `雨课堂 · ${yktLive.courseName || yktLive.title || '进行中'}`, right: '进入课堂', action: 'ykt' };
+    } else if (showing === day && next && next.s <= time) {
+      livePill = { live: true, label: `进行中 · ${next.n}`, right: next.r || '日程', action: 'agenda' };
+    } else if (showing === day && next) {
+      const minsLeft = (Math.floor(next.s / 100) * 60 + next.s % 100) - (now.getHours() * 60 + now.getMinutes());
+      const when = minsLeft > 0 && minsLeft <= 60 ? `${minsLeft}分钟后` : hhmm(next.s);
+      livePill = { live: false, label: `${when} · ${next.n}`, right: next.r || '日程', action: 'agenda' };
+    } else {
+      livePill = { live: false, label: '当前无课', right: '课程表', action: 'timetable' };
+    }
+    const q = CampusTools.quote();
+    const bentoMeta = it => {
+      if (it.act === 'elec' && bound && balances.elec != null) return { badge: amount(balances.elec), warn: elecLow, sub: elecLow ? '余额偏低' : it.sub };
+      if (it.act === 'washer' && bound && balances.washer != null) return { badge: amount(balances.washer), sub: it.sub };
+      if (it.act === 'bath' && bound && balances.bath != null) return { badge: amount(balances.bath), sub: it.sub };
+      if (it.act === 'focus') return { badge: fc.running ? CampusTools.focus.fmtTimer(fc.leftSec) : `${ws.doneDays}/7 天`, sub: it.sub };
+      if (it.act === 'countdown' && cdTop) return { badge: cdTop.days ? `${cdTop.days} 天` : '今天', sub: cdTop.title };
+      return null;
+    };
+    p.innerHTML = `
+      <div class="dash">
+        <div class="day-column">
+          <section class="campus-banner${bound?' has-account':''}">
+            <button class="hero-live-pill${livePill.live ? ' is-live' : ''}" id="heroLivePill">
+              <i class="live-dot"></i>
+              <span class="hlp-text">${escHtml(livePill.label)}</span>
+              <span class="hlp-right">${escHtml(livePill.right)} ${TT_CHEV_R}</span>
+            </button>
+            <div class="banner-date"><span class="banner-greet">${greetIcon} ${greet}</span><span class="banner-sep">·</span>${now.getMonth()+1} 月 ${now.getDate()} 日　${day.wk}${day.week ? '　' + day.week : ''}</div>
+            ${bound ? `
+              <div class="balance-heading">校园卡余额 <button id="maskBalance" aria-label="${hidden?'显示':'隐藏'}余额">${hidden ? I.hidden : I.eye}</button></div>
+              <button class="campus-money" data-act="cardyue">${amount(r.cardYue)} ${TT_CHEV_R}</button>
+              <button id="hmRefresh" aria-label="刷新余额">${I.refresh}</button>` : `
+              <h2>合肥工业大学</h2>
+              <div class="hero-quote-row">
+                <span class="hero-quote" id="heroQuote">${escHtml(q.text)}</span>
+                <button class="hero-quote-btn" id="heroQuoteNext" aria-label="换一句">${I.refresh}</button>
+              </div>
+              <button id="hmBind">绑定校园账号 ${TT_CHEV_R}</button>`}
+          </section>
+          ${bound ? `<div class="balance-strip">${Object.entries(balances).map(([act,v]) => `
+            <button class="bal-cell${act === 'elec' && elecLow ? ' low' : ''}" data-bal-act="${act}">
+              <small>${Campus.find(act).name}</small><strong>${amount(v)}</strong>
+            </button>`).join('')}</div>` : ''}
+          ${yktLiveList.length ? `<section class="home-widget ykt-home-live" id="hmYktCard">
+            <div class="section-head">
+              <button id="hmYktHead"><i class="ykt-dot pulse" style="color:var(--light-deep)"></i>雨课堂 · 正在上课 ${TT_CHEV_R}</button>
+              <span class="ykt-pill ok">${yktLiveList.length} 门</span>
+            </div>
+            <div class="ykt-hm-list">${yktLiveList.map((it, idx) => {
+              const lid = String(it.lessonId || it.id || '');
+              const checked = it.isCheckedIn || (window.YKT && YKT.isLessonCheckedIn(it));
+              const needQr = !checked && (it.requiresDynamicCode || (window.YKT && YKT.dynamicQrLessons.has(lid)));
+              const sub = [it.classroomName, it.teacherName].filter(Boolean).join(' · ');
+              const badge = checked
+                ? '<span class="ykt-pill ok">已签到</span>'
+                : needQr
+                ? '<span class="ykt-pill warn">需动态码</span>'
+                : '<span class="ykt-pill">未签到</span>';
+              return `<button class="ykt-hm-row" data-hmykt="${idx}">
+                <span class="ykt-hm-main">
+                  <div class="ykt-hm-title">${escHtml(it.courseName || it.title || '进行中课堂')}</div>
+                  ${sub ? `<div class="ykt-hm-sub">${escHtml(sub)}</div>` : ''}
+                </span>
+                ${badge}
+              </button>`;
+            }).join('')}</div>
+          </section>` : ''}
+          <section class="day-preview" data-widget="agenda">
+            <div class="section-head"><button data-act="agenda">${showing===day?'今日安排':'明日安排'} ${TT_CHEV_R}</button>
+              <button id="newEvent" aria-label="新建日程">${I.plus}</button></div>
+            ${next ? preview.slice(0,2).map(c => {
+              const room = String(c.r || '').trim();
+              return `<div class="next-line${room ? '' : ' no-room'}">
+                <span${showing===day && c.s <= time ? ' class="is-live"' : ''}>${showing===day && c.s <= time ? '进行中' : hhmm(c.s)}</span><b>${escHtml(c.n)}</b>${room ? `<small>${escHtml(room)}</small>` : ''}
+              </div>`;
+            }).join('') : `<div class="day-empty">${day.holiday ? escHtml(day.holiday.label) + ' · ' : ''}${day.courses.length ? '今天的安排已结束' : '今天暂无安排'}</div>`}
+          </section>
+        </div>
+        <div class="service-column">${sections.map((g,i) => `
+          <section class="service-section">
+            <div class="section-head"><h2>${g.title}</h2>${i === 0 ? `<button class="text-link" id="pinEdit" aria-label="编辑首页">${I.tune} 编辑</button>` : ''}</div>
+            ${g.bento ? bentoGrid(g.items, bentoMeta) : serviceGrid(g.items)}
+          </section>`).join('')}</div>
+      </div>`;
+    wireServices(p);
+    p.querySelectorAll('[data-bal-act]').forEach(b => b.onclick = () => openService(b.dataset.balAct));
+    const hmYktHead = p.querySelector('#hmYktHead');
+    if (hmYktHead) hmYktHead.onclick = () => switchTab('ykt');
+    p.querySelectorAll('[data-hmykt]').forEach(b => b.onclick = () => {
+      const it = yktLiveList[+b.dataset.hmykt];
+      if (it && window.YktUI) YktUI.enterLiveLesson(it, yktCtx());
+    });
+    p.querySelector('#heroLivePill').onclick = () => {
+      if (livePill.action === 'focus') switchTab('focus');
+      else if (livePill.action === 'ykt' && yktLive && window.YktUI) YktUI.enterLiveLesson(yktLive, yktCtx());
+      else if (livePill.action === 'agenda') openAgenda(showing.date);
+      else switchTab('timetable');
+    };
+    if (opts.auto !== false && window.YKT && window.YktUI && YKT.getSession() && !YKT.getSession().isExpired && Date.now() - (renderHome._yktAt || 0) > 30000) {
+      renderHome._yktAt = Date.now();
+      YKT.getOnLesson().then(async list => {
+        if (YKT.getPrefs().autoCheckin && list.length) await YKT.autoCheckinAll(list);
+        const prevLen = YktUI.getLiveLessons().length;
+        YktUI.setLiveLessons(list);
+        if (currentTab === 'home' && p.isConnected && (list.length > 0 || prevLen > 0)) {
+          renderHome(p, { auto: false });
+        }
+      }).catch(() => {});
+    }
+    const quoteBtn = p.querySelector('#heroQuoteNext');
+    if (quoteBtn) quoteBtn.onclick = () => {
+      const qEl = p.querySelector('#heroQuote');
+      const nextQ = CampusTools.nextQuote();
+      if (reducedMotion.matches) { qEl.textContent = nextQ.text; return; }
+      qEl.classList.add('swapping');
+      setTimeout(() => {
+        if (!qEl.isConnected) return;
+        qEl.textContent = nextQ.text;
+        qEl.classList.remove('swapping');
+      }, 140);
+    };
+    p.querySelector('#pinEdit').onclick = () => UI.openPinnedSheet();
+    p.querySelector('.day-preview').onclick = e=>{
+      if (!e.target.closest('#newEvent')) openAgenda(showing.date);
+    };
+    p.querySelector('.day-preview [data-act]').onclick = null;
+    p.querySelector('#newEvent').onclick = () => editEvent({date:showing.date});
+    const shownExams = s.settings.homeCards.includes('agenda')
+      ? preview.slice(0,2).filter(c=>c.t==='exam').map(c=>showing.date+c.n.replace(/（考试）$/,'')) : [];
+    renderHomeCards(p,today,time,new Set(shownExams));
+    if (p._unsubHomeFocus) p._unsubHomeFocus();
+    p._unsubHomeFocus = CampusTools.focus.subscribe((fSt, doneMins) => {
+      if (currentTab !== 'home' || !p.isConnected) return;
+      if (doneMins != null) {
+        if (doneMins > 0) toast(`完成 ${doneMins} 分钟专注`);
+        renderHome(p, { auto: false });
+        return;
+      }
+      const fwTime = p.querySelector('.fw-time');
+      if (fwTime && fSt.running) fwTime.textContent = CampusTools.focus.fmtTimer(fSt.leftSec);
+      const pill = p.querySelector('#heroLivePill .hlp-text');
+      if (pill && fSt.running) pill.textContent = `专注中 ${CampusTools.focus.fmtTimer(fSt.leftSec)}`;
+    });
+    if (!bound) {
+      p.querySelector('#hmBind').onclick = () => UI.openAccountSheet();
+      return;
+    }
+    p.querySelector('#maskBalance').onclick = () => {
+      Store.updateSettings({hideBalances:!hidden});
+      renderHome(p,{auto:false});
+    };
+    if (Real.homeStatus?.account === r && Real.homeStatus.message) {
+      const status = document.createElement('div');
+      status.className = 'sync-note';
+      status.setAttribute('role','status');
+      status.textContent = Real.homeStatus.message;
+      p.querySelector('.balance-strip').after(status);
+    }
+    const refresh = async loud => {
+      const btn = p.querySelector('#hmRefresh');
+      btn.disabled = true;
+      const [ok, fees] = await Promise.all([Real.sync(true),Real.syncFeeServices()]);
+      if (currentTab !== 'home' || r !== st().real) return;
+      const success = ok && fees && r.cardUpdated;
+      Real.homeStatus = {account:r, message:success ? '' : Real.problem?.message || '部分余额未更新'};
+      renderHome(p,{auto:false});
+      if (success && loud) toast('余额已更新');
+    };
+    p.querySelector('#hmRefresh').onclick = () => {
+      renderHome._yktAt = 0;
+      if (window.YKT && window.YktUI && YKT.getSession() && !YKT.getSession().isExpired) {
+        YKT.getOnLesson().then(async list => {
+          if (YKT.getPrefs().autoCheckin && list.length) await YKT.autoCheckinAll(list);
+          YktUI.setLiveLessons(list);
+        }).catch(() => {});
+      }
+      refresh(true);
+    };
+    if (opts.auto !== false) refresh(false);
+  }
+
+  function menuRow(id, icon, name, value = '', danger = false) {
+    return `<button class="group-row clickable menu-row ${danger?'destructive':''}" id="${id}">
+      <span class="menu-icon">${I[icon]}</span>
+      <span class="row-main">${name}</span><span class="row-value">${escHtml(value)}</span><span class="chev"></span>
+    </button>`;
+  }
+  function renderMe(p) {
+    const {real:r,settings:s} = st(), bound = isReal();
+    const row = menuRow;
+    p.innerHTML = `
+      <section class="profile-block">
+        <button id="meAccount"><span class="avatar">${I.user}</span><span>
+          <b>${bound ? escHtml(r.studentId) : '绑定校园账号'}</b><small>${bound ? campusName() : '慧新易校'}</small></span><i class="chev"></i></button>
+        ${bound ? row('meRoom','pin','宿舍',r.campus === 'xc' ? r.xcBuilding + ' 号楼 ' + r.xcRoom : r.hf.base + ' ' + r.hf.roomName) : ''}
+      </section>
+      <div class="section-title">账号与服务</div>
+      <div class="group">
+        ${row('mePortal','portal','统一认证',s.webvpnUser || '未设置')}
+        ${row('meYkt','rain','雨课堂',(() => { const ys = window.YKT && YKT.getSession(); return ys ? `${ys.name || ys.school_number || '已登录'} · ${YKT.serverOf(ys.server).short}` : '未登录'; })())}
+        ${bound ? row('meProfile','user','个人信息') + row('meDevices','lock','设备管理') : ''}
+        ${row('meWasherPhone','washer','洗衣机手机号',s.washerPhone || '未设置')}
+        ${row('meBathPhone','droplet','浴室手机号',s.bathPhone || '未设置')}
+      </div>
+      <div class="group">
+        ${!quickbar().includes('messages') ? row('meMessages','message','我的消息') : ''}
+        ${row('meFeedback','doc','意见反馈')}
+        ${row('meAbout','apps','关于工大盒子','v' + APP_VERSION)}
+      </div>
+      ${bound ? `<div class="group">${row('meUnbind','user','解除绑定','',true)}</div>` : ''}`;
+    const handlers = {
+      meAccount:() => UI.openAccountSheet(), meRoom:() => UI.openAccountSheet(true),
+      mePortal:() => switchTab('portal'), meYkt:() => switchTab('ykt'), meProfile:() => switchTab('profile'),
+      meMessages:() => switchTab('messages'), meFeedback:() => switchTab('feedback'),
+      meWasherPhone:() => UI.openPhoneSheet('washer'), meBathPhone:() => UI.openPhoneSheet('bath'),
+      meDevices:() => switchTab('devices'), meAbout:() => UI.openAboutSheet(),
+      meUnbind:() => confirmAction('解除绑定','停止电费同步，保留用电记录。',() => {
+        Store.unbindReal();
+        render('me');
+        toast('已解除绑定');
+      })
+    };
+    for (const [id,fn] of Object.entries(handlers)) {
+      const el = p.querySelector('#' + id);
+      if (el) el.onclick = fn;
+    }
+  }
+  function confirmAction(label,detail,fn) {
+    const sheet = openSheet(`<div class="sheet-title">${label}</div>
+      <div class="sheet-sub">${detail}</div>
+      <button class="btn destructive" id="confirmAction">${label}</button>
+      <button class="btn ghost" id="cancelAction">取消</button>`);
+    sheet.querySelector('#cancelAction').onclick = closeSheet;
+    sheet.querySelector('#confirmAction').onclick = () => { closeSheet(); fn(); };
+  }
+
+
+  /* =========================================================
+   * 洗衣 / 浴室（共用：第三方缴费服务页）
+   * ========================================================= */
+  function renderFeeService(p, kind, opts) {
+    const cfg = FEE_SVC[kind];
+    const s = st(), r = s.real;
+    const iconSvg = I[cfg.iconKey];
+    const phone = (s.settings[cfg.phoneKey] || '').trim();
+    const cached = r[cfg.cacheKey];
+    const cache = cached && cached.phone === phone && cached.feeitemid === feeitemIdFor(kind) ? cached : null;
+    const sel = opts?.selection || { amount:50,custom:'' };
+    const hero = inner => `
+      <div class="svc-hero ${kind}">
+        <div class="sh-head">${iconSvg}<span>${cfg.name}</span></div>
+        ${inner}
+      </div>`;
+
+    if (!isReal() || !phone) {
+      const bind = !isReal();
+      const id = bind ? 'fsBind' : 'fsPhone';
+      p.innerHTML = hero(`<div class="sh-balance">${cfg.provider}</div>`) + `
+        <button class="btn primary" id="${id}">${bind ? '绑定校园账号' : '设置手机号'}</button>
+        ${kind === 'washer' ? `<button class="btn ghost scan-wash" id="fsScanUse">${I.scan} 扫码使用</button>` : ''}`;
+      p.querySelector('#' + id).onclick = () => bind ? UI.openAccountSheet() : UI.openPhoneSheet(kind);
+      if (kind === 'washer') p.querySelector('#fsScanUse').onclick = openWasherScanSheet;
+      return;
+    }
+
+    /* 查询失败且无缓存：错误态 */
+    if (opts && opts.err && !cache) {
+      p.innerHTML = hero(`<div class="sh-balance">—</div><div class="sh-sub">${phone}</div>`) + `
+        <div class="err-banner">${I.warn.replace('<svg', '<svg width="18" height="18"')}
+          <span>${escHtml(opts.err)}<br>请核对${cfg.provider}手机号</span></div>
+        <div style="display:flex;gap:10px">
+          <button class="btn ghost" id="fsRetry" style="flex:1">重新查询</button>
+          <button class="btn ghost" id="fsFixPhone" style="flex:1">修改手机号</button>
+        </div>
+        ${kind === 'washer' ? `
+        <button class="btn ghost" id="fsScanUse" style="margin-top:10px;width:100%">${I.scan.replace('<svg', '<svg width="18" height="18" style="vertical-align:-4px"')} 扫码使用</button>` : ''}`;
+      p.querySelector('#fsRetry').onclick = () => refresh(true);
+      p.querySelector('#fsFixPhone').onclick = () => UI.openPhoneSheet(kind);
+      const scanErrBtn = p.querySelector('#fsScanUse');
+      if (scanErrBtn) scanErrBtn.onclick = () => openWasherScanSheet();
+      if (!opts || opts.auto !== false) refresh(false);
+      return;
+    }
+
+    /* 主视图：余额 + 账户信息 + 充值 */
+    const showRows = cache && cache.show
+      ? Object.keys(cache.show).map(k => ({ k, v: String(cache.show[k]) })) : [];
+    p.innerHTML = hero(`
+        <div>
+          <div class="sh-balance">${cache && cache.yue != null ? `<small>¥</small>${money(cache.yue)}` : '—'}</div>
+          <div class="sh-sub">${phone}${cache ? ' · 更新于 ' + new Date(cache.ts).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) : ''}</div>
+        </div>
+        <button class="sh-refresh" id="fsRefresh" title="刷新">${I.refresh.replace('<svg', '<svg width="17" height="17"')}</button>`)
+      + (showRows.length ? `
+        <div class="info-rows">
+          ${showRows.map(row2 => `<div class="info-row"><span class="ik">${escHtml(row2.k)}</span><span class="iv">${escHtml(row2.v)}</span></div>`).join('')}
+        </div>` : '')
+      + (opts && opts.err ? `<div class="err-banner">${I.warn.replace('<svg', '<svg width="18" height="18"')}<span>${escHtml(opts.err)}</span></div>` : '')
+      + `
+      ${kind === 'washer' ? `
+      <button class="btn ghost scan-wash" id="fsScanUse">${I.scan} 扫码使用</button>` : ''}
+      ${amountPicker([10,50,100],'fsCustom')}`;
+    wireAmounts(p,sel,amt=>UI.openFeePaySheet(kind,amt));
+    p.querySelector('#fsRefresh').onclick = () => refresh(true);
+    const scanUseBtn = p.querySelector('#fsScanUse');
+    if (scanUseBtn) scanUseBtn.onclick = () => openWasherScanSheet();
+    if (!opts || opts.auto !== false) refresh(false);
+
+    async function refresh(loud) {
+      const marker = p.querySelector('.svc-hero');
+      const button = p.querySelector('#fsRefresh,#fsRetry');
+      if (button?.disabled) return;
+      if (button) button.disabled = true;
+      try {
+        await Real.queryFeeService(kind);
+        if (currentTab !== cfg.key || !marker?.isConnected) return;
+        const focused = document.activeElement === p.querySelector('#fsCustom');
+        renderFeeService(p, kind, { auto:false,selection:sel });
+        if (focused) p.querySelector('#fsCustom')?.focus({preventScroll:true});
+        if (loud) toast('已刷新最新余额');
+      } catch (e) {
+        if (currentTab !== cfg.key || !marker?.isConnected) return;
+        if (!cache && sel.custom) {
+          if (button) button.disabled = false;
+          toast(e.message || '余额查询失败',false);
+          return;
+        }
+        renderFeeService(p, kind, { auto:false,selection:sel,err:e.message || '查询失败' });
+        if (loud) toast(e.message || '查询失败', false);
+      }
+    }
+  }
+
+  /* =========================================================
+   * 缴费记录（真实充值流水：电费 / 洗衣 / 浴室）
+   * ========================================================= */
+  function renderBills(p) {
+    const r = st().real;
+    if (!isReal()) return unboundGuide(p,'blBind');
+    const elecId = r.campus === 'xc' ? 414 : 408;
+    const bathId = r.campus === 'xc' ? 445 : 448;
+    const fees = [
+      { feeitemid: elecId, name: r.campus === 'xc' ? '电费（宣城校区）' : '电费（合肥校区）', icon: 'zap', color: '#2E6BE8', filter: 'elec' },
+      { feeitemid: 416, name: '洗衣机充值', icon: 'washer', color: '#0E9DB8', filter: 'washer' },
+      { feeitemid: bathId, name: '浴室充值', icon: 'droplet', color: '#F5527B', filter: 'bath' }
+    ];
+    p.innerHTML = `
+      <div class="seg" id="billSeg">
+        <button class="seg-item active" data-value="all">全部</button>
+        <button class="seg-item" data-value="elec">电费</button>
+        <button class="seg-item" data-value="washer">洗衣</button>
+        <button class="seg-item" data-value="bath">浴室</button>
+      </div>
+      <div id="billBody"><div class="empty-hint" style="padding:30px 0 10px">正在查询缴费记录…</div></div>
+`;
+
+    const state = { v:'all', list:[], loaded:false };
+    const body = p.querySelector('#billBody');
+    const filters = document.createElement('div');
+    filters.className = 'srch-bar bill-filters';
+    filters.innerHTML = `${I.search}<input type="search" aria-label="筛选缴费记录" placeholder="项目、房间或金额">
+      <select aria-label="缴费月份"><option value="">全部月份</option></select>`;
+    body.before(filters);
+    const query = filters.querySelector('input'), month = filters.querySelector('select');
+    query.oninput = month.onchange = update;
+
+    async function load() {
+      body.innerHTML = skeletonHtml(4);
+      try {
+        const results = await Real.attempt(async auth =>
+          Promise.all(fees.map(async f => ({ f, list: await HuiXin.turnover(auth, f.feeitemid) })))
+        );
+        if (!body.isConnected || st().real!==r) return;
+        state.list = [];
+        results.forEach(({ f, list }) => list.forEach(t => state.list.push({ ...t, _fee: f })));
+        state.list.sort((a,b)=>String(b.createdate).localeCompare(String(a.createdate)));
+        for (const m of new Set(state.list.map(t=>t.createdate?.slice(0,7)).filter(Boolean))) month.add(new Option(m,m));
+        month.hidden = month.length<3;
+        state.loaded = true;
+        update();
+      } catch (e) {
+        body.innerHTML = `<div class="empty-hint" style="padding:30px 0 10px">${I.warn}<br>查询失败：${escHtml(e.message || '请稍后重试')}</div><button class="btn ghost">重试</button>`;
+        body.querySelector('button').onclick = load;
+      }
+    }
+
+    function update() {
+      if (!state.loaded) return;
+      const kw = query.value.trim().toLowerCase();
+      const list = state.list.filter(t=>(state.v==='all'||t._fee.filter===state.v) &&
+        (!month.value || t.createdate?.startsWith(month.value)) &&
+        [t._fee.name,t.createdate,t.abstracts,Number(t.tranamt).toFixed(2)].some(v=>String(v||'').toLowerCase().includes(kw)));
+      if (!list.length) {
+        body.innerHTML = `<div class="empty-hint">${I.bill}<br>暂无缴费记录</div>`;
+        return;
+      }
+      const total = list.reduce((sum,t)=>sum+Math.round(Number(t.tranamt||0)*100),0)/100;
+      body.innerHTML = `<div class="ledger-total"><span>${list.length} 笔</span><b>合计 ¥${money(total)}</b></div>
+        <div class="group">${list.map(t => {
+        const f = t._fee;
+        // abstracts 形如 "校区-合肥工业大学;楼栋-翡翠湖8号北楼空调;房间-翡翠湖8北107空调"，
+        // 校区段冗余、前缀无信息量，压缩后仍超宽由 CSS 两行截断兜底
+        const desc = (t.abstracts || '').split(';')
+          .filter(s => s && !s.startsWith('校区-'))
+          .map(s => s.replace(/^(楼栋|房间)-/, ''))
+          .join(' · ');
+        return `
+        <div class="group-row bill-row" style="padding:12px 16px">
+          <div class="row-icon" style="background:${f.color};width:34px;height:34px;border-radius:10px">${I[f.icon]}</div>
+          <div class="row-main">
+            <div class="row-title" style="font-size:0.9375rem">${f.name}</div>
+            <div class="row-sub">${escHtml((t.createdate || '').replace('T',' '))}${desc ? ' · '+escHtml(desc) : ''}</div>
+          </div>
+          <div class="row-value strong" style="color:var(--light-deep)">+¥${Number(t.tranamt || 0).toFixed(2)}</div>
+        </div>`;
+      }).join('')}</div>`;
+    }
+
+    setupSeg(p, () => {});
+    p.querySelector('#billSeg').onclick = e => {
+      const it = e.target.closest('.seg-item'); if (!it) return;
+      state.v = it.dataset.value; update();
+    };
+    load();
+  }
+
+  /* =========================================================
+   * 校园卡原生服务（付款码 / 认证码 / 卡包 / 挂失·解挂 / 消费账单 / 消息 / 反馈）
+   * 全部直连学校接口，自动用已保存账号登录；失败 toast 并返回首页
+   * ========================================================= */
+  function serviceError(p,e) {
+    const note = document.createElement('div');
+    note.className = 'card empty-hint';
+    note.setAttribute('role','status');
+    note.textContent = e.message || '读取失败';
+    p.replaceChildren(note);
+  }
+  async function svcAuth(p) {
+    try { return await Real.ensureAuth(); }
+    catch (e) {
+      if (p) serviceError(p,e); else toast(e.message || '登录失败',false);
+      return null;
+    }
+  }
+  function unboundGuide(p, btnId) {
+    const icon = Campus.catalog.find(it => it.route === p.id.slice(5))?.icon || 'user';
+    p.innerHTML = `<div class="card bind-prompt">
+      <span class="avatar">${I[icon]}</span>
+      <h2>尚未绑定慧新易校</h2>
+      <button class="btn primary" id="${btnId}">绑定校园账号</button>
+    </div>`;
+    p.querySelector('#' + btnId).onclick = () => UI.openAccountSheet();
+  }
+
+  /* ---------- 付款码 / 认证码（动态码 + 二维码，自动轮换；离线时展示本地缓存批次） ---------- */
+  let codeTimer = null, codeTick = null;
+  function renderCodePage(p, kind) {
+    if (!isReal()) {
+      return unboundGuide(p,'cdBind');
+    }
+    const cfg = CODE_KIND[kind];
+    p.innerHTML = `
+      <div class="card code-card">
+        <div class="qr-shell" id="qrShell" hidden><div id="qrBox"></div></div>
+        <div class="code-num" id="codeNum" role="status">正在获取动态码…</div>
+        <div class="code-balance">校园卡余额 <b id="codeYue">—</b></div>
+        <div class="offline-chip" id="codeOfflineChip" style="display:none">离线缓存码</div>
+      </div>
+      <button class="btn ghost" id="codeRefresh">${I.refresh.replace('<svg', '<svg width="17" height="17" style="vertical-align:-3px"')} 立即刷新</button>
+      <div class="group" style="margin-top:14px">
+        ${menuRow('codeGoOffline','qrcode','离线码')}
+        ${kind === 'paycode' ? menuRow('codeGoSort','apps','付款码排序') : ''}
+      </div>`;
+
+    const account = st().real;
+    const live = () => currentTab === kind && marker.isConnected && account === st().real;
+    const marker = p.querySelector('#qrBox');
+    const state = { codes: [], idx: 0, offline: false, cache: null, busy:false };
+    clearInterval(codeTimer); clearInterval(codeTick);
+    p.querySelector('#codeGoOffline').onclick = () => switchTab('offlinecode');
+    if (kind === 'paycode') p.querySelector('#codeGoSort').onclick = () => switchTab('codesort');
+
+    /* 离线状态行：缓存条数 / 获取时间 / 批次有效期 */
+    function renderOfflineStatus() {
+      const chip = p.querySelector('#codeOfflineChip');
+      if (!chip) return;
+      if (state.offline && state.cache) chip.style.display = '';
+      else chip.style.display = 'none';
+    }
+
+    /* 仅断网时回退到仍在有效期内的本机批次。 */
+    function useCache() {
+      const c = Store.getCodeCache(kind);
+      if (!c || !Array.isArray(c.barcode) || !c.barcode.length) return false;
+      const expireMs = (c.expires || 0) * 1000;
+      if (!(expireMs > 0 && Date.now() >= c.time && Date.now() - c.time < expireMs)) return false;
+      state.codes = c.barcode; state.idx = 0; state.offline = true; state.cache = c;
+      showCode();
+      renderOfflineStatus();
+      return true;
+    }
+
+    async function fetchCodes() {
+      if (!live() || state.busy) return;
+      state.busy = true;
+      clearInterval(codeTimer); clearInterval(codeTick);
+      marker.replaceChildren();
+      p.querySelector('#qrShell').hidden = true;
+      state.offline = false;
+      renderOfflineStatus();
+      const refresh = p.querySelector('#codeRefresh');
+      refresh.disabled = true;
+      const label = p.querySelector('#codeNum');
+      delete label.dataset.hint;
+      label.textContent = '正在获取动态码…';
+      try {
+        const cards = await Real.attempt(a => HuiXin.cardList(a));
+        if (!live()) return;
+        const card = cards && cards[0];
+        if (card) {
+          p.querySelector('#codeYue').textContent = st().settings.hideBalances ? '••••' : '¥' + (card.balance != null ? money(card.balance) : '—');
+          const data = await Real.submit(a => HuiXin.barcodes(a, card.account, cfg.paytype));
+          if (!live()) return;
+          if (data && data.retcode === '0' && Array.isArray(data.barcode) && data.barcode.length) {
+            state.codes = data.barcode; state.idx = 0; state.offline = false; state.cache = null;
+            Store.setCodeCache(kind, {
+              account: card.account, paytype: cfg.paytype,
+              expires: +(data.expires || 0), barcode: data.barcode, time: Date.now()
+            });
+            showCode();
+            renderOfflineStatus();
+            return;
+          }
+          p.querySelector('#codeNum').textContent = (data && data.errmsg) || '获取动态码失败';
+        } else {
+          p.querySelector('#codeNum').textContent = '未查询到校园卡';
+        }
+      } catch (e) {
+        if (!live()) return;
+        if (e.kind === 'denied' || e.kind === 'expired') Store.clearCodeCache();
+        if (e.kind === 'network' && useCache()) {
+          toast('网络不可用，已出示离线缓存码', false);
+          return;
+        }
+        label.textContent = e.message || '获取失败';
+      } finally {
+        refresh.disabled = false;
+        state.busy = false;
+      }
+    }
+    function showCode() {
+      if (!live()) return;
+      if (state.offline && state.cache.expires && Date.now() >= state.cache.time + state.cache.expires * 1000) {
+        marker.replaceChildren();
+        p.querySelector('#qrShell').hidden = true;
+        state.offline = false;
+        renderOfflineStatus();
+        delete p.querySelector('#codeNum').dataset.hint;
+        p.querySelector('#codeNum').textContent = '离线码已过期';
+        clearInterval(codeTimer); clearInterval(codeTick);
+        return;
+      }
+      const code = state.codes[state.idx];
+      const box = p.querySelector('#qrBox');
+      const shell = p.querySelector('#qrShell');
+      if (!box || !shell) return;   // 页面已切走
+      box.innerHTML = '';
+      shell.hidden = false;
+      shell.classList.remove('err');
+      try {
+        new QRCode(box, { width: 186, height: 186, text: String(code), correctLevel: QRCode.CorrectLevel.M });
+      } catch (e) { box.textContent = code; }
+      p.querySelector('#codeNum').textContent = String(code).replace(/(.{5})/g, '$1 ').trim();
+      clearInterval(codeTimer); clearInterval(codeTick);
+      let left = 60;
+      p.querySelector('#codeNum').dataset.hint = '60s 后自动刷新';
+      codeTimer = setInterval(() => {
+        state.idx++;
+        if (state.idx >= state.codes.length) {
+          // 离线时批次用尽：从头循环展示（未消费的码仍有效），联网后自动重新拉取
+          if (state.offline) { state.idx = 0; showCode(); return; }
+          fetchCodes();
+          return;
+        }
+        showCode();
+      }, 60000);
+      codeTick = setInterval(() => {
+        const el = p.querySelector('#codeNum');
+        if (!live()) return;
+        if (state.offline && Date.now() >= state.cache.time + state.cache.expires * 1000) {
+          showCode();
+          return;
+        }
+        if (el && left > 0) el.dataset.hint = `${--left}s 后自动刷新`;
+      }, 1000);
+    }
+    p.querySelector('#codeRefresh').onclick = () => fetchCodes();
+    fetchCodes();
+  }
+
+  /* =========================================================
+   * 扫一扫（摄像头实时识别 + 相册图片识别 + 本地历史）
+   * 官方首页 codeBar 同款入口；解码用 jsQR（本地库，无网络依赖）
+   * ========================================================= */
+  let scanSession = null;   // {stream, timer}
+
+  function stopScanSession() {
+    if (!scanSession) return;
+    clearInterval(scanSession.timer);
+    if (scanSession.stream) scanSession.stream.getTracks().forEach(t => t.stop());
+    scanSession = null;
+  }
+
+  function escHtml(s) {
+    return String(s).replace(/[&<>"']/g, c => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[c]));
+  }
+
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast('已复制');
+    } catch (e) {
+      const ta = document.createElement('textarea');
+      ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      try { if (!document.execCommand('copy')) throw Error(); toast('已复制'); }
+      catch (e2) { toast('复制失败，请手动选择', false); }
+      ta.remove();
+    }
+  }
+
+  function showScanResult(text) {
+    stopScanSession();
+    Store.addScan(text);
+    $('#page-scan')?.refreshHistory?.();
+    const isUrl = /^https?:\/\//i.test(text);
+    /* 智慧笑联设备码（洗衣机/干衣机等机身二维码）→ 提供「去使用」直达 */
+    const xl = window.Xiaolian ? Xiaolian.parseQr(text) : null;
+    const yktQr = !xl && window.YKT ? YKT.parseDynamicQr(text) : null;
+    const hasSpec = Boolean(xl || yktQr);
+    const sheet = openSheet(`
+      <div class="sheet-title">扫码结果</div>
+      <div class="scan-result">${escHtml(text)}</div>
+      ${xl ? `<button class="btn primary" id="xlUse">${I.washer.replace('<svg', '<svg width="19" height="19" style="vertical-align:-4px"')} 洗衣机设备 · 去使用</button>` : ''}
+      ${yktQr ? `<button class="btn primary" id="yktQrUse">${I.rain.replace('<svg', '<svg width="19" height="19" style="vertical-align:-4px"')} 雨课堂 · 扫码签到</button>` : ''}
+      ${isUrl ? `<button class="btn ${hasSpec ? 'ghost' : 'primary'}" id="scanOpen" ${hasSpec ? 'style="margin-top:10px"' : ''}>打开链接</button>` : ''}
+      <button class="btn ghost" id="scanCopy" ${isUrl || hasSpec ? 'style="margin-top:10px"' : ''}>复制内容</button>
+      <button class="btn ghost" id="scanAgain" style="margin-top:10px">继续扫描</button>`);
+    if (xl) sheet.querySelector('#xlUse').onclick = () => openWasherDeviceSheet({ qrText: text, ...xl });
+    if (yktQr) sheet.querySelector('#yktQrUse').onclick = async e => {
+      if (!YKT.getSession()) {
+        YktUI.openAuthSheet(yktCtx(), () => showScanResult(text), { forceLogin: true, server: yktQr.server });
+        return;
+      }
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      try {
+        const res = await YKT.checkinByDynamicQr(text, yktQr.server);
+        if (res.code === 0) {
+          toast('扫码签到成功');
+          closeSheet();
+          YktUI.openClassroom({ mode:'live', lessonId:res.data.lesson_id, server:res.data.server, lessonToken:res.data.lesson_token, bearerToken:res.data.bearer_token, presId:res.data.active_presentation_id, presList:res.data.presentation_list }, yktCtx());
+          switchTab('yktclass');
+        } else {
+          btn.disabled = false;
+          toast(res.message || '扫码签到失败', false);
+        }
+      } catch (err) {
+        btn.disabled = false;
+        toast(err.message || '签到失败', false);
+      }
+    };
+    if (isUrl) sheet.querySelector('#scanOpen').onclick = () => {
+      closeSheet();
+      // 学校服务器无 TLS（443 不通，官方 APP 亦走 http）：https 降级；plat 族附加登录态免登
+      let url = text.replace(/^https:\/\/121\.251\.19\.62\//i, 'http://121.251.19.62/');
+      const auth = st().real.auth;
+      if (/^http:\/\/121\.251\.19\.62\/(plat|campus-card|merchant|charge-app)\//.test(url) && auth) {
+        url += (url.includes('?') ? '&' : '?') +
+          (url.includes('/charge-app/') ? 'token=' : 'synjones-auth=') + encodeURIComponent(auth);
+      }
+      UI.openEmbedViewer('扫码打开', url);
+    };
+    sheet.querySelector('#scanCopy').onclick = () => copyText(text);
+    sheet.querySelector('#scanAgain').onclick = () => {
+      closeSheet();
+      if (currentTab === 'scan') render('scan', true);
+    };
+  }
+
+  function renderScan(p) {
+    stopScanSession();
+    p.innerHTML = `
+      <div class="scan-card">
+        <div class="scan-view" id="scanView">
+          <video id="scanVideo" playsinline muted></video>
+          <div class="scan-frame"><i></i><i></i><i></i><i></i></div>
+          <div class="scan-hint" id="scanHint">正在启动相机…</div>
+        </div>
+        <div style="display:flex;gap:10px;margin-top:12px">
+          <button class="btn ghost" id="scanAlbum" style="flex:1">从相册识别</button>
+          <button class="btn ghost" id="scanRestart" style="flex:1">重新扫描</button>
+        </div>
+        <input type="file" id="scanFile" accept="image/*" hidden>
+      </div>
+      <div id="scanHistWrap"></div>`;
+
+    const video = p.querySelector('#scanVideo');
+    const hint = p.querySelector('#scanHint');
+
+    function renderHistory() {
+      const wrap = p.querySelector('#scanHistWrap');
+      if (!wrap) return;
+      const list = st().scans || [];
+      wrap.innerHTML = `
+        <div class="section-title" style="display:flex;justify-content:space-between;align-items:baseline">
+          <span>识别历史</span>
+          ${list.length ? '<a href="javascript:void 0" id="scanClear" style="font-size:0.78125rem;color:var(--ios-blue)">清空</a>' : ''}
+        </div>
+        ${list.length ? `<div class="group">${list.map((s, i) => `
+          <div class="group-row clickable scan-hist-row" data-i="${i}">
+            <div class="row-main">
+              <div class="row-title" style="font-size:0.875rem;word-break:break-all">${escHtml(s.text.length > 60 ? s.text.slice(0, 60) + '…' : s.text)}</div>
+            </div>
+            <div class="row-value" style="font-size:0.71875rem;flex:none">${new Date(s.ts).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</div>
+          </div>`).join('')}</div>`
+        : '<div class="empty-hint" style="padding:14px 0">暂无识别记录</div>'}`;
+      const clear = wrap.querySelector('#scanClear');
+      if (clear) clear.onclick = () => { Store.clearScans(); renderHistory(); toast('已清空'); };
+      wrap.querySelectorAll('.scan-hist-row').forEach(el => {
+        el.onclick = () => showScanResult(list[+el.dataset.i].text);
+      });
+    }
+
+    async function decodeImageFile(file) {
+      /* 已由顶层 decodeQrImage 取代（与洗衣机扫码共用），保留占位避免外部误引用 */
+      return decodeQrImage(file);
+    }
+
+    function decodeLoop() {
+      const cv = document.createElement('canvas');
+      const cx = cv.getContext('2d', { willReadFrequently: true });
+      scanSession.timer = setInterval(() => {
+        if (!scanSession || video.readyState < 2) return;
+        const w = video.videoWidth, h = video.videoHeight;
+        if (!w || !h) return;
+        const scale = Math.min(1, 480 / w);
+        cv.width = Math.round(w * scale); cv.height = Math.round(h * scale);
+        cx.drawImage(video, 0, 0, cv.width, cv.height);
+        const d = cx.getImageData(0, 0, cv.width, cv.height);
+        let res = null;
+        try { res = window.jsQR && jsQR(d.data, d.width, d.height, { inversionAttempts: 'dontInvert' }); }
+        catch (e) { /* 单帧失败忽略 */ }
+        if (res && res.data) {
+          if (navigator.vibrate) navigator.vibrate(60);
+          stopScanSession();
+          showScanResult(res.data);
+        }
+      }, 130);
+    }
+
+    async function startCamera() {
+      stopScanSession();
+      hint.textContent = '正在启动相机…';
+      try {
+        if (window.HXNative && HXNative.ensureCamera) {
+          const ok = await new Promise(res => {
+            let done = false;
+            window.__camPerm = v => { if (!done) { done = true; res(v === true); } };
+            HXNative.ensureCamera('window.__camPerm');
+            setTimeout(() => { if (!done) { done = true; res('timeout'); } }, 1500);
+          });
+          if (ok === false) { hint.textContent = '未获得相机权限，可在系统设置中开启，或用「从相册识别」'; return; }
+          if (ok === 'timeout') { hint.textContent = '请在系统弹窗中允许相机权限，然后点「重新扫描」'; return; }
+        }
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false
+        });
+        if (currentTab !== 'scan' || !video.isConnected || scanSession || $('#sheetRoot .sheet:not([inert])')) {
+          stream.getTracks().forEach(track => track.stop());
+          return;
+        }
+        scanSession = { stream, timer: null };
+        video.srcObject = stream;
+        await video.play();
+        if (scanSession?.stream !== stream) return;
+        hint.textContent = '对准二维码，自动识别';
+        decodeLoop();
+      } catch (e) {
+        const insecure = location.protocol === 'http:' && !/^(127\.0\.0\.1|localhost)$/.test(location.hostname);
+        hint.textContent = insecure
+          ? '当前网络环境下浏览器不允许调用相机，请用「从相册识别」'
+          : '相机不可用（' + (e.name === 'NotAllowedError' ? '权限被拒绝' : '无摄像头或被占用') + '），可用「从相册识别」';
+      }
+    }
+
+    p.querySelector('#scanAlbum').onclick = () => p.querySelector('#scanFile').click();
+    p.querySelector('#scanFile').onchange = e => {
+      const f = e.target.files && e.target.files[0];
+      if (f) decodeQrImage(f).then(t => {
+        if (!video.isConnected || currentTab!=='scan') return;
+        t ? showScanResult(t) : toast('未在图片中识别到二维码',false);
+      }).catch(() => toast('图片读取失败', false));
+      e.target.value = '';
+    };
+    p.querySelector('#scanRestart').onclick = () => startCamera();
+    p.refreshHistory = renderHistory;
+    renderHistory();
+    startCamera();
+  }
+
+  /* =========================================================
+   * 洗衣机扫码使用（智慧笑联设备，协议逆向见 js/huixin.js Xiaolian 注释）
+   * 查询设备、选择程序、下单、支付与启动。
+   * ========================================================= */
+
+  /* 相册图片识别二维码（renderScan 与洗衣机扫码共用） */
+  function decodeQrImage(file) {
+    return createImageBitmap(file).then(img => {
+      const maxDim = 1280;
+      const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+      const cv = document.createElement('canvas');
+      cv.width = Math.round(img.width * scale); cv.height = Math.round(img.height * scale);
+      cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+      const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height);
+      const res = window.jsQR && jsQR(d.data, d.width, d.height, { inversionAttempts: 'attemptBoth' });
+      return res && res.data ? res.data : null;
+    });
+  }
+
+  let xlScanSession = null;
+  function stopXlScanSession() {
+    if (!xlScanSession) return;
+    if (xlScanSession.timer) clearInterval(xlScanSession.timer);
+    if (xlScanSession.stream) xlScanSession.stream.getTracks().forEach(t => t.stop());
+    xlScanSession = null;
+  }
+
+  /* 入口：扫码使用洗衣机（相机 / 相册 / 粘贴内容，PC 无摄像头走后两者） */
+  function openWasherScanSheet() {
+    stopXlScanSession();
+    const sheet = openSheet(`
+      <div class="sheet-title">扫描机身码</div>
+      <div class="scan-view" id="xlScanView" style="display:none">
+        <video id="xlScanVideo" playsinline muted></video>
+        <div class="scan-frame"><i></i><i></i><i></i><i></i></div>
+        <div class="scan-hint" id="xlScanHint">正在启动相机…</div>
+      </div>
+      <div id="xlScanMsg" style="font-size:0.78125rem;color:var(--ios-label3);line-height:1.6;margin:4px 0 2px;min-height:18px"></div>
+      <button class="btn primary" id="xlScanCam">${I.scan} 相机扫码</button>
+      <button class="btn ghost" id="xlScanAlbum">从相册识别</button>
+      <form class="srch-bar" id="xlPasteForm">
+        <input id="xlScanPaste" aria-label="二维码内容" placeholder="粘贴二维码内容" autocomplete="off">
+        <button class="text-link" id="xlScanGo">识别</button>
+      </form>
+      <input type="file" id="xlScanFile" accept="image/*" hidden>`);
+
+    const msg = t => { sheet.querySelector('#xlScanMsg').textContent = t; };
+
+    function accept(text) {
+      if (!sheet.isConnected || sheet.inert) return;
+      const v = String(text || '').trim();
+      if (!v) { msg(''); return toast('请先粘贴二维码内容', false); }
+      Store.addScan(v);   // 与扫一扫共用识别历史
+      const parsed = window.Xiaolian ? Xiaolian.parseQr(v) : null;
+      if (!parsed) {
+        msg('未识别到洗衣机设备码');
+        stopXlScanSession();
+        sheet.querySelector('#xlScanView').style.display = 'none';
+        return;
+      }
+      stopXlScanSession();
+      openWasherDeviceSheet({ qrText: v, ...parsed });
+    }
+
+    async function startCam() {
+      const view = sheet.querySelector('#xlScanView');
+      const video = sheet.querySelector('#xlScanVideo');
+      const hint = sheet.querySelector('#xlScanHint');
+      view.style.display = 'block';
+      stopXlScanSession();
+      hint.textContent = '正在启动相机…';
+      try {
+        if (window.HXNative && HXNative.ensureCamera) {
+          const ok = await new Promise(res => {
+            let done = false;
+            window.__camPerm = v => { if (!done) { done = true; res(v === true); } };
+            HXNative.ensureCamera('window.__camPerm');
+            setTimeout(() => { if (!done) { done = true; res('timeout'); } }, 1500);
+          });
+          if (ok === false) { hint.textContent = '未获得相机权限，可在系统设置中开启，或用「上传图片识别」'; return; }
+          if (ok === 'timeout') { hint.textContent = '请在系统弹窗中允许相机权限，然后重试'; return; }
+        }
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false
+        });
+        if (!video.isConnected || sheet.inert || xlScanSession) {
+          stream.getTracks().forEach(track => track.stop());
+          return;
+        }
+        xlScanSession = { stream, timer: null };
+        video.srcObject = stream;
+        await video.play();
+        if (xlScanSession?.stream !== stream) return;
+        hint.textContent = '对准机身二维码，自动识别';
+        const cv = document.createElement('canvas');
+        const cx = cv.getContext('2d', { willReadFrequently: true });
+        xlScanSession.timer = setInterval(() => {
+          if (!xlScanSession || video.readyState < 2) return;
+          const w = video.videoWidth, h = video.videoHeight;
+          if (!w || !h) return;
+          const scale = Math.min(1, 480 / w);
+          cv.width = Math.round(w * scale); cv.height = Math.round(h * scale);
+          cx.drawImage(video, 0, 0, cv.width, cv.height);
+          const d = cx.getImageData(0, 0, cv.width, cv.height);
+          let res = null;
+          try { res = window.jsQR && jsQR(d.data, d.width, d.height, { inversionAttempts: 'dontInvert' }); }
+          catch (e) { /* 单帧失败忽略 */ }
+          if (res && res.data) {
+            if (navigator.vibrate) navigator.vibrate(60);
+            accept(res.data);
+          }
+        }, 130);
+      } catch (e) {
+        const insecure = location.protocol === 'http:' && !/^(127\.0\.0\.1|localhost)$/.test(location.hostname);
+        hint.textContent = insecure
+          ? '当前网络环境下浏览器不允许调用相机，请用「上传图片识别」或粘贴内容'
+          : '相机不可用（' + (e.name === 'NotAllowedError' ? '权限被拒绝' : '无摄像头或被占用') + '），可用「上传图片识别」';
+      }
+    }
+
+    sheet.querySelector('#xlScanCam').onclick = startCam;
+    sheet.querySelector('#xlScanAlbum').onclick = () => sheet.querySelector('#xlScanFile').click();
+    sheet.querySelector('#xlScanFile').onchange = e => {
+      const f = e.target.files && e.target.files[0];
+      if (f) decodeQrImage(f)
+        .then(t => t ? accept(t) : (toast('未在图片中识别到二维码', false), msg('未在图片中识别到二维码，请确保二维码完整清晰')))
+        .catch(() => toast('图片读取失败', false));
+      e.target.value = '';
+    };
+    sheet.querySelector('#xlPasteForm').onsubmit = e=>{
+      e.preventDefault();
+      accept(sheet.querySelector('#xlScanPaste').value);
+    };
+  }
+
+  /* 设备确认与使用流程：查询真实接口并按状态呈现 */
+  function openWasherDeviceSheet({ qrText, deviceNo, tag }) {
+    const sheet = openSheet(`
+      <div class="sheet-title">洗衣机设备</div>
+      <div id="xlDevBody">
+        <div style="text-align:center;padding:26px 0 20px">
+          <span class="spin" style="border-color:rgba(14,157,184,.3);border-top-color:#0E9DB8"></span>
+          <div style="font-size:0.84375rem;color:var(--ios-label3);margin-top:12px">正在查询设备…</div>
+        </div>
+      </div>
+      <button class="btn ghost" style="margin-top:10px" onclick="document.querySelector('.sheet-mask').click()">关闭</button>`);
+    const body = sheet.querySelector('#xlDevBody');
+    let dev = null;   // {data, campusId}
+
+    const fail = (title, detail, retry) => {
+      body.innerHTML = `
+        <div class="err-banner">${I.warn.replace('<svg', '<svg width="18" height="18"')}<span><b>${escHtml(title)}</b><br>${escHtml(detail)}</span></div>
+        <div class="info-rows" style="margin-top:4px">
+          <div class="info-row"><span class="ik">设备号</span><span class="iv" style="font-family:var(--font-mono,monospace)">${escHtml(deviceNo)}</span></div>
+          <div class="info-row"><span class="ik">来源</span><span class="iv">机身二维码（${tag === 'aid' ? 'aid' : 'ad'} 码）</span></div>
+        </div>
+        ${retry ? '<button class="btn primary" id="xlRetry" style="margin-top:14px">重新查询</button>' : ''}`;
+      if (retry) body.querySelector('#xlRetry').onclick = () => openWasherDeviceSheet({ qrText, deviceNo, tag });
+    };
+
+    Xiaolian.deviceInfo(deviceNo, tag).then(res => {
+      if (!sheet.isConnected || sheet.inert) return;
+      if (!res.ok) return fail('设备查询失败', res.msg || '接口返回失败', true);
+      const d = res.data || {};
+      if (Number(d.openStatus) === 2) {
+        return fail('设备暂不可用', d.closeMsg || '设备未开放', false);
+      }
+      const online = Xiaolian.isOnline(d.netType);
+      if (!online && d.netType != null) {
+        return fail('设备离线', '请换一台设备', false);
+      }
+      /* 校区 → campusId（官方 school/name/list：417 翡翠湖 / 894 屯溪路一号北楼） */
+      const campusId = /屯溪路/.test(String(d.campusName || '') + String(d.location || '')) ? 894 : 417;
+      dev = { data: d, campusId };
+      renderDevice(d);
+    }).catch(e => fail('网络错误', (e && e.message) || '无法连接智慧笑联服务器，请检查网络后重试', true));
+
+    /* ---------- 主视图：设备信息 + 登录态 + 程序选择 ---------- */
+    function renderDevice(d) {
+      const auth = Xiaolian.auth();
+      const tName = Xiaolian.deviceTypeName(d.deviceType);
+      const isWash = [4, 6, 11].includes(Number(d.deviceType));   // 洗衣/干衣/洗鞋
+      body.innerHTML = `
+        <div class="svc-hero washer" style="margin-bottom:10px">
+          <div class="sh-head">${I.washer}<span>${escHtml(d.name || tName)} · 智慧笑联</span></div>
+          <div style="padding:4px 2px 2px">
+            <div style="font-size:1.3125rem;font-weight:800;letter-spacing:-.3px">${escHtml(d.location || '位置待定')}</div>
+            <div class="sh-sub" style="margin-top:4px">${escHtml(d.campusName || '')}${d.campusName ? ' · ' : ''}在线 · 设备号 ${escHtml(deviceNo)}</div>
+          </div>
+        </div>
+        <div class="info-rows" style="margin-bottom:10px">
+          <div class="info-row"><span class="ik">设备类型</span><span class="iv">${escHtml(tName)}</span></div>
+          ${auth ? `<div class="info-row"><span class="ik">笑联账户</span><span class="iv">
+            ${escHtml(auth.mobile)}${auth.name ? ' · '+escHtml(auth.name) : ''}
+            <button class="text-link" id="xlLogout">退出</button></span></div>` : ''}
+          <div class="info-row" id="xlBalRow" style="${auth ? '' : 'display:none'}"><span class="ik">账户余额</span><span class="iv" id="xlBal">查询中…</span></div>
+        </div>
+        <div id="xlModesBox">
+          ${auth ? `
+            <div class="section-title" style="margin-top:2px">选择洗衣程序</div>
+            <div id="xlModes" style="text-align:center;padding:18px 0 8px">
+              <span class="spin" style="border-color:rgba(14,157,184,.3);border-top-color:#0E9DB8"></span>
+              <div style="font-size:0.78125rem;color:var(--ios-label3);margin-top:10px">正在获取程序与价格…</div>
+            </div>` : `
+            <button class="btn primary" id="xlLogin">登录或注册笑联账号</button>`}
+        </div>
+        <button class="text-link" id="xlCopyNo">${I.copy} 复制设备号</button>`;
+      const login = body.querySelector('#xlLogin');
+      if (login) login.onclick = () => openXlLoginSheet(() => openWasherDeviceSheet({qrText,deviceNo,tag}));
+      const logout = body.querySelector('#xlLogout');
+      if (logout) logout.onclick = () => {
+        Xiaolian.clearAuth();
+        toast('已退出笑联登录');
+        openWasherDeviceSheet({ qrText, deviceNo, tag });
+      };
+      body.querySelector('#xlCopyNo').onclick = () => copyText(deviceNo);
+      if (auth) {
+        loadBalance();
+        loadModes();
+      }
+    }
+
+    async function loadBalance() {
+      const el = body.querySelector('#xlBal');
+      if (!el) return;
+      try {
+        const b = await Xiaolian.balance();
+        if (!el.isConnected) return;
+        const fen = b == null ? null : (b.balance != null ? b.balance : (typeof b === 'number' ? b : null));
+        el.textContent = fen != null ? '¥' + (fen / 100).toFixed(2) : JSON.stringify(b).slice(0, 40);
+      } catch (e) {
+        if (el.isConnected) el.textContent = e.message || '查询失败';
+      }
+    }
+
+    async function loadModes() {
+      const box = body.querySelector('#xlModes');
+      if (!box || !dev) return;
+      try {
+        const m = await Xiaolian.useModes(dev.data.deviceId);
+        if (!box.isConnected) return;
+        const modes = (m.deviceModeList || []).slice().sort((a, b) => (a.sorted || 0) - (b.sorted || 0));
+        if (m.hasOrder && m.orderId) {
+          box.innerHTML = `
+            <div class="err-banner" style="margin:0 0 10px">${I.warn.replace('<svg', '<svg width="18" height="18"')}
+              <span>该设备已有进行中的订单（订单号 ${escHtml(String(m.orderId))}）。请先完成或稍后再用。</span></div>
+            <button class="btn ghost" id="xlUsing" style="width:100%">查询进行中订单</button>`;
+          box.querySelector('#xlUsing').onclick = async () => {
+            try {
+              const u = await Xiaolian.usingOrder(dev.data.deviceId);
+              toast(u ? ('订单进行中 · ' + (u.orderStatus != null ? '状态 ' + u.orderStatus : '')) : '无进行中订单');
+            } catch (e) { toast(e.message || '查询失败', false); }
+          };
+          return;
+        }
+        if (!modes.length) {
+          box.innerHTML = '<div class="empty-hint" style="padding:12px 0">该设备未配置洗衣程序</div>';
+          return;
+        }
+        box.innerHTML = '<div class="washer-modes">' + modes.map((mo, i) => `
+          <button class="amt-item ${i === 0 ? 'selected' : ''}" data-mi="${i}" aria-pressed="${i===0}">
+            <span class="a-num"><small>¥</small>${(+((mo.price || 0) / 100)).toFixed(mo.price % 100 ? 2 : 0)}</span>
+            <span class="a-hint">${escHtml(mo.modeName || '程序')}${mo.modeTime ? ' · ' + Math.round(mo.modeTime) + ' 分钟' : ''}</span>
+          </button>`).join('') + '</div>';
+        let sel = 0;
+        const start = document.createElement('button');
+        start.className = 'btn primary';
+        start.id = 'xlStart';
+        start.style.cssText = 'margin-top:14px;width:100%';
+        const syncBtn = () => {
+          const mo = modes[sel];
+          start.innerHTML = `${I.washer.replace('<svg', '<svg width="19" height="19" style="vertical-align:-4px"')} 启动 ${escHtml(mo.modeName || '')}（¥${(+((mo.price || 0) / 100)).toFixed(mo.price % 100 ? 2 : 0)}）`;
+        };
+        syncBtn();
+        box.querySelectorAll('.amt-item').forEach(b2 => b2.onclick = () => {
+          box.querySelectorAll('.amt-item').forEach(x => {
+            x.classList.toggle('selected',x===b2);
+            x.setAttribute('aria-pressed',x===b2);
+          });
+          sel = Number(b2.dataset.mi);
+          syncBtn();
+        });
+        const tip = document.createElement('p');
+        tip.style.cssText = 'text-align:center;font-size:0.75rem;color:var(--ios-label3);margin-top:10px';
+        tip.textContent = '笑联余额支付';
+        box.appendChild(start);
+        box.appendChild(tip);
+        start.onclick = () => startWash(modes[sel]);
+      } catch (e) {
+        if (box.isConnected) box.innerHTML = `
+          <div class="err-banner">${I.warn.replace('<svg', '<svg width="18" height="18"')}<span>${escHtml(e.message || '获取程序失败')}</span></div>
+          <button class="btn ghost" id="xlModesRetry" style="width:100%">重试</button>`;
+        const r2 = body.querySelector('#xlModesRetry');
+        if (r2) r2.onclick = () => { box.innerHTML = '<div style="text-align:center;padding:18px 0"><span class="spin" style="border-color:rgba(14,157,184,.3);border-top-color:#0E9DB8"></span></div>'; loadModes(); };
+      }
+    }
+
+    /* ---------- 启动全链路：下单 → 余额支付 → 启动设备 ---------- */
+    async function startWash(mode) {
+      const btn = body.querySelector('#xlStart');
+      if (!btn || !dev || btn.disabled) return;
+      btn.disabled = true;
+      body.querySelectorAll('[data-mi],#xlLogout').forEach(b=>b.disabled=true);
+      const modeId = mode.modeId != null ? mode.modeId : mode.id;
+      const steps = ['正在下单…', '正在支付…', '正在启动设备…'];
+      btn.innerHTML = '<span class="spin"></span> ' + steps[0];
+      try {
+        const order = await Xiaolian.generateOrder(dev.data.deviceId, modeId, dev.campusId);
+        btn.innerHTML = '<span class="spin"></span> ' + steps[1];
+        await Xiaolian.balancePay(order.orderId, order.price != null ? order.price : order.consume);
+        btn.innerHTML = '<span class="spin"></span> ' + steps[2];
+        const open = await Xiaolian.openDevice(dev.data.deviceId, order.orderId);
+        renderSuccess(order, open, mode);
+      } catch (e) {
+        // 支付或启动结果未知时仅重新查询，不能直接重复下单。
+        btn.disabled = false;
+        btn.textContent = '重新查询设备';
+        btn.onclick = () => openWasherDeviceSheet({qrText,deviceNo,tag});
+        const err = document.createElement('div');
+        err.id = 'xlStartErr';
+        err.className = 'err-banner';
+        err.textContent = e.message || '启动未确认，请核对订单';
+        btn.after(err);
+        loadBalance();
+      }
+    }
+
+    function renderSuccess(order, open, mode) {
+      body.innerHTML = `
+        <div class="pay-ok">
+          <div class="ok-ring">${I.check}</div>
+          <div class="ok-amount">¥${(+(((order.price != null ? order.price : order.consume) || 0) / 100)).toFixed(2)}</div>
+          <h2>启动成功</h2>
+          <p>${escHtml(order.modeName || mode.modeName || '')} · 约 ${Math.round(order.modeTime || mode.modeTime || 0)} 分钟<br>订单号 ${escHtml(String(order.orderId || (open && open.orderId) || ''))}</p>
+          ${open && open.qrCodeData ? `<p style="margin-top:6px">辅码：<b>${escHtml(String(open.qrCodeData))}</b></p>` : ''}
+          <button class="btn ghost" id="xlDone" style="margin-top:18px">完成</button>
+        </div>`;
+      body.querySelector('#xlDone').onclick = () => closeSheet();
+      if (navigator.vibrate) navigator.vibrate([60, 40, 60]);
+      loadBalanceRefresh();
+    }
+    async function loadBalanceRefresh() { try { await Xiaolian.balance(); } catch (e) { } }
+  }
+
+  /* =========================================================
+   * 笑联账号登录 / 注册 / 找回
+   * 密码登录：/mp/h5/login；短信 tab 智能路由：
+   *   未注册 → /mp/register（注册即登录）；
+   *   已注册 → /mp/password/reset（验证码重置，官方 H5 忘记密码页同参）
+   *            → /mp/h5/login 换取登录态。
+   * 生产实测：register 与 reset 均先验码后查号，register 报「已注册」时
+   * 验证码已被消耗，故首次需重发一次；号码记住后直走重置（regHint）。
+   * ========================================================= */
+  function openXlLoginSheet(onDone) {
+    const s = st();
+    const prefill = (s.settings.washerPhone || '').trim();
+    const sheet = openSheet(`
+      <div class="sheet-title">登录智慧笑联</div>
+      <div class="seg" style="margin:12px 0">
+        <button class="seg-item active" data-value="pwd">密码登录</button>
+        <button class="seg-item" data-value="sms">短信注册 / 找回</button>
+      </div>
+      <input class="ios-input" id="xlMobile" type="tel" maxlength="11" inputmode="numeric" placeholder="手机号（11 位）" value="${escHtml(prefill)}">
+      <input class="ios-input" id="xlPwd" type="password" maxlength="20" placeholder="密码" style="margin-top:10px">
+      <div id="xlSmsBox" style="display:none">
+        <div style="display:flex;gap:8px;margin-top:10px">
+          <input class="ios-input" id="xlCode" type="tel" maxlength="6" inputmode="numeric" placeholder="短信验证码" style="flex:1;min-width:0">
+          <button class="btn ghost small" id="xlSend" style="flex:none;padding:0 14px">发送验证码</button>
+        </div>
+        <input class="ios-input" id="xlNewPwd" type="password" maxlength="20" placeholder="新密码（8-20 位含大小写与数字）" style="margin-top:10px">
+      </div>
+      <button class="btn primary" id="xlDoLogin" style="margin-top:14px">登录</button>
+      <button class="btn ghost" style="margin-top:10px" onclick="document.querySelector('.sheet-mask').click()">取消</button>`);
+    let mode = 'pwd';
+    const mobInput = () => sheet.querySelector('#xlMobile').value.trim();
+    const submitLabel = () => mode === 'pwd' ? '登录'
+      : (Xiaolian.regHint.get(mobInput()) ? '重置密码并登录' : '注册并登录');
+    const refreshBtn = () => { sheet.querySelector('#xlDoLogin').textContent = submitLabel(); };
+    const applyMode = v => {
+      mode = v;
+      sheet.querySelector('#xlSmsBox').style.display = v === 'sms' ? '' : 'none';
+      sheet.querySelector('#xlPwd').style.display = v === 'pwd' ? '' : 'none';
+      refreshBtn();
+    };
+    setupSeg(sheet, applyMode);   /* 带滑块的分段控件（与全站一致） */
+    sheet.querySelector('#xlMobile').addEventListener('input', refreshBtn);
+    let smsCd = 0;
+    sheet.querySelector('#xlSend').onclick = async () => {
+      const mob = sheet.querySelector('#xlMobile').value.trim();
+      if (!/^1\d{10}$/.test(mob)) return toast('请输入 11 位手机号', false);
+      const btn = sheet.querySelector('#xlSend');
+      btn.style.pointerEvents = 'none'; btn.textContent = '发送中…';
+      try {
+        await Xiaolian.sendSms(mob);
+        toast('验证码已发送');
+        smsCd = 60;
+        const tick = setInterval(() => {
+          smsCd--;
+          if (smsCd <= 0 || !btn.isConnected) { clearInterval(tick); btn.textContent = '发送验证码'; btn.style.pointerEvents = ''; }
+          else btn.textContent = smsCd + 's';
+        }, 1000);
+      } catch (e) {
+        toast(e.message || '发送失败', false);
+        btn.textContent = '发送验证码'; btn.style.pointerEvents = '';
+      }
+    };
+    sheet.querySelector('#xlDoLogin').onclick = async () => {
+      const mob = sheet.querySelector('#xlMobile').value.trim();
+      if (!/^1\d{10}$/.test(mob)) return toast('请输入 11 位手机号', false);
+      const btn = sheet.querySelector('#xlDoLogin');
+      btn.innerHTML = '<span class="spin"></span> 正在登录…';
+      btn.style.pointerEvents = 'none';
+      let resetDone = false;
+      try {
+        let auth;
+        if (mode === 'pwd') {
+          const pwd = sheet.querySelector('#xlPwd').value;
+          if (!pwd) { btn.innerHTML = '登录'; btn.style.pointerEvents = ''; return toast('请输入密码', false); }
+          auth = await Xiaolian.login(mob, pwd);
+        } else {
+          const code = sheet.querySelector('#xlCode').value.trim();
+          const npwd = sheet.querySelector('#xlNewPwd').value;
+          if (!/^\d{4,6}$/.test(code)) { btn.innerHTML = submitLabel(); btn.style.pointerEvents = ''; return toast('请输入短信验证码', false); }
+          if (!/(?=.*[a-z])(?=.*[A-Z])(?=.*\d)^.{8,20}$/.test(npwd)) { btn.innerHTML = submitLabel(); btn.style.pointerEvents = ''; return toast('密码需 8-20 位，含大小写字母和数字', false); }
+          if (Xiaolian.regHint.get(mob)) {
+            /* 已注册号：验证码重置密码 → 换登录态（找回） */
+            btn.innerHTML = '<span class="spin"></span> 正在重置密码…';
+            await Xiaolian.resetPassword(mob, code, npwd);
+            auth = await Xiaolian.login(mob, npwd);
+            resetDone = true;
+          } else {
+            try {
+              auth = await Xiaolian.register(mob, code, npwd);
+              Xiaolian.regHint.clear(mob);
+            } catch (err) {
+              if (!/已注册|已存在/.test(err.message || '')) throw err;
+              /* register 验码通过后才报已注册 → 该验证码已被消耗；
+               * 先试一次重置（万一服务端未消耗），不成则引导重发，下次直走重置 */
+              Xiaolian.regHint.set(mob);
+              btn.innerHTML = '<span class="spin"></span> 已注册，正在重置密码…';
+              try {
+                await Xiaolian.resetPassword(mob, code, npwd);
+                auth = await Xiaolian.login(mob, npwd);
+                resetDone = true;
+              } catch (e2) {
+                if (!/验证码/.test(e2.message || '')) throw e2;
+                throw new Error('该手机号已注册，这条验证码已被注册流程校验——请重新发送验证码并再次提交，将直接为您重置密码并登录');
+              }
+            }
+          }
+        }
+        /* 手机号联动洗衣机充值绑定 */
+        if (!(st().settings.washerPhone || '').trim()) Store.updateSettings({ washerPhone: mob });
+        closeSheet();
+        toast((resetDone ? '密码已重置并登录' : '笑联登录成功') + (auth.name ? ' · ' + auth.name : ''));
+        onDone && onDone();
+      } catch (e) {
+        btn.innerHTML = submitLabel();
+        btn.style.pointerEvents = '';
+        toast(e.message || '登录失败', false);
+      }
+    };
+  }
+
+  /* =========================================================
+   * 离线码：付款/认证码批次缓存状态（官方付款页将批次存本地以支持断网出示）
+   * 说明：官方"离线码包"的签名验码由刷卡终端与原生 SDK 完成，
+   *       盒子侧如实提供批次预取与断网出示，能否离线消费取决于终端校验。
+   * ========================================================= */
+  const CODE_KIND = {
+    paycode: { name: '付款码', paytype: 2 },
+    authcode: { name: '认证码', paytype: 1 }
+  };
+
+  async function prefetchCodeBatch(kind) {
+    const owner = st().real;
+    try {
+      const cards = await Real.attempt(a => HuiXin.cardList(a));
+      if (owner !== st().real) return false;
+      const card = cards && cards[0];
+      if (!card) { toast('未查询到校园卡', false); return false; }
+      const data = await Real.submit(a => HuiXin.barcodes(a, card.account, CODE_KIND[kind].paytype));
+      if (owner !== st().real) return false;
+      if (data && data.retcode === '0' && Array.isArray(data.barcode) && data.barcode.length) {
+        Store.setCodeCache(kind, {
+          account: card.account, paytype: CODE_KIND[kind].paytype,
+          expires: +(data.expires || 0), barcode: data.barcode, time: Date.now()
+        });
+        return true;
+      }
+      toast((data && data.errmsg) || '预取失败', false);
+    } catch (e) {
+      if (owner !== st().real) return false;
+      if (e.kind === 'denied' || e.kind === 'expired') Store.clearCodeCache();
+      toast(e.message || '预取失败', false);
+    }
+    return false;
+  }
+
+  function cacheDesc(kind) {
+    const c = Store.getCodeCache(kind);
+    if (!c || !Array.isArray(c.barcode) || !c.barcode.length) return null;
+    const dt = new Date(c.time);
+    const exp = c.expires ? new Date(c.time + c.expires * 1000) : null;
+    const fmt = d => `${d.getMonth() + 1}-${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    return { count: c.barcode.length, fetched: fmt(dt), expire: exp ? fmt(exp) : null };
+  }
+
+  function renderOfflineCode(p) {
+    if (!isReal()) {
+      return unboundGuide(p,'ocBind');
+    }
+    const cardOf = kind => {
+      const d = cacheDesc(kind);
+      if (!d) return '<div class="row-sub">未缓存</div>';
+      return `<div class="row-sub">${d.expire ? '有效期至 ' + d.expire : '有效期未知'}</div>`;
+    };
+    p.innerHTML = `
+      <div class="group">
+        ${['paycode', 'authcode'].map(kind => `
+        <div class="group-row">
+          <div class="row-icon" style="background:${kind === 'paycode' ? '#1FA94D' : '#5856D6'}">${I.qrcode}</div>
+          <div class="row-main"><div class="row-title">${CODE_KIND[kind].name}</div>${cardOf(kind)}</div>
+          <button class="btn ghost small" id="pf_${kind}" style="flex:none">预取</button>
+        </div>`).join('')}
+      </div>
+      <div style="display:flex;gap:10px;margin-top:2px">
+        <button class="btn primary" id="pfAll" style="flex:1">全部预取</button>
+        <button class="btn ghost" id="pfClear" style="flex:1">清除缓存</button>
+      </div>`;
+
+    async function doPrefetch(kinds) {
+      const marker = p.querySelector('#pfAll');
+      if (marker.disabled) return;
+      p.querySelectorAll('button').forEach(btn=>btn.disabled = true);
+      for (const kind of kinds) {
+        const btn = p.querySelector('#pf_' + kind);
+        btn.textContent = '预取中…';
+        const ok = await prefetchCodeBatch(kind);
+        if (!marker.isConnected || currentTab !== 'offlinecode') return;
+        if (!ok) { renderOfflineCode(p); return; }
+      }
+      toast('已缓存');
+      renderOfflineCode(p);
+    }
+    ['paycode','authcode'].forEach(k => { p.querySelector('#pf_' + k).onclick = () => doPrefetch([k]); });
+    p.querySelector('#pfAll').onclick = () => doPrefetch(['paycode','authcode']);
+    p.querySelector('#pfClear').onclick = () => {
+      Store.clearCodeCache();
+      toast('已清除本地码缓存');
+      render('offlinecode', true);
+    };
+  }
+
+  /* =========================================================
+   * 付款码排序（官方协议：顺序存于服务端 redis，官方 APP 间通用）
+   * 列表数据源与官方设置页一致：校园卡 + 各卡电子账户
+   * ========================================================= */
+  function renderCodeSort(p) {
+    if (!isReal()) {
+      return unboundGuide(p,'csBind');
+    }
+    p.innerHTML = `<div class="empty-hint" style="padding:30px 0 10px">正在读取排序配置…</div>`;
+
+    (async () => {
+      const auth = await svcAuth(p); if (!auth) return;
+      let cards = [], remote = null;
+      try {
+        [cards, remote] = await Promise.all([
+          Real.attempt(a => HuiXin.cardList(a)),
+          Real.attempt(a => HuiXin.paySortGet(a))
+        ]);
+      } catch (e) {
+        p.innerHTML = `<div class="empty-hint">${I.warn}<br>读取失败：${escHtml(e.message || '')}</div>`;
+        return;
+      }
+      /* 默认顺序：卡片在前，电子账户按类型排后（官方同款构建规则） */
+      const items = [];
+      (cards || []).forEach(c => {
+        items.push({
+          myTitle: c.cardname || '校园卡', myID: String(c.account),
+          sub: `卡账户 · ${c.balance != null ? '¥' + money(c.balance) : '余额—'}` +
+            (c.lostflag === 1 ? ' · 已挂失' : '')
+        });
+        const accs = (c.accinfo || []).slice().sort((a, b) => (a.type > b.type ? 1 : -1));
+        accs.forEach(a => items.push({
+          myTitle: (a && a.name) || '电子账户', myID: String(a.type),
+          sub: `电子账户${a && a.balance != null ? ' · ¥' + (Number(a.balance) / 100).toFixed(2) : ''}`
+        }));
+      });
+      /* 服务端已存的自定义顺序 */
+      if (remote && remote.status && Array.isArray(remote.list) && remote.list.length) {
+        const rank = new Map(remote.list.map((x, i) => [String(x.myID), i]));
+        items.sort((a, b) => (rank.has(a.myID) ? rank.get(a.myID) : 999) - (rank.has(b.myID) ? rank.get(b.myID) : 999));
+      }
+      if (!items.length) {
+        p.innerHTML = '<div class="empty-hint" style="padding:30px 0">未查询到可排序的账户</div>';
+        return;
+      }
+      const st2 = { on: !!(remote && remote.status), items };
+
+      function draw() {
+        p.innerHTML = `
+          <div class="group">
+            <div class="group-row">
+              <div class="row-icon" style="background:#FF9F0A">${I.apps}</div>
+              <div class="row-main"><div class="row-title">自定义排序</div></div>
+              <div class="ios-switch ${st2.on ? 'on' : ''}" id="sortSw"></div>
+            </div>
+          </div>
+          <div class="section-title">账户顺序</div>
+          <div class="group" id="sortList" style="padding:0">
+            ${st2.items.map((it, i) => `
+            <div class="group-row sort-row" data-id="${escHtml(it.myID)}" style="touch-action:pan-y">
+              <div class="drag-handle" title="拖动排序">≡</div>
+              <div class="row-main"><div class="row-title">${escHtml(it.myTitle)}</div><div class="row-sub">${escHtml(it.sub || '')}</div></div>
+              <div class="row-value" style="font-size:0.71875rem;color:var(--ios-label3)">${i + 1}</div>
+            </div>`).join('')}
+          </div>`;
+
+        p.querySelector('#sortSw').onclick = async e => {
+          const control = e.currentTarget;
+          if (control.getAttribute('aria-busy') === 'true') return;
+          control.setAttribute('aria-busy','true');
+          const to = !control.classList.contains('on');
+          control.classList.toggle('on', to);
+          toast(to ? '正在保存…' : '正在关闭…');
+          const r = await Real.submit(a=>HuiXin.paySortSet(a, to, st2.items.map(x => ({ myTitle: x.myTitle, myID: x.myID }))))
+            .catch(err => ({ msg: err.message }));
+          control.removeAttribute('aria-busy');
+          if (r && (r.code === 200 || r.success)) {
+            st2.on = to;
+            Store.setPaySort({ status: to, list: st2.items.map(x => ({ myTitle: x.myTitle, myID: x.myID })) });
+            toast(to ? '自定义排序已开启' : '已恢复默认顺序');
+          } else {
+            control.classList.toggle('on', !to);
+            toast((r && (r.msg || r.message)) || '保存失败', false);
+          }
+        };
+        enableDragSort(p.querySelector('#sortList'), {
+          onCommit: async () => {
+            const r = await Real.submit(a=>HuiXin.paySortSet(a, true, st2.items.map(x => ({ myTitle: x.myTitle, myID: x.myID }))))
+              .catch(err => ({ msg: err.message }));
+            if (r && (r.code === 200 || r.success)) {
+              if (!st2.on) { st2.on = true; const sw = p.querySelector('#sortSw'); if (sw) sw.classList.add('on'); }
+              Store.setPaySort({ status: true, list: st2.items.map(x => ({ myTitle: x.myTitle, myID: x.myID })) });
+              toast('顺序已保存');
+            } else {
+              toast((r && (r.msg || r.message)) || '保存失败', false);
+              render('codesort', true);
+            }
+          }
+        });
+      }
+
+      function enableDragSort(container, { onCommit }) {
+        let row = null, startY = 0, fromIdx = 0, curIdx = 0, rowH = 0;
+        container.addEventListener('pointerdown', e => {
+          const h = e.target.closest('.drag-handle');
+          if (!h) return;
+          row = h.closest('.sort-row');
+          rowH = row.offsetHeight || 56;
+          startY = e.clientY;
+          fromIdx = curIdx = Array.from(container.children).indexOf(row);
+          row.classList.add('dragging');
+          try { row.setPointerCapture(e.pointerId); } catch (err) { /* 忽略 */ }
+          e.preventDefault();
+        });
+        container.addEventListener('pointermove', e => {
+          if (!row) return;
+          const dy = e.clientY - startY;
+          row.style.transform = `translateY(${dy}px)`;
+          const to = Math.max(0, Math.min(container.children.length - 1, fromIdx + Math.round(dy / rowH)));
+          if (to !== curIdx) {
+            curIdx = to;
+            Array.from(container.children).forEach((r, i) => {
+              if (r === row) return;
+              r.style.transition = 'transform .15s';
+              r.style.transform = (i > fromIdx && i <= curIdx) ? `translateY(${-rowH}px)`
+                : (i < fromIdx && i >= curIdx) ? `translateY(${rowH}px)` : '';
+            });
+          }
+        });
+        const finish = () => {
+          if (!row) return;
+          const moved = st2.items.splice(fromIdx, 1)[0];
+          st2.items.splice(curIdx, 0, moved);
+          row.classList.remove('dragging');
+          row.style.transform = '';
+          Array.from(container.children).forEach(r => { if (r !== row) r.style.transform = ''; });
+          row = null;
+          if (curIdx !== fromIdx) draw();
+          if (curIdx !== fromIdx && onCommit) onCommit();
+        };
+        container.addEventListener('pointerup', finish);
+        container.addEventListener('pointercancel', finish);
+      }
+
+      draw();
+    })();
+  }
+
+  /* =========================================================
+   * 设备管理 + 登录日志（berserker-base/equipment 与 logs 接口）
+   * ========================================================= */
+  function deviceRow(d, actionLabel, actionColor) {
+    return `
+      <div class="group-row" data-id="${escHtml(d.id)}">
+        <div class="row-icon" style="background:#8E8E93">${I.card}</div>
+        <div class="row-main">
+          <div class="row-title">${escHtml(d.name || d.type || '未知设备')}</div>
+          <div class="row-sub">${escHtml([d.type, d.sysVersion].filter(Boolean).join(' · ') || '型号未知')}<br>登录于 ${escHtml(d.createTime || d.updateTime || '—')}</div>
+        </div>
+        ${actionLabel ? `<button class="btn ghost small dev-act" style="flex:none;color:${actionColor}">${actionLabel}</button>` : ''}
+      </div>`;
+  }
+
+  async function renderDevices(p) {
+    if (!isReal()) {
+      return unboundGuide(p,'dvBind');
+    }
+    p.innerHTML = skeletonHtml(3);
+    const auth = await svcAuth(p); if (!auth) return;
+    let logged = [], authed = [];
+    try {
+      [logged, authed] = await Promise.all([
+        Real.attempt(a => HuiXin.devices(a, 1)),
+        Real.attempt(a => HuiXin.devices(a, 0))
+      ]);
+    } catch (e) { return serviceError(p,e); }
+
+    function draw() {
+      p.innerHTML = `
+        <div class="section-title">登录设备（${logged.length}）</div>
+        <div class="group" data-devices="online">${logged.length ? logged.map(d => deviceRow(d, '下线', 'var(--danger)')).join('')
+          : '<div class="empty-hint" style="padding:14px 0">暂无登录设备</div>'}</div>
+        <div class="section-title">授权设备（${authed.length}）</div>
+        <div class="group" data-devices="authorized">${authed.length ? authed.map(d => deviceRow(d, '移除', 'var(--ios-orange, #FF9F0A)')).join('')
+          : '<div class="empty-hint" style="padding:14px 0">暂无授权设备</div>'}</div>`;
+
+      p.querySelectorAll('.group-row[data-id]').forEach(rowEl => {
+        const btn = rowEl.querySelector('.dev-act');
+        if (!btn) return;
+        const id = rowEl.dataset.id;
+        const isLogged = rowEl.closest('.group').dataset.devices === 'online';
+        btn.onclick = () => {
+          const sheet = openSheet(`
+            <div class="sheet-title">${isLogged ? '下线该设备？' : '移除该设备授权？'}</div>
+            <div class="sheet-sub">${escHtml(rowEl.querySelector('.row-title').textContent)} · ${isLogged ? '下线后需重新登录' : '将清除授权记录'}</div>
+            <button class="btn primary" id="devOk" style="background:var(--danger)">${isLogged ? '确认下线' : '确认移除'}</button>
+            <button class="btn ghost" id="devCancel" style="margin-top:10px">取消</button>`);
+          sheet.querySelector('#devCancel').onclick = closeSheet;
+          sheet.querySelector('#devOk').onclick = async () => {
+            closeSheet();
+            btn.disabled = true;
+            try {
+              const r = isLogged
+                ? await Real.submit(a => HuiXin.deviceOffline(a, id))
+                : await Real.submit(a => HuiXin.deviceRemove(a, id));
+              if (r && r.code === 200) {
+                toast(r.msg || '操作成功');
+                if (isLogged) logged = logged.filter(d => String(d.id) !== String(id));
+                else authed = authed.filter(d => String(d.id) !== String(id));
+                draw();
+              } else toast((r && (r.msg || r.message)) || '操作失败', false);
+            } catch (e) {
+              toast(e.message || '操作失败', false);
+            } finally { btn.disabled = false; }
+          };
+        };
+      });
+    }
+    draw();
+  }
+
+  async function renderLogs(p) {
+    if (!isReal()) {
+      return unboundGuide(p,'lgBind');
+    }
+    p.innerHTML = `<div class="group login-list"></div><div role="status" class="day-empty"></div>
+      <button class="btn ghost" id="logMore">加载更多</button>`;
+    const list = p.querySelector('.login-list'), status = p.querySelector('[role=status]');
+    const more = p.querySelector('#logMore'), owner = st().real;
+    let page = 0;
+    more.onclick = async ()=>{
+      if (more.disabled) return;
+      more.disabled = true;
+      more.textContent = '正在查询…';
+      try {
+        const data = await Real.attempt(a=>HuiXin.loginLogs(a,{current:page+1,size:20}));
+        if (!list.isConnected || owner!==st().real) return;
+        const rows = data.records || [];
+        page++;
+        list.insertAdjacentHTML('beforeend',rows.map(l=>`<details>
+          <summary>${escHtml(l.equipmentName||l.loginAgent||'未知设备')}<small>${escHtml(String(l.loginTime||'').slice(5,16))}</small></summary>
+          <p>${escHtml(l.loginTime||'')}<br>IP ${escHtml(l.loginIp||'—')}${l.equipmentName && l.loginAgent?'<br>'+escHtml(l.loginAgent):''}</p>
+        </details>`).join(''));
+        status.textContent = list.children.length?'':'暂无登录记录';
+        status.hidden = !!list.children.length;
+        more.hidden = !rows.length || (data.pages>0?page>=data.pages:data.total>0?list.children.length>=data.total:rows.length<20);
+        more.textContent = '加载更多';
+      } catch(e) {
+        status.hidden = false;
+        status.textContent = e.message || '读取失败';
+        more.textContent = '重试';
+      } finally { more.disabled = false; }
+    };
+    await more.onclick();
+  }
+
+  let cardChoice;
+  function selectedCard(cards) {
+    return (cardChoice?.owner === st().real && cards.find(c=>String(c.account)===cardChoice.id)) || cards[0];
+  }
+  function cardSwitcher(p,cards,card,change) {
+    if (cards.length<2) return;
+    const select = document.createElement('select');
+    select.className = 'ios-input card-selector';
+    select.setAttribute('aria-label','选择校园卡');
+    cards.forEach((c,i)=>select.add(new Option(`${c.cardname||'校园卡'} · ${String(c.account).slice(-4)}`,String(i),false,c===card)));
+    select.onchange = ()=>{
+      const next = cards[+select.value];
+      cardChoice = {owner:st().real,id:String(next.account)};
+      change(next);
+    };
+    p.prepend(select);
+  }
+  async function renderCardBag(p) { return renderCampusCards(p,false); }
+  async function renderCardLost(p) { return renderCampusCards(p,true); }
+  async function renderCampusCards(p,manage) {
+    if (!isReal()) return unboundGuide(p,manage?'clBind':'cbBind');
+    p.innerHTML = skeletonHtml(3);
+    const marker = p.firstElementChild, owner = st().real;
+    let cards;
+    try { cards = await Real.attempt(a=>HuiXin.cardList(a)); }
+    catch(e) { if (marker.isConnected) serviceError(p,e); return; }
+    if (!marker.isConnected || owner!==st().real) return;
+    if (!cards?.length) return serviceError(p,Error('未查询到校园卡'));
+    draw(selectedCard(cards));
+
+    function draw(c) {
+      const lost = Number(c.lostflag)===1, hidden = st().settings.hideBalances;
+      const amount = value=>hidden?'••••':value==null?'—':'¥'+money(value);
+      const expiry = String(c.expdate||'—').replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3');
+      const num = String(c.account??'');
+      p.innerHTML = `<div class="ccard ${lost?'lost':''}">
+        <div class="cc-top"><span>${escHtml(c.cardname||'校园卡')}</span><span>${lost?'已挂失':c.accStatus!=null && Number(c.accStatus)!==0?'状态 '+escHtml(c.accStatus):'正常'}</span></div>
+        <div class="cc-balance">${amount(c.balance)}</div>
+        <div class="cc-name">${escHtml(c.name||'校园卡用户')}</div>
+        <button class="cc-num" aria-label="复制卡号" ${num?'':'disabled'}>${escHtml(num.replace(/(.{4})/g,'$1 ').trim())} ${I.copy}</button>
+      </div>
+      ${manage ? `<button class="btn ${lost?'primary':'task-delete'}" id="${lost?'doUnlost':'doLost'}" ${num?'':'disabled'}>${lost?'解除挂失':'挂失此卡'}</button>
+        <button class="btn ghost" style="margin-top:10px" id="clOfficial">学校官方页面</button>` :
+        `<div class="bag-actions">
+          ${!lost && cards.length===1?`<button id="cbPay">${I.qrcode}付款码</button>`:''}
+          <button id="cbBills">${I.records}消费账单</button>
+          <button id="cbLost">${I.lock}${lost?'解除挂失':'挂失管理'}</button>
+        </div><div class="info-rows">
+          ${c.unsettle!=null?`<div class="info-row"><span class="ik">待结算</span><span class="iv">${amount(c.unsettle)}</span></div>`:''}
+          <div class="info-row"><span class="ik">有效期至</span><span class="iv">${escHtml(expiry)}</span></div>
+        </div>`}`;
+      cardSwitcher(p,cards,c,draw);
+      p.querySelector('.cc-num').onclick = ()=>copyText(num);
+      if (!manage) {
+        const pay = p.querySelector('#cbPay');
+        if (pay) pay.onclick = ()=>switchTab('paycode');
+        p.querySelector('#cbLost').onclick = ()=>switchTab('cardlost');
+        p.querySelector('#cbBills').onclick = ()=>switchTab('cbills');
+        return;
+      }
+      const doLost = p.querySelector('#doLost');
+      if (doLost) doLost.onclick = () => confirmSheet(
+        '挂失校园卡', `即将挂失卡号 ${c.account}，挂失后立即冻结消费。确认挂失？`, async () => {
+          const res = await Real.submit(a => HuiXin.lostCard(a, c.account));
+          if (res && res.code === 200 && res.data && (res.data.retcode === '0' || res.data.retcode === '60007')) {
+            toast('已挂失'); c.lostflag = 1; draw(c);
+          } else { toast((res && res.data && res.data.errmsg) || (res && res.msg) || '挂失失败', false); }
+        });
+      const doUnlost = p.querySelector('#doUnlost');
+      if (doUnlost) doUnlost.onclick = () => confirmSheet(
+        '解除挂失', `确认解除卡号 ${c.account} 的挂失？解挂后恢复消费功能。`, async () => {
+          try {
+            const res = await Real.submit(a => HuiXin.unlostCard(a, c.account));
+            if (res && res.code === 200 && res.data && (res.data.retcode === '0' || res.data.retcode === '60007')) {
+              toast('已解挂，恢复正常使用'); c.lostflag = 0; draw(c);
+            } else { toast((res && res.data && res.data.errmsg) || (res && res.msg) || '解挂失败', false); }
+          } catch (e) {
+            toast(e.message || '解挂失败，请使用官方页面操作', false);
+          }
+        });
+      p.querySelector('#clOfficial').onclick = () => UI.openOfficial('挂失·解挂',
+        '/campus-card/?name=cardOperation', { confirm: false });
+    }
+    function confirmSheet(title, msg, fn) {
+      const sheet = openSheet(`
+        <div class="sheet-title" style="color:var(--danger)">${title}</div>
+        <div class="sheet-sub">${escHtml(msg)}</div>
+        <button class="btn" style="background:var(--danger-soft-bg);color:var(--danger)" id="csOk">确认</button>
+        <button class="btn ghost" style="margin-top:10px" onclick="document.querySelector('.sheet-mask').click()">取消</button>`);
+      sheet.querySelector('#csOk').onclick = async () => {
+        const btn = sheet.querySelector('#csOk');
+        if (btn.disabled || owner!==st().real) return;
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spin"></span> 处理中…';
+        btn.style.pointerEvents = 'none';
+        try { await fn(); } catch (e) { toast(e.message || '操作失败', false); }
+        btn.disabled = false;
+        if (sheet.isConnected) closeSheet();
+      };
+    }
+  }
+
+  /* ---------- 校园卡消费账单（真实流水，分页 + 分类筛选 + 搜索 + 单笔详情） ---------- */
+  async function renderCardBills(p) {
+    if (!isReal()) {
+      return unboundGuide(p,'cblBind');
+    }
+    p.innerHTML = `
+      <div class="srch-bar">
+        ${I.search.replace('<svg', '<svg width="18" height="18" style="color:var(--ios-label3);flex:none"')}
+        <input id="cbSearch" type="search" placeholder="搜索消费描述 / 商户关键词" autocomplete="off">
+      </div>
+      <div class="seg" id="cbSeg">
+        <button class="seg-item active" data-value="">全部</button>
+        <button class="seg-item" data-value="2">消费</button>
+        <button class="seg-item" data-value="1">充值</button>
+      </div>
+      <div id="cbStats"></div>
+      <div id="cbBody"><div class="empty-hint" style="padding:30px 0 10px">正在查询…</div></div>
+      <button class="btn ghost" id="cbMore" style="display:none">加载更早 7 天</button>`;
+    const marker = p.querySelector('#cbBody');
+    const active = () => marker.isConnected && currentTab==='cbills';
+    const auth = await svcAuth(p); if (!auth || !active()) return;
+    let cards;
+    try { cards = await Real.attempt(a => HuiXin.cardList(a)); }
+    catch (e) { if (active()) serviceError(p,e); return; }
+    if (!active()) return;
+    if (!cards?.length) return serviceError(p,Error('未查询到校园卡'));
+    const card = selectedCard(cards);
+    cardSwitcher(p,cards,card,()=>renderCardBills(p));
+    /* 按 7 天分段加载：分页池往前拉原始记录，展示层按 [segStart, segEnd] 日期段过滤；
+     * 「加载更早 7 天」= 段整体前移一周（池未覆盖段起点时自动续拉） */
+    const dayOf = t => (t.jndatetimeStr || t.effectdateStr || '').slice(0, 10) || null;
+    const addDays = (ds, n) => {
+      const [y, m, d] = ds.split('-').map(Number);
+      const dt = new Date(y, m - 1, d + n);
+      return dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0');
+    };
+    const state = {
+      pool: [], page: 0, pages: 1,
+      segEnd: fmtDate(new Date()), segStart: addDays(fmtDate(new Date()), -6),
+      type: '', info: '', searched: false, reqId: 0
+    };
+    /* 累积展示：segStart 随「更早」前移，已加载的记录不被清空 */
+    const segList = () => state.pool.filter(rec => {
+      const ds = dayOf(rec) || state.segEnd;   // 缺日期的记录计入已加载范围
+      return ds >= state.segStart;
+    });
+    const resetSeg = () => {
+      state.pool = []; state.page = 0; state.pages = 1;
+      state.segEnd = fmtDate(new Date());
+      state.segStart = addDays(state.segEnd, -6);
+    };
+
+    /* 池未覆盖到段起点时继续翻页（服务端只按笔数分页，无日期参数） */
+    async function ensurePool(needFrom, reqId) {
+      while (state.page < state.pages && active() && reqId === state.reqId) {
+        const earliest = state.pool.length ? (dayOf(state.pool[state.pool.length - 1]) || '9999') : '9999';
+        if (earliest < needFrom) break;
+        const d = await Real.attempt(a => HuiXin.turnoverPage(a, {
+          size:50, current:state.page+1, type:state.type||null,
+          info:state.info||null, account:card?.account
+        }));
+        if (reqId !== state.reqId || !active()) return false;
+        const page = Number(d.current) || state.page+1;
+        if (page<=state.page || !d.records?.length) { state.pages = state.page; break; }
+        state.page = page;
+        state.pages = Number(d.pages)||1;
+        state.pool.push(...d.records);
+      }
+      return true;
+    }
+
+    async function load() {
+      if (!active()) return;
+      const reqId = ++state.reqId;
+      p.querySelector('#cbMore').style.display = 'none';
+      p.querySelector('#cbStats').replaceChildren();
+      p.querySelector('#cbBody').innerHTML = skeletonHtml(4);
+      try {
+        let ok = await ensurePool(state.segStart, reqId);
+        if (!ok || reqId !== state.reqId || !active()) return;
+        /* 已加载范围为空（如最近 7 天无交易）：自动往前找有交易的 7 天段——
+         * 池里已有更早记录时直接前移段起点；否则续拉；池尽仍无则停（上限约半年） */
+        let guard = 0;
+        while (!segList().length && guard++ < 26) {
+          const earliest = state.pool.length ? (dayOf(state.pool[state.pool.length - 1]) || '9999') : '9999';
+          if (earliest < state.segStart) { state.segStart = addDays(state.segStart, -7); continue; }
+          if (state.page >= state.pages) break;
+          ok = await ensurePool(addDays(state.segStart, -7), reqId);
+          if (!ok || reqId !== state.reqId || !active()) return;
+        }
+        draw();
+      } catch (e) {
+        if (reqId !== state.reqId || !active()) return;
+        toast(e.message || '查询失败', false);
+        p.querySelector('#cbBody').innerHTML =
+          `<div class="empty-hint">${I.warn}<br>查询失败，请稍后重试</div>`;
+      }
+    }
+
+    function drawStats() {
+      const el = p.querySelector('#cbStats');
+      if (!el) return;
+      let exp = 0, inc = 0;
+      segList().forEach(t => {
+        const amt = Math.abs((t.tranamt || 0) / 100);
+        if (t.turnoverType === '消费' || (t.tranamt || 0) < 0) exp += amt;
+        else inc += amt;
+      });
+      /* 消费/充值栏目下另一项必为 0，只显示对应合计；全部时三项齐展示 */
+      const only = state.type === '2' ? 'exp' : state.type === '1' ? 'inc' : '';
+      const cells = [
+        only !== 'inc' ? `<div class="stat-cell"><div class="sc-num" style="color:var(--danger)">¥${money(exp)}</div><div class="sc-label">消费合计</div></div>` : '',
+        only !== 'exp' ? `<div class="stat-cell"><div class="sc-num" style="color:var(--light-deep)">¥${money(inc)}</div><div class="sc-label">充值合计</div></div>` : '',
+        `<div class="stat-cell"><div class="sc-num">${segList().length}</div><div class="sc-label">已加载笔数</div></div>`
+      ].filter(Boolean);
+      el.innerHTML = `
+        <div class="stat-row" style="margin:8px 0 12px;grid-template-columns:repeat(${cells.length},1fr)">
+          ${cells.join('')}
+        </div>
+        <div style="text-align:center;font-size:0.71875rem;color:var(--ios-label3);margin-top:4px">
+          ${state.segStart.slice(5).replace('-', '/')} ~ ${state.segEnd.slice(5).replace('-', '/')}${state.searched ? ` · 关键词「${escHtml(state.info)}」` : ''}
+        </div>`;
+    }
+
+    function draw() {
+      drawStats();
+      const body = p.querySelector('#cbBody');
+      const list = segList();
+      if (!list.length) {
+        body.innerHTML = `<div class="empty-hint">${I.bill}<br>${state.info ? '未找到相关交易' : '暂无交易记录'}</div>`;
+      } else {
+        body.innerHTML = `<div class="group">${list.map((t, i) => {
+        const amt = (t.tranamt || 0) / 100;
+        const isIncome = amt > 0 && t.turnoverType !== '消费';
+        const dt = t.effectdateStr || t.jndatetimeStr || '';
+        const title = (t.resume || t.payName || t.turnoverType || '交易').trim();
+        return `
+        <div class="group-row clickable" data-i="${i}" style="padding:12px 16px">
+          <div class="row-icon" style="background:${isIncome ? '#34C759' : (t.turnoverType === '消费' ? '#FF9F0A' : '#5856D6')};width:34px;height:34px;border-radius:10px">${t.turnoverType === '消费' ? I.recharge : I.bill}</div>
+          <div class="row-main">
+            <div class="row-title" style="font-size:0.90625rem">${escHtml(title.length > 22 ? title.slice(0, 22) + '…' : title)}</div>
+            <div class="row-sub">${dt.slice(5, 16)}${t.cardBalance != null ? ' · 余额 ¥' + (t.cardBalance / 100).toFixed(2) : ''}</div>
+          </div>
+          <div class="row-value strong" style="color:${isIncome ? 'var(--light-deep)' : 'var(--ios-label)'}">${isIncome ? '+' : '-'}¥${Math.abs(amt).toFixed(2)}</div>
+        </div>`;
+      }).join('')}</div>`;
+        body.querySelectorAll('[data-i]').forEach(el => el.onclick = () => showDetail(list[+el.dataset.i]));
+      }
+      const more = p.querySelector('#cbMore');
+      const earlier = state.pool.some(t=>dayOf(t) && dayOf(t)<state.segStart);
+      more.style.display = earlier || state.page<state.pages ? '' : 'none';
+    }
+
+    async function showDetail(t) {
+      const amt = (t.tranamt || 0) / 100;
+      const isIncome = amt > 0 && t.turnoverType !== '消费';
+      const detail = openSheet(`
+        <div class="sheet-title">交易详情</div>
+        <div style="text-align:center;padding:6px 0 10px">
+          <div style="font-size:2.25rem;font-weight:800;color:${isIncome ? 'var(--light-deep)' : 'var(--ios-label)'};font-variant-numeric:tabular-nums">
+            ${isIncome ? '+' : '-'}¥${Math.abs(amt).toFixed(2)}</div>
+          <div style="font-size:0.78125rem;color:var(--ios-label3);margin-top:2px">${escHtml(t.turnoverType || '')}</div>
+        </div>
+        <div class="info-rows">
+          <div class="info-row"><span class="ik">描述</span><span class="iv">${escHtml(t.resume || t.payName || '—')}</span></div>
+          <div class="info-row"><span class="ik">入账时间</span><span class="iv">${escHtml(t.effectdateStr || '—')}</span></div>
+          <div class="info-row"><span class="ik">交易时间</span><span class="iv">${escHtml(t.jndatetimeStr || '—')}</span></div>
+          ${t.cardBalance != null ? `<div class="info-row"><span class="ik">交易后余额</span><span class="iv">¥${(t.cardBalance / 100).toFixed(2)}</span></div>` : ''}
+          ${t.labelName ? `<div class="info-row"><span class="ik">分类</span><span class="iv">${escHtml(t.labelName)}${t.labelRemark ? '（' + escHtml(t.labelRemark) + '）' : ''}</span></div>` : ''}
+          ${t.mercname ? `<div class="info-row"><span class="ik">商户</span><span class="iv">${escHtml(t.mercname)}</span></div>` : ''}
+        </div>
+        <div id="cbDetailExtra"></div>
+        <button class="btn ghost" style="margin-top:14px" onclick="document.querySelector('.sheet-mask').click()">关闭</button>`);
+      if (t.orderId) {
+        /* 单笔详情增强：icon/typeFrom±/标签 等（官方 campus-card-pc 同参数） */
+        try {
+          const d = await Real.attempt(a => HuiXin.billDetail(a, t.orderId));
+          const rec = d && d.data && (Array.isArray(d.data) ? d.data[0] : d.data);
+          if (rec && rec.labelName && !t.labelName) {
+            if (detail.isConnected && !detail.inert) detail.querySelector('.info-rows').insertAdjacentHTML('beforeend',
+              `<div class="info-row"><span class="ik">分类</span><span class="iv">${escHtml(rec.labelName)}</span></div>`);
+          }
+        } catch (e) { /* 详情增强失败静默 */ }
+      }
+    }
+
+    let searchTimer = null;
+    p.querySelector('#cbSearch').oninput = e => {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => {
+        state.info = e.target.value.trim();
+        state.searched = !!state.info;
+        resetSeg();
+        load();
+      }, 500);
+    };
+    setupSeg(p, () => {});
+    p.querySelector('#cbSeg').onclick = e => {
+      const it = e.target.closest('.seg-item'); if (!it) return;
+      state.type = it.dataset.value;
+      resetSeg();
+      load();
+    };
+    p.querySelector('#cbMore').onclick = () => {
+      state.segStart = addDays(state.segStart, -7);   // 累积：只前移起点，旧记录保留
+      load();
+    };
+    load();
+  }
+
+  /* ---------- 我的消息 ---------- */
+  async function renderMessages(p) {
+    if (!isReal()) {
+      return unboundGuide(p,'msgBind');
+    }
+    p.innerHTML = `<div class="srch-bar">${I.search}<input type="search" placeholder="搜索已加载消息" aria-label="搜索消息"></div>
+      <div class="inbox-top"><span role="status"></span><button class="text-link" id="msgReadAll" hidden>全部标为已读</button></div>
+      <div id="msgBody"></div><button class="btn ghost" id="msgMore">正在查询…</button>`;
+    const field = p.querySelector('input'), body = p.querySelector('#msgBody');
+    const read = p.querySelector('#msgReadAll'), more = p.querySelector('#msgMore');
+    const count = p.querySelector('[role=status]'), account = st().real;
+    const list = [], size = 30;
+    let page = 0, marked = false;
+    const live = ()=>body.isConnected && account===st().real;
+    const format = m=>({
+      title:String(m.title || m.msgTitle || m.articleTitle || '通知').trim(),
+      content:String(m.content || m.message || m.outstr || '').trim(),
+      date:String(m.createDate || m.createtime || m.time || m.sendTime || '')
+    });
+    function draw() {
+      const q = field.value.trim().toLowerCase();
+      const hits = list.filter(m=>[m.title,m.content,m.date].some(t=>t.toLowerCase().includes(q)));
+      count.textContent = hits.length + ' 条';
+      read.hidden = marked || !list.length;
+      body.innerHTML = hits.length ? `<div class="group">${hits.map(m=>`
+        <button class="message-row" data-message="${m.index}">
+          <strong>${escHtml(m.title)}</strong><small>${escHtml(m.date.slice(0,16))}</small>
+          ${m.content?`<span>${escHtml(m.content)}</span>`:''}</button>`).join('')}</div>` :
+        `<div class="empty-hint">${q?'无匹配消息':'暂无消息'}</div>`;
+    }
+    body.onclick = e=>{
+      const row = e.target.closest('[data-message]');
+      if (!row) return;
+      const m = list[+row.dataset.message];
+      const sheet = openSheet(`<div class="sheet-title">${escHtml(m.title)}</div>
+        <div class="sheet-sub">${escHtml(m.date)}</div><div class="message-full">${escHtml(m.content)}</div>
+        <button class="btn ghost">复制</button>`);
+      sheet.querySelector('.ghost').onclick = ()=>copyText(m.content||m.title);
+    };
+    field.oninput = draw;
+    read.onclick = async ()=>{
+      read.disabled = true;
+      try {
+        const result = await Real.submit(a=>HuiXin.readAllMessages(a));
+        if (result?.success===false || (result?.success!==true && Number(result?.code)!==200))
+          throw Error(result?.msg || '未能标记已读');
+        marked = read.hidden = true;
+        toast('已全部标为已读');
+      } catch (e) { toast(e.message,false); }
+      finally { read.disabled = false; }
+    };
+    more.onclick = async ()=>{
+      if (more.disabled) return;
+      more.disabled = true;
+      more.textContent = '正在查询…';
+      try {
+        const data = await Real.attempt(a=>HuiXin.messages(a,{current:page+1,size}));
+        if (!live()) return;
+        const items = data.records || [];
+        for (const item of items) list.push({...format(item),index:list.length});
+        page++;
+        more.hidden = !items.length || (data.pages>0 ? page>=data.pages : data.total>0 ? list.length>=data.total : items.length<size);
+        more.textContent = '加载更多';
+        draw();
+      } catch (e) {
+        if (!live()) return;
+        count.textContent = e.message || '查询失败';
+        more.textContent = '重试';
+      } finally { more.disabled = false; }
+    };
+    await more.onclick();
+  }
+
+  /* ---------- 意见反馈 ---------- */
+  const drafts = new WeakMap(), sending = new WeakSet();
+  function renderFeedback(p) {
+    if (!isReal()) {
+      return unboundGuide(p,'fbBind');
+    }
+    const owner = st().real;
+    p.innerHTML = `<div class="card">
+      <textarea class="ios-input fb-text" id="fbContent" maxlength="500" aria-label="意见反馈" placeholder="写下意见或建议，至少 5 个字"></textarea>
+      <div class="fb-count"></div><button class="btn primary" id="fbSubmit">提交至学校意见箱</button>
+    </div>`;
+    const input=p.querySelector('#fbContent'), btn=p.querySelector('#fbSubmit');
+    const count=p.querySelector('.fb-count');
+    input.value = drafts.get(owner)||'';
+    input.oninput = ()=>{
+      count.textContent = input.value.length+' / 500';
+      btn.disabled = input.value.trim().length<5 || sending.has(owner);
+      drafts.set(owner,input.value);
+    };
+    input.oninput();
+    btn.onclick = async ()=>{
+      if (btn.disabled || owner!==st().real) return;
+      const original = input.value;
+      sending.add(owner);
+      btn.disabled = true;
+      btn.textContent = '提交中…';
+      try {
+        const res = await Real.submit(a=>HuiXin.feedback(a,original.trim()));
+        if (Number(res?.code)!==200 || res?.success===false) throw Error(res?.msg||'提交失败');
+        if (drafts.get(owner)===original) drafts.delete(owner);
+        if (owner===st().real) toast('已提交');
+      } catch (e) { toast(e.message || '提交失败',false); }
+      finally {
+        sending.delete(owner);
+        if (owner===st().real) {
+          const field = p.querySelector('#fbContent');
+          if (field) {
+            field.value = drafts.get(owner)||'';
+            field.oninput();
+            p.querySelector('#fbSubmit').textContent = '提交至学校意见箱';
+          }
+        }
+      }
+    };
+  }
+
+  /* ---------- 搜索（berserker-search/search/global，应用/资讯/消息） ---------- */
+  let lastSearch = '';
+  function renderSearch(p) {
+    // 本地索引仅在此次搜索期间复用，校内搜索只在用户提交时请求。
+    let entries;
+    function matchesInAgenda(kw) {
+      if (!kw) return [];
+      if (!entries) {
+        const today = fmtDate(new Date());
+        entries = scheduleDays(today,31).flatMap(day=>day.courses.filter(c=>c.t!=='stop')
+          .map(c=>({date:day.date,when:day.wk+' '+hhmm(c.s),title:c.n,place:c.r})));
+      }
+      const needle = kw.normalize('NFKC').toLowerCase();
+      return entries.filter(x=>[x.title,x.place,x.date].some(v=>String(v).normalize('NFKC').toLowerCase().includes(needle))).slice(0,6);
+    }
+    let history = [];
+    try {
+      const h = JSON.parse(localStorage.getItem('searchHist'));
+      if (Array.isArray(h)) history = h.filter(x => typeof x === 'string').slice(0,8);
+    } catch {}
+    p.innerHTML = `<form class="srch-bar">
+      ${I.search.replace('<svg','<svg width="20" height="20"')}
+      <input id="srInput" type="search" aria-label="搜索" placeholder="搜索服务、课程、日程"  autocomplete="off" maxlength="80" value="${escHtml(lastSearch)}">
+      ${isReal()?'<button class="nav-btn" id="srGo">校内搜索</button>':''}</form>
+      <div id="srHist"></div><div id="srLocal"></div><div id="srBody"></div>`;
+    const input = p.querySelector('#srInput'), local = p.querySelector('#srLocal');
+    const hist = p.querySelector('#srHist'), body = p.querySelector('#srBody');
+    function saveHistory(list) {
+      history = list.slice(0,8);
+      try { localStorage.setItem('searchHist',JSON.stringify(history)); } catch {}
+    }
+    const remember = q => { if (q) saveHistory([q,...history.filter(x => x !== q)]); };
+    let request = 0;
+    function search(submit = false) {
+      const kw = lastSearch = input.value.trim();
+      const id = ++request;
+      if (submit) remember(kw);
+      hist.innerHTML = !kw && history.length ? `<div class="section-title">最近搜索</div>
+        <div class="hist-chips">${history.map(h => `<button class="hist-chip">${escHtml(h)}</button>`).join('')}
+        <button class="hist-chip plain" id="srClearHist">清空</button></div>` : '';
+      hist.querySelectorAll('button').forEach(b => b.onclick = () => {
+        if (b.id === 'srClearHist') saveHistory([]);
+        else input.value = b.textContent;
+        search();
+      });
+      const items = kw ? Campus.match(kw) : ['timetable','agenda','overview','grades','exams','lib','paycode','settings'].map(k => Campus.find(k === 'overview' ? 'elec' : k));
+      const matches = matchesInAgenda(kw);
+      const remote = isReal() && submit && kw.length >= 1;
+      local.innerHTML = items.length ? `<div class="section-title">${kw ? '服务' : '快捷搜索'}</div>${serviceGrid(items)}` :
+        remote || matches.length ? '' : '<div class="empty-hint">没有搜索结果</div>';
+      if (matches.length) {
+        local.insertAdjacentHTML('beforeend',`<div class="section-title">未来 31 天</div>
+          <div class="group">${matches.map((x,i)=>`<button class="group-row agenda-result" data-match="${i}">
+            <span class="menu-icon">${I.calendar}</span><span class="row-main">
+              <span class="row-title">${escHtml(x.title)}</span>
+              <span class="row-sub">${x.date.slice(5)} ${x.when} ${escHtml(x.place)}</span>
+            </span><i class="chev"></i></button>`).join('')}</div>`);
+        local.querySelectorAll('[data-match]').forEach(b=>b.onclick=()=>openAgenda(matches[+b.dataset.match].date));
+      }
+      local.querySelectorAll('[data-act]').forEach(b => b.onclick = () => { remember(kw); openService(b.dataset.act); });
+      body.replaceChildren();
+      if (!remote) return;
+      (async () => {
+        const live = () => id === request && body.isConnected && currentTab === 'search';
+        if (!live()) return;
+        body.innerHTML = '<div class="empty-hint">搜索中…</div>';
+        try {
+          const result = await Real.attempt(a => HuiXin.globalSearch(a,kw));
+          if (!live()) return;
+          const rows = (result?.records || []).slice(0,30).map(it => {
+            let data;
+            try { data = JSON.parse(it.info || '{}'); } catch {}
+            const title = String(data?.title || it.title || it.info || '无标题');
+            const match = it.type === 'app' && Campus.catalog.find(x => title.includes(x.name) || x.keywords.split(' ').includes(title));
+            return {data,title,match,it};
+          }).filter(row => !items.includes(row.match));
+          body.innerHTML = rows.length ? `<div class="section-title">校园搜索</div><div class="group">${rows.map((row,i) =>
+            menuRow('result' + i,row.match?.icon || 'doc',escHtml(row.title),row.it.typeName || '')).join('')}</div>` :
+            items.length || matches.length ? '' : '<div class="empty-hint">没有搜索结果</div>';
+          body.querySelectorAll('button').forEach((b,i) => b.onclick = () => {
+            remember(kw);
+            const {title,match,data} = rows[i];
+            if (match) return openService(match.act);
+            const kv = Array.isArray(data?.content_map) ? data.content_map : [];
+            const sheet = openSheet(`<div class="sheet-title">${escHtml(title)}</div>
+              <div class="sheet-sub">${escHtml(data?.subTitle || '')}</div>
+              ${kv.map(x => `<div class="info-row"><span class="ik">${escHtml(x.key)}</span><span class="iv">${escHtml(x.value)}</span></div>`).join('')}
+              <button class="btn ghost">关闭</button>`);
+            sheet.querySelector('.btn').onclick = closeSheet;
+          });
+        } catch {
+          if (live()) body.innerHTML = '<div class="empty-hint">校园搜索暂不可用</div>';
+        }
+      })();
+    }
+    input.oninput = e => { if (!e.isComposing) search(); };
+    input.oncompositionend = () => search();
+    p.querySelector('form').onsubmit = e => {
+      e.preventDefault();
+      const hits = local.querySelectorAll('button');
+      if (!isReal() && hits.length===1) return hits[0].click();
+      search(true);
+      input.blur();
+    };
+    p.onkeydown = e => {
+      if (e.isComposing || !['ArrowUp','ArrowDown'].includes(e.key)) return;
+      const options = [input,...local.querySelectorAll('button'),...body.querySelectorAll('button')];
+      const index = options.indexOf(e.target);
+      if (index < 0) return;
+      e.preventDefault();
+      options[(index+(e.key==='ArrowUp'?-1:1)+options.length)%options.length].focus();
+    };
+    search();
+    if (!lastSearch) input.focus({preventScroll:true});
+  }
+
+  /* ---------- 个人信息（berserker-base/user + 校园卡） ---------- */
+  async function renderProfile(p) {
+    if (!isReal()) {
+      return unboundGuide(p,'pfBind');
+    }
+    p.innerHTML = `<div class="empty-hint" style="padding:30px 0 10px">正在查询…</div>`;
+    const auth = await svcAuth(p); if (!auth) return;
+    try {
+      const u = await Real.attempt(a => HuiXin.userInfo(a));
+      if (!u) throw new Error('未获取到用户信息');
+      const person = [
+        ['姓名',u.name],['学号',u.sno||u.account],['性别',({1:'男',2:'女'})[u.sex]],
+        ['身份',u.identityName],['院系',u.departmentName],['班级',u.className]
+      ];
+      function group(rows) {
+        return rows.filter(([,v])=>v!=null && v!=='').map(([label,v])=>{
+          const copy = ['学号','手机号','邮箱'].includes(label);
+          const tag = copy?'button':'div';
+          return `<${tag} class="info-row${copy?' contact-copy':''}"><span class="ik">${label}</span>
+            <span class="iv">${escHtml(v)}</span>${copy?I.copy:''}</${tag}>`;
+        }).join('');
+      }
+      const contact = group([['手机号',u.mobile],['邮箱',u.email]]);
+      p.innerHTML = `<div class="info-rows">${group(person)}</div>
+        ${contact?`<div class="section-title">联系方式</div><div class="info-rows">${contact}</div>`:''}`;
+      p.querySelectorAll('.contact-copy').forEach(b=>b.onclick=()=>copyText(b.querySelector('.iv').textContent));
+    } catch (e) { serviceError(p,e); }
+  }
+
+  /* ---------- 卡片密码（官方同款安全键盘，点按键图输入） ---------- */
+  function renderCardPwd(p) {
+    if (!isReal()) {
+      return unboundGuide(p,'cpBind');
+    }
+    const FIELDS = [
+      { key: 'old', label: '当前密码' },
+      { key: 'new', label: '新密码（6 位数字）' },
+      { key: 'renew', label: '确认新密码' }
+    ];
+    p.innerHTML = `
+      <div class="card">
+        <div class="mini-card-head"><span class="mch-title">修改消费密码</span></div>
+        <div class="pwd-fields" id="cpFields">
+          ${FIELDS.map(fd => `
+          <button class="pwd-cell" data-f="${fd.key}"><span class="pc-label">${fd.label}</span>
+            <span class="pc-dots" id="cpDots_${fd.key}"></span></button>`).join('')}
+        </div>
+        <button class="btn primary" id="cpSubmit" style="margin-top:14px">确认修改</button>
+      </div>
+      <div class="kb-panel" id="cpKb">${skeletonHtml(2)}</div>`;
+
+    const state = { active: 'old', chars: { old: '', new: '', renew: '' }, account: null, kb: null };
+    const paintDots = () => FIELDS.forEach(fd => {
+      const el = p.querySelector('#cpDots_' + fd.key);
+      if (el) el.textContent = '●'.repeat(state.chars[fd.key].length);
+      const cell = p.querySelector(`.pwd-cell[data-f="${fd.key}"]`);
+      if (cell) cell.classList.toggle('active', state.active === fd.key);
+    });
+    p.querySelectorAll('.pwd-cell').forEach(c => c.onclick = () => { state.active = c.dataset.f; paintDots(); });
+
+    const buildKb = () => {
+      const kb = p.querySelector('#cpKb');
+      const imgs = state.kb.numberKeyboardImage || [];
+      const map = String(state.kb.numberKeyboard || '');
+      kb.innerHTML = `
+        <div class="kb-tiles">
+          ${imgs.map((im, i) => `<button class="kb-tile" data-i="${i}">
+            <img src="data:image/png;base64,${im}" alt="键${i}" draggable="false"></button>`).join('')}
+          <button class="kb-tile fn" id="kbDel">删除</button>
+        </div>`;
+      kb.querySelectorAll('.kb-tile[data-i]').forEach(t => t.onclick = () => {
+        const i = +t.dataset.i;
+        if (!map[i]) return;
+        if (state.chars[state.active].length >= 6) return;
+        state.chars[state.active] += map[i];
+        if (state.chars[state.active].length >= 6) {
+          const idx = FIELDS.findIndex(fd => fd.key === state.active);
+          if (idx < FIELDS.length - 1) state.active = FIELDS[idx + 1].key;
+        }
+        paintDots();
+      });
+      p.querySelector('#kbDel').onclick = () => {
+        state.chars[state.active] = state.chars[state.active].slice(0, -1);
+        paintDots();
+      };
+      paintDots();
+    };
+
+    (async () => {
+      const auth = await svcAuth(); if (!auth) return;
+      try {
+        const cards = await Real.attempt(a => HuiXin.cardList(a));
+        state.account = cards && cards[0] && cards[0].account;
+        if (!state.account) throw new Error('未查询到校园卡');
+        const kb = await Real.attempt(a => HuiXin.secureKeyboard(a));
+        if (!kb || !kb.numberKeyboard || !Array.isArray(kb.numberKeyboardImage) || !kb.numberKeyboardImage.length) {
+          throw new Error('学校服务器未返回安全键盘');
+        }
+        state.kb = kb;
+        buildKb();
+      } catch (e) {
+        p.querySelector('#cpKb').innerHTML = `<div class="err-banner">${I.warn.replace('<svg', '<svg width="18" height="18"')}<span>${escHtml(e.message)}</span></div>`;
+      }
+    })();
+
+    p.querySelector('#cpSubmit').onclick = () => {
+      const { old: o, new: n, renew: rn } = state.chars;
+      if (!o || !n || !rn) return toast('请用安全键盘完整输入三组密码', false);
+      if (n.length !== 6) return toast('新密码需为 6 位', false);
+      if (n !== rn) return toast('两次新密码不一致', false);
+      if (n === o) return toast('新密码与当前密码相同', false);
+      const sheet = openSheet(`
+        <div class="sheet-title" style="color:var(--danger)">确认修改卡片密码？</div>
+        <div class="sheet-sub">将修改校园卡 ${String(state.account)} 的消费密码，<br>修改后刷卡消费与新充值支付均使用新密码</div>
+        <button class="btn" style="background:var(--danger-soft-bg);color:var(--danger)" id="cpGo">确认修改</button>
+        <button class="btn ghost" style="margin-top:10px" onclick="document.querySelector('.sheet-mask').click()">再想想</button>`);
+      sheet.querySelector('#cpGo').onclick = async () => {
+        closeSheet();
+        const btn = p.querySelector('#cpSubmit');
+        btn.innerHTML = '<span class="spin"></span> 提交中…';
+        btn.style.pointerEvents = 'none';
+        const auth = await svcAuth();
+        if (!auth) { btn.innerHTML = '确认修改'; btn.style.pointerEvents = ''; return; }
+        try {
+          const res = await Real.submit(a => HuiXin.modifyCardPwd(a, {
+            account: state.account,
+            oldChars: state.chars.old, newChars: state.chars.new, renewChars: state.chars.renew,
+            kbUuid: state.kb.uuid
+          }));
+          const rd = res && res.data || {};
+          if (res && res.code === 200 && (rd.retcode === '0' || rd.retcode === '60007')) {
+            toast('卡片密码修改成功');
+            switchTab('home');
+          } else {
+            toast((rd.errmsg || (res && res.msg) || '修改失败，请重试') + '', false);
+            state.chars = { old: '', new: '', renew: '' };
+            state.active = 'old';
+            paintDots();
+          }
+        } catch (e) { toast(e.message || '修改失败', false); }
+        btn.innerHTML = '确认修改';
+        btn.style.pointerEvents = '';
+      };
+    };
+  }
+
+  /* ---------- 商户服务（原 商户中心/统计查询/商户账单 三合一） ---------- */
+  async function renderMerc(p) {
+    if (!isReal()) {
+      return unboundGuide(p,'mcBind');
+    }
+    p.innerHTML = `<div class="empty-hint" style="padding:30px 0 10px">正在查询商户账户…</div>`;
+    const auth = await svcAuth(p); if (!auth) return;
+    try {
+      const res = await Real.attempt(a => HuiXin.mercTurnover(a, { size: 20, current: 1 }));
+      const records = res && res.data && Array.isArray(res.data.records) ? res.data.records : null;
+      if (records) {
+        p.innerHTML = `
+          <div class="section-title">商户流水（近 20 条）</div>
+          <div class="group">${records.map(t2 => `
+            <div class="group-row" style="align-items:flex-start;padding:13px 16px">
+              <div class="row-main">
+                <div class="row-title" style="font-size:0.9375rem">${escHtml(t2.mercname || t2.mercName || t2.name || '商户')}</div>
+                <div class="row-sub" style="margin-top:2px">${escHtml(t2.createdate || t2.createtime || '')}</div>
+              </div>
+              <div class="row-value strong" style="color:var(--light-deep)">${t2.tranamt != null ? '+' + money(t2.tranamt / 100) : ''}</div>
+            </div>`).join('')}</div>`;
+        return;
+      }
+      const msg = (res && (res.msg || res.message)) || '未绑定商户一卡通号';
+      p.innerHTML = `
+        <div class="card bind-prompt">
+          <span class="avatar" style="background:linear-gradient(140deg,#FF9F0A,#FF6B22)">${I.shop}</span>
+          <h2>${escHtml(msg)}</h2>
+          <button class="btn ghost" id="mcOpen">官方商户中心 ↗</button>
+        </div>`;
+      p.querySelector('#mcOpen').onclick = () => UI.openOfficial('商户中心', '/merchant/', {});
+    } catch (e) {
+      p.innerHTML = `<div class="empty-hint">${I.warn}<br>查询失败：${escHtml(e.message)}</div>`;
+    }
+  }
+
+  /* =========================================================
+   * 信息门户（webvpn）：入口页 + 课程表 + 成绩单 + 考试 + 图书馆 + 学工
+   * 协议与降级策略见 js/webvpn.js 头注与 memory
+   * ========================================================= */
+  function openWebVpnPage(name, path) {
+    const url = 'https://webvpn.hfut.edu.cn' + path;
+    if (window.HXNative && HXNative.openWebVpnPage) {
+      HXNative.openWebVpnPage(url);
+    } else {
+      window.open(url, '_blank');
+      toast('已打开学校门户');
+    }
+  }
+
+  /* 统一认证密码设置弹层（WebVpn 自动登录用，仅存本机） */
+  WebVpn.hooks.passwordPrompt = () => new Promise(resolve => {
+    const s = Store.state.settings;
+    const sheet = openSheet(`
+      <div class="sheet-title">统一认证账号</div>
+      <div class="sheet-sub">密码保存在本机，用于自动登录</div>
+      <input class="ios-input" id="wvUser" placeholder="学号（统一认证账号）" value="${escHtml(s.webvpnUser || st().real.studentId || '')}">
+      <input class="ios-input" id="wvPwd" type="password" placeholder="统一认证密码" style="margin-top:10px">
+      <button class="btn primary" id="wvSave" style="margin-top:14px">保存并登录</button>
+      <button class="btn ghost" style="margin-top:10px" id="wvCancel">取消</button>`);
+    sheet.onDismiss = () => resolve(null);
+    sheet.querySelector('#wvSave').onclick = () => {
+      const user = sheet.querySelector('#wvUser').value.trim();
+      const pwd = sheet.querySelector('#wvPwd').value;
+      if (!user || !pwd) return toast('请输入账号与密码', false);
+      resolve({ user, pwd });
+      closeSheet();
+    };
+    sheet.querySelector('#wvCancel').onclick = () => { closeSheet(); resolve(null); };
+  });
+
+  /* 验证码弹层：图 + 输入框；点图就地换一张（不关弹层，execution 由调用方同步） */
+  WebVpn.hooks.captchaPrompt = (b64, refresh) => new Promise((resolve, reject) => {
+    const sheet = openSheet(`
+      <div class="sheet-title">验证码</div>
+      <div class="sheet-sub">统一认证要求输入图形验证码</div>
+      <div style="text-align:center;margin:6px 0 12px">
+        <img id="wvCapImg" src="data:image/jpeg;base64,${b64}" alt="验证码"
+             style="width:180px;height:64px;border-radius:10px;background:#fff;cursor:pointer;transition:opacity .15s">
+        <div style="font-size:0.71875rem;color:var(--ios-label3);margin-top:6px">看不清？点击图片换一张</div>
+      </div>
+      <input class="ios-input" id="wvCapCode" placeholder="输入验证码（不区分大小写）" autocomplete="off" maxlength="8" inputmode="text">
+      <button class="btn primary" id="wvCapGo" style="margin-top:14px">确定</button>`);
+    sheet.onDismiss = () => reject(new Error('已取消登录'));
+    const img = sheet.querySelector('#wvCapImg');
+    const input = sheet.querySelector('#wvCapCode');
+    setTimeout(() => input.focus(), 350);
+    sheet.querySelector('#wvCapGo').onclick = () => {
+      const code = input.value.trim();
+      if (!code) return toast('请输入验证码', false);
+      resolve(code);
+      closeSheet();
+    };
+    img.onclick = async () => {
+      if (typeof refresh !== 'function') {   // 兼容旧调用方：关层重开
+        closeSheet();
+        reject(new Error('__refresh__'));
+        return;
+      }
+      img.style.opacity = '.4';
+      try {
+        const nb = await refresh();
+        img.src = 'data:image/jpeg;base64,' + nb;
+        input.value = '';
+        toast('已换一张验证码');
+      } catch (e) {
+        toast(e.message || '刷新验证码失败', false);
+      }
+      img.style.opacity = '';
+    };
+  });
+  WebVpn.hooks.toast = toast;
+
+  /* ---------- 门户专用列表选择弹层（项多、需滚动） ---------- */
+  function portalPicker(title, items, onPick) {
+    const sheet = openSheet(`
+      <div class="sheet-title">${title}</div>
+      <div style="max-height:420px;overflow-y:auto">
+        <div class="group" style="box-shadow:none">
+          ${items.map((it, i) => `
+            <div class="group-row clickable pk-item" data-i="${i}">
+              <div class="row-main"><div class="row-title" style="font-size:0.96875rem">${escHtml(it.name)}</div></div>
+              <span class="chev"></span>
+            </div>`).join('')}
+        </div>
+      </div>
+      <button class="btn ghost" style="margin-top:10px" onclick="document.querySelector('.sheet-mask').click()">取消</button>`);
+    sheet.querySelectorAll('.pk-item').forEach(el => el.onclick = () => {
+      closeSheet();
+      onPick(items[+el.dataset.i]);
+    });
+  }
+
+  /* ---------- 门户入口页 ---------- */
+  async function renderPortal(p) {
+    p.innerHTML = `<div class="group">
+      ${menuRow('wvSetPwd','portal','统一认证',st().settings.webvpnUser || '登录')}
+      <div class="info-row"><span class="ik">连接状态</span><span id="vpnStatus">检查中…</span></div>
+      </div>${serviceGrid(['grades','exams','lib','xg'].map(Campus.find))}`;
+    wireServices(p);
+    const status = p.querySelector('#vpnStatus');
+    const btn = p.querySelector('#wvSetPwd');
+    btn.onclick = async () => {
+      const credentials = await WebVpn.hooks.passwordPrompt();
+      if (!credentials) return;
+      btn.disabled = true;
+      status.textContent = '登录中…';
+      try {
+        await WebVpn.ensureLogin({credentials});
+        if (currentTab === 'portal') renderPortal(p);
+      } catch (e) {
+        status.textContent = '未登录';
+        toast(e.message,false);
+      } finally { btn.disabled = false; }
+    };
+    try {
+      const result = await WebVpn.check();
+      if (!btn.disabled) status.textContent = result.ok ? '已登录' : result.error ? '暂不可用' : '未登录';
+    } catch { status.textContent = '暂不可用'; }
+  }
+
+  /* ---------- 课程表（原生周视图） ---------- */
+  /* 马卡龙色板：[标题色, 块底色]，柔和但保正文字对比度（14 色） */
+  const TT_COLORS = [
+    ['#F27BAD', 'rgba(242,123,173,.16)'], ['#F8924C', 'rgba(248,146,76,.15)'],
+    ['#E9BC37', 'rgba(233,188,55,.17)'],  ['#A6CF4D', 'rgba(166,207,77,.16)'],
+    ['#2FC9AE', 'rgba(47,201,174,.15)'],  ['#38C2DA', 'rgba(56,194,218,.15)'],
+    ['#3D9DF2', 'rgba(61,157,242,.15)'],  ['#7D8CF5', 'rgba(125,140,245,.15)'],
+    ['#AD85F0', 'rgba(173,133,240,.16)'], ['#F58282', 'rgba(245,130,130,.16)'],
+    ['#3FCF74', 'rgba(63,207,116,.15)'],  ['#CE9260', 'rgba(206,146,96,.15)'],
+    ['#FB8E6C', 'rgba(251,142,108,.15)'], ['#D973C9', 'rgba(217,115,201,.16)']
+  ];
+  const WEEKDAY_CN = ['', '周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+  const TT_CHEV_L = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg>';
+  const TT_CHEV_R = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 5.5 16 12l-6.5 6.5"/></svg>';
+  const ttWeekDates = (startDate, week) => {
+    const [y, m, d] = startDate.split('-').map(Number);
+    const base = new Date(y, m - 1, d + (week - 1) * 7);
+    return Array.from({ length: 7 }, (_, i) => {
+      const dt = new Date(base.getFullYear(), base.getMonth(), base.getDate() + i);
+      return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+    });
+  };
+  /* 考试时间解析："2026-09-19 19:00~21:00" → 日期/起止(hhmm 数字)/周几(1=周一…7=周日) */
+  function ttParseExamTime(s) {
+    const m = /^(20\d{2}-\d{2}-\d{2})\s+(\d{1,2}):(\d{2})\s*[~～–—至-]\s*(\d{1,2}):(\d{2})/.exec(s || '');
+    if (!m) return null;
+    const dt = new Date(+m[1].slice(0, 4), +m[1].slice(5, 7) - 1, +m[1].slice(8, 10));
+    if (isNaN(dt.getTime()) || fmtDate(dt)!==m[1] || +m[2]>23 || +m[4]>23 ||
+        +m[3]>59 || +m[5]>59 || +m[2]*100+ +m[3]>=+m[4]*100+ +m[5]) return null;
+    return { date: m[1], start: +m[2] * 100 + +m[3], end: +m[4] * 100 + +m[5], weekday: dt.getDay() || 7 };
+  }
+  /* 日期串 → 周几(1=周一…7=周日) */
+  function ttWeekday(dateStr) {
+    const [y, m, d] = dateStr.split('-').map(Number);
+    return new Date(y, m - 1, d).getDay() || 7;
+  }
+  /* 课表注释与自定义日程（localStorage 独立存储，与教务缓存无关）：
+   * lesson:  课程通用注释 { [lessonId]: text }
+   * once:    单次课注释 { [date|lessonId]: text }
+   * exam:    考试注释 { [date|start-end]: text }
+   * events:  自定义日程 [ { id, date, start, end, title, note } ]
+   * adjust:  本地调课（只影响"这一次"，教务只读不动）
+   *          cancels: [ { date, weekIndex, weekday, lessonId } ]   停课一次
+   *          moves:   [ { date, weekIndex, weekday, lessonId, startTime, endTime,
+   *                        newDate, newStart, newEnd, room, createdAt, keep } ]  本次挪课
+   * 旧版的 daymap / reminded 字段已迁入 portal.tt.calendar.v1（见 ttCal），
+   * 此处不再读写，留在原地仅作历史数据 */
+  function ttNotes() {
+    let d = null;
+    try { d = JSON.parse(localStorage.getItem('portal.tt.notes.v1')); } catch (e) { /* 重建 */ }
+    if (!d || typeof d !== 'object') d = {};
+    d.lesson = d.lesson || {}; d.once = d.once || {}; d.exam = d.exam || {};
+    if (!Array.isArray(d.events)) d.events = [];
+    if (!d.adjust || typeof d.adjust !== 'object') d.adjust = { cancels: [], moves: [] };
+    if (!Array.isArray(d.adjust.cancels)) d.adjust.cancels = [];
+    if (!Array.isArray(d.adjust.moves)) d.adjust.moves = [];
+    return d;
+  }
+  function ttNotesSave(d) {
+    try { localStorage.setItem('portal.tt.notes.v1', JSON.stringify(d)); return true; }
+    catch { toast('本机存储不足，修改未保存',false); return false; }
+  }
+
+  /* ---------- 用户日历（休息日覆盖 + 学校通知）：portal.tt.calendar.v1 ----------
+   * 只存用户写过的例外；自然星期、官方放假、官方补班都不进这张表——官方数据
+   * 更新后，没被用户碰过的日子自动跟上。
+   * rest:   { [date]: { name } }                     用户标记的休息日
+   * notice: { [date]: { asWeekday:1..7, note, at } }  学校通知（按周几上课）
+   * 首次读取时把旧 notes.v1 的 daymap 一次性映射进来（旧字段留在原地不再读）：
+   * {off:true,name} → rest；{asWeekday:≠自然星期} → notice；等于自然星期与 reminded 丢弃。
+   * 迁移失败静默当没有用户覆盖，官方数据足够画课表 */
+  function ttCal() {
+    let d = null;
+    try { d = JSON.parse(localStorage.getItem('portal.tt.calendar.v1')); } catch (e) { /* 重建 */ }
+    if (!d || typeof d !== 'object') d = {};
+    if (!d.rest || typeof d.rest !== 'object') d.rest = {};
+    if (!d.notice || typeof d.notice !== 'object') d.notice = {};
+    if (!d.migAt) {
+      d.migAt = Date.now();
+      let notes = null;
+      try { notes = JSON.parse(localStorage.getItem('portal.tt.notes.v1')); } catch (e) { /* 无旧数据 */ }
+      const dm = notes && notes.daymap;
+      if (dm && typeof dm === 'object') {
+        Object.keys(dm).forEach(ds => {
+          const it = dm[ds];
+          if (!it || typeof it !== 'object') return;
+          if (it.off) {
+            if (!d.rest[ds]) d.rest[ds] = { name: it.name || '假期' };
+          } else if (it.asWeekday && +it.asWeekday !== ttWeekday(ds)) {
+            if (!d.notice[ds]) d.notice[ds] = { asWeekday: +it.asWeekday, note: '', at: d.migAt };
+          }
+        });
+      }
+      ttCalSave(d);
+    }
+    return d;
+  }
+  function ttCalSave(d) {
+    try { localStorage.setItem('portal.tt.calendar.v1', JSON.stringify(d)); return true; }
+    catch { toast('本机存储不足，日历未保存',false); return false; }
+  }
+
+  /* iOS 风格时间滚轮（scroll-snap 双列 时:分）：自绘 UI，替代原生 time input。
+   * 滚动停稳后 onChange 回调 hhmm 数字；set() 平移到指定值 */
+  function timeWheel(value, onChange) {
+    const ROW = 40;
+    const hours = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0'));
+    const mins = Array.from({ length: 60 }, (_, i) => String(i).padStart(2, '0'));
+    const col = vals => {
+      const el = document.createElement('div');
+      el.className = 'tp-col';
+      el.innerHTML = '<div class="tp-pad"></div>'
+        + vals.map(v => `<div class="tp-opt">${v}</div>`).join('')
+        + '<div class="tp-pad"></div>';
+      return el;
+    };
+    const root = document.createElement('div');
+    root.className = 'tp-wheel';
+    const hCol = col(hours), mCol = col(mins);
+    root.appendChild(hCol);
+    root.appendChild(mCol);
+    root.insertAdjacentHTML('beforeend', '<div class="tp-band"></div><div class="tp-colon">:</div>');
+    const read = () => Math.round(hCol.scrollTop/ROW)*100 + Math.round(mCol.scrollTop/ROW);
+    let last = value;
+    function commit() {
+      const v = read();
+      if (v === last) return;
+      last = v;
+      onChange(v);
+    }
+    for (const el of [hCol,mCol]) {
+      el.tabIndex = 0;
+      el.setAttribute('aria-label',el===hCol?'小时':'分钟');
+      el.addEventListener('scroll',commit,{passive:true});
+      el.onclick = e => {
+        const opt = e.target.closest('.tp-opt');
+        if (opt) { el.scrollTop = +opt.textContent*ROW; commit(); }
+      };
+      el.onkeydown = e => {
+        if (!['ArrowUp','ArrowDown'].includes(e.key)) return;
+        e.preventDefault();
+        el.scrollTop += e.key === 'ArrowUp' ? -ROW : ROW;
+        commit();
+      };
+    }
+    return {
+      el:root, commit,
+      set(v) {
+        last = v;
+        hCol.scrollTop = Math.floor(v/100)*ROW;
+        mCol.scrollTop = v%100*ROW;
+      }
+    };
+  }
+
+  /* ---------- 节假日（国务院办公厅公告；holiday-cn 社区同步，非编造） ----------
+   * 内置为离线兜底（发版时打包当年公告数据）；在线校准静默进行（jsdelivr →
+   * raw.githubusercontent，均带 Access-Control-Allow-Origin:*），失败仅缺角标不影响课表。
+   * days: { [date]: { name, off } }，off=false 为调休补班日（周六/周日上班） */
+  const TT_HOLIDAY_BUILTIN = {
+    2026: {
+      papers: ['https://www.gov.cn/zhengce/zhengceku/202511/content_7047091.htm'],
+      days: {
+        '2026-01-01': { name: '元旦', off: true }, '2026-01-02': { name: '元旦', off: true },
+        '2026-01-03': { name: '元旦', off: true }, '2026-01-04': { name: '元旦', off: false },
+        '2026-02-14': { name: '春节', off: false }, '2026-02-15': { name: '春节', off: true },
+        '2026-02-16': { name: '春节', off: true }, '2026-02-17': { name: '春节', off: true },
+        '2026-02-18': { name: '春节', off: true }, '2026-02-19': { name: '春节', off: true },
+        '2026-02-20': { name: '春节', off: true }, '2026-02-21': { name: '春节', off: true },
+        '2026-02-22': { name: '春节', off: true }, '2026-02-23': { name: '春节', off: true },
+        '2026-02-28': { name: '春节', off: false },
+        '2026-04-04': { name: '清明节', off: true }, '2026-04-05': { name: '清明节', off: true },
+        '2026-04-06': { name: '清明节', off: true },
+        '2026-05-01': { name: '劳动节', off: true }, '2026-05-02': { name: '劳动节', off: true },
+        '2026-05-03': { name: '劳动节', off: true }, '2026-05-04': { name: '劳动节', off: true },
+        '2026-05-05': { name: '劳动节', off: true }, '2026-05-09': { name: '劳动节', off: false },
+        '2026-06-19': { name: '端午节', off: true }, '2026-06-20': { name: '端午节', off: true },
+        '2026-06-21': { name: '端午节', off: true },
+        '2026-09-20': { name: '中秋节', off: false },
+        '2026-09-25': { name: '中秋节', off: true }, '2026-09-26': { name: '中秋节', off: true },
+        '2026-09-27': { name: '中秋节', off: true },
+        '2026-10-01': { name: '国庆节', off: true }, '2026-10-02': { name: '国庆节', off: true },
+        '2026-10-03': { name: '国庆节', off: true }, '2026-10-04': { name: '国庆节', off: true },
+        '2026-10-05': { name: '国庆节', off: true }, '2026-10-06': { name: '国庆节', off: true },
+        '2026-10-07': { name: '国庆节', off: true }, '2026-10-10': { name: '国庆节', off: false }
+      }
+    }
+  };
+  let ttHolidayYears = null;   // 年份库：内置 ⊕ 在线数据（在线优先），懒加载
+  function ttHolidays() {
+    if (ttHolidayYears) return ttHolidayYears;
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem('portal.holidays.v1')); } catch (e) { /* 重建 */ }
+    ttHolidayYears = {};
+    Object.keys(TT_HOLIDAY_BUILTIN).forEach(y => { ttHolidayYears[y] = TT_HOLIDAY_BUILTIN[y]; });
+    if (saved && saved.years) Object.keys(saved.years).forEach(y => { ttHolidayYears[y] = saved.years[y]; });
+    return ttHolidayYears;
+  }
+  function ttHolidayInfo(dateStr) {
+    const y = ttHolidays()[dateStr.slice(0, 4)];
+    return y ? (y.days[dateStr] || null) : null;
+  }
+  /* 在线校准：TTL 7 天；每年并行、双源串行；结果（含失败时的 fetchedAt）都落盘，
+   * 避免断网时每次进页面都重试。失败静默，内置数据继续兜底 */
+  let ttHolidaySyncing = false;
+  function ttHolidaySync(years) {
+    const key = 'portal.holidays.v1';
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem(key)); } catch (e) { /* 重建 */ }
+    if (saved && saved.fetchedAt && Date.now() - saved.fetchedAt < 7 * 864e5) return Promise.resolve();
+    if (ttHolidaySyncing) return Promise.resolve();
+    ttHolidaySyncing = true;
+    const fetchYear = y => Promise.resolve().then(async () => {
+      for (const base of ['https://cdn.jsdelivr.net/gh/NateScarlet/holiday-cn@master/',
+                          'https://raw.githubusercontent.com/NateScarlet/holiday-cn/master/']) {
+        try {
+          const ctl = new AbortController();
+          const to = setTimeout(() => ctl.abort(), 8000);
+          const r = await fetch(base + y + '.json', { signal: ctl.signal });
+          clearTimeout(to);
+          if (!r.ok) continue;
+          const j = await r.json();
+          if (j && Array.isArray(j.days) && j.days.length) {
+            const days = {};
+            j.days.forEach(d2 => { if (d2.date) days[d2.date] = { name: d2.name || '假日', off: !!d2.isOffDay }; });
+            return { papers: j.papers || [], days };
+          }
+        } catch (e) { /* 换下一个源 */ }
+      }
+      return null;
+    });
+    return Promise.all(years.map(fetchYear)).then(got => {
+      const out = { fetchedAt: Date.now(), years: (saved && saved.years) || {} };
+      years.forEach((y, i) => { if (got[i]) out.years[y] = got[i]; });
+      try { localStorage.setItem(key, JSON.stringify(out)); } catch (e) { /* 满 */ }
+      ttHolidayYears = null;   // 下次读取时重新合并
+      return years.some((y, i) => !!got[i]);
+    }).finally(() => { ttHolidaySyncing = false; });
+  }
+
+  /* ---------- 日历层（休息日/上课日/学校通知）与本地调课：页内周视图与桌面小组件共用的纯函数层 ----------
+   * 一天三个独立事实，不合并成一个枚举：休息不决定上课，上课不决定显示。 */
+  /* 休息日解析（纯）：官方放假为底 + 用户休息覆盖在上；补班日不是休息日。
+   * 返回 { name, source:'official'|'user' } 或 null */
+  function ttRestOf(dateStr) {
+    const u = ttCal().rest[dateStr];
+    if (u) return { name: u.name || '假期', source: 'user' };
+    const hol = ttHolidayInfo(dateStr);
+    return hol && hol.off ? { name: hol.name, source: 'official' } : null;
+  }
+  /* 上课日解析（纯）：这一天的课按星期几的课表上，永远有值。
+   * 学校通知 > 自然星期；官方补班不改值，只把来源标成 official-workday
+   * （sheet 据此写明「国务院安排的补班日，默认按当天星期上课」） */
+  function ttSchoolOf(dateStr) {
+    const n = ttCal().notice[dateStr];
+    if (n && n.asWeekday >= 1 && n.asWeekday <= 7) return { asWeekday: +n.asWeekday, source: 'school' };
+    const hol = ttHolidayInfo(dateStr);
+    if (hol && !hol.off) return { asWeekday: ttWeekday(dateStr), source: 'official-workday' };
+    return { asWeekday: ttWeekday(dateStr), source: 'natural' };
+  }
+  /* 小组件日期行后缀（与页内同一份日视图，不另写文案）：
+   * 学校通知 → 按周X；休息 → 名称；官方补班 → 补班；普通日 → null */
+  function ttDayLabel(dv) {
+    if (dv.notice) return '按' + WEEKDAY_CN[dv.school.asWeekday];
+    if (dv.rest) return dv.rest.name;
+    if (dv.school.source === 'official-workday') return '补班';
+    return null;
+  }
+  /* 教学周号：距学期开学日的整周数 + 1（周一为周首；与桌面小组件同口径） */
+  function ttWeekNo(semStartDate, dateStr) {
+    const diff = Math.round((new Date(dateStr) - new Date(semStartDate)) / 86400000);
+    return Math.floor(diff / 7) + 1;
+  }
+  /* 「本周」以当前日期本地推算为准，不依赖线上返回的 currentWeek——
+   * 线上值只是拉取那一刻的快照，离线/挂机跨周后就过期了，不刷新就永远停在旧周。
+   * 今天不在教学周范围内（开学前/结课后/假期）时才退回线上值，再退最后一周 */
+  function ttNowWeek(table, sem) {
+    const weeks = (table && table.weeks) || [];
+    const calc = ttWeekNo(sem.startDate, fmtDate(new Date()));
+    if (weeks.includes(calc)) return calc;
+    const online = table && +table.currentWeek;
+    if (online && weeks.includes(online)) return online;
+    return weeks.length ? weeks[weeks.length - 1] : 1;
+  }
+  /* 调课条目与教务记录的"同一天同一门课"匹配：
+   * 周课按 weekIndex+weekday；缺 weekIndex 的单次课按显式日期 */
+  function ttSameDay(sc, e) {
+    if (sc.weekIndex != null) return +sc.weekIndex === +e.weekIndex && +sc.weekday === +e.weekday;
+    return e.weekIndex == null && sc.date === e.date;
+  }
+  /* 挪课原记录是否已从教务消失（教务删课/改时段/正式调课）→ 该条调整失效待核对 */
+  function ttMoveStale(list, m) {
+    return !list.some(sc => sc.lessonId === m.lessonId
+      && +sc.startTime === +m.startTime && ttSameDay(sc, m));
+  }
+  /* 教务是否已把该课正式排到挪入位置（与教务同步，本地条目可清理） */
+  function ttMoveSynced(list, semStartDate, m) {
+    const wk = ttWeekNo(semStartDate, m.newDate), wd = ttWeekday(m.newDate);
+    return list.some(sc => sc.lessonId === m.lessonId && +sc.startTime === +m.newStart
+      && sc.weekIndex != null && +sc.weekIndex === wk && +sc.weekday === wd);
+  }
+  /* 某日最终视图（纯函数）：渲染只读它，不再自己拼条件。
+   * rest:    休息卡 null | { name, source }
+   * school:  上课卡 { asWeekday:1..7, source }（永远有值）
+   * notice:  学校通知记录 null | { asWeekday, note, at }
+   * courses/stops/movedIn 正常课/停课/挪入。课程永远收集照排（v2：假期不藏课），
+   * 放不放假由列级标记表达，不用"格子里有没有课"表达；挪入不受放假影响。
+   * 课程过滤沿用周号口径：weekIndex + 上课卡的 asWeekday；缺 weekIndex 的单次
+   * 记录按显式日期 */
+  function ttAdjust(table, semStartDate, dateStr) {
+    const cal = ttCal();
+    const rest = ttRestOf(dateStr);
+    const notice = cal.notice[dateStr] || null;
+    const school = ttSchoolOf(dateStr);
+    const adj = ttNotes().adjust;
+    const list = (table && table.scheduleList) || [];
+    const week = ttWeekNo(semStartDate, dateStr);
+    const courses = [], stops = [];
+    list.forEach(sc => {
+      if (sc.weekIndex != null) {
+        if (+sc.weekIndex !== week || sc.weekday == null || +sc.weekday !== school.asWeekday) return;
+      } else if (sc.date !== dateStr) return;
+      if (adj.moves.some(m => m.lessonId === sc.lessonId && +m.startTime === +sc.startTime && ttSameDay(sc, m)))
+        return;   // 本地已挪走：原位不显示
+      if (adj.cancels.some(c => c.lessonId === sc.lessonId && ttSameDay(sc, c)))
+        stops.push(sc);   // 停课一次：灰显保留位置
+      else courses.push(sc);
+    });
+    const movedIn = adj.moves.filter(m => m.newDate === dateStr
+      && !(m.keep !== true && ttMoveStale(list, m))    // 失效（未确认保留）不显示，待页内核对
+      && !ttMoveSynced(list, semStartDate, m));        // 教务已同步不重复显示
+    return { rest, school, notice, week, courses, stops, movedIn };
+  }
+  /* 教务刷新后的调整健康度：synced=教务已做同样调整（可清理）；
+   * stale=原记录已消失（待用户核对，keep=true 后不再报） */
+  function ttAdjustHealth(table, semStartDate) {
+    const list = (table && table.scheduleList) || [];
+    const adj = ttNotes().adjust;
+    const synced = [], stale = [];
+    adj.moves.forEach(m => {
+      if (m.keep === true) return;
+      if (ttMoveStale(list, m)) stale.push(Object.assign({ _k: 'move' }, m));
+      else if (ttMoveSynced(list, semStartDate, m)) synced.push(Object.assign({ _k: 'move' }, m));
+    });
+    adj.cancels.forEach(c => {
+      if (c.keep === true) return;
+      if (!list.some(sc => sc.lessonId === c.lessonId && ttSameDay(sc, c)))
+        stale.push(Object.assign({ _k: 'cancel' }, c));
+    });
+    return { synced, stale };
+  }
+
+  /* 通用 iOS 滚轮（scroll-snap 多列）：与 timeWheel 同骨架，列内容任意。
+   * cols = [{ vals: [...] }, ...]；onChange 收到各列下标；set() 平移定位 */
+  function ttWheel(cols, onChange) {
+    const ROW = 40;
+    const root = document.createElement('div');
+    root.className = 'tp-wheel';
+    const wheels = cols.map(col => {
+      const el = document.createElement('div');
+      el.className = 'tp-col';
+      el.innerHTML = '<div class="tp-pad"></div>'
+        + col.vals.map(v => `<div class="tp-opt">${v}</div>`).join('')
+        + '<div class="tp-pad"></div>';
+      root.appendChild(el);
+      return el;
+    });
+    if (cols.length === 2) root.insertAdjacentHTML('beforeend', '<div class="tp-band"></div>');
+    const idx = cols.map(() => 0);
+    let timer = null;
+    wheels.forEach((el, ci) => el.addEventListener('scroll', () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        idx[ci] = Math.round(el.scrollTop / ROW);
+        onChange && onChange(idx.slice());
+      }, 90);
+    }, { passive: true }));
+    const placeSoon = (el, i, tries) => {
+      el.scrollTop = i * ROW;
+      if (Math.abs(el.scrollTop - i * ROW) > 1 && tries > 0)
+        requestAnimationFrame(() => placeSoon(el, i, tries - 1));
+    };
+    return {
+      el: root,
+      set: vals => vals.forEach((v, ci) => {
+        idx[ci] = v;   // 逻辑值先行：视觉定位失败（动画期间被吞）也不能让回调读到旧值
+        placeSoon(wheels[ci], v, 10);
+      })
+    };
+  }
+
+  /* 课程着色（区间语义）：每门课占一种颜色；只要两门课在同一学期内并存
+   * （上课周区间重叠，无论星期/节次是否相邻）就绝不共用颜色；一门课的周区间
+   * 结束后，它的颜色即可复用给后开的课。周区间取自 scheduleList 的 weekIndex
+   * 最小/最大值；缺 weekIndex 的旧数据按整学期并存保守处理
+   * （页内周视图与桌面小组件共用） */
+  function ttAssignColors(table) {
+    const span = {};
+    (table.scheduleList || []).forEach(sc => {
+      if (sc.weekIndex == null) return;
+      const w = +sc.weekIndex;
+      const sp = span[sc.lessonId] || (span[sc.lessonId] = [w, w]);
+      if (w < sp[0]) sp[0] = w;
+      if (w > sp[1]) sp[1] = w;
+    });
+    const ids = [...new Set((table.scheduleList || []).map(sc => sc.lessonId))];
+    ids.forEach(id => { if (!span[id]) span[id] = [1, 999]; });
+    /* 按开课周排序，逐课取「所有未结束课程都没用过」的最小色号 */
+    ids.sort((a, b) => span[a][0] - span[b][0] || span[a][1] - span[b][1] || a - b);
+    const color = {};
+    const actives = [];   // [结束周, 色号]：已着色且可能仍存活的课程
+    ids.forEach(id => {
+      const [s, e] = span[id];
+      const used = new Set();
+      actives.forEach(([e2, c2]) => { if (e2 >= s) used.add(c2); });   // 仍存活的占色
+      let pick = 0;
+      while (pick < TT_COLORS.length && used.has(pick)) pick++;
+      if (pick >= TT_COLORS.length) {
+        /* 并行课程数超出色板（极少见）：退到占用最少的颜色 */
+        const counts = new Array(TT_COLORS.length).fill(0);
+        actives.forEach(([, c2]) => { if (c2 < TT_COLORS.length) counts[c2]++; });
+        pick = counts.indexOf(Math.min(...counts));
+      }
+      color[id] = pick;
+      actives.push([e, pick]);
+    });
+    return color;
+  }
+
+  /* ---------- 桌面小组件（APK）：推送今日起 21 天课表 ----------
+   * 纯离线计算：只读 localStorage 缓存（学期元信息 / 课表 / 考试 / 自定义日程），
+   * 不发任何网络请求；原生侧按当天日期现取现渲染，跨天翻转不依赖应用存活。
+   * 条目结构与页内周视图同源：TT_COLORS 配色 + ttAssignColors + 考试/日程叠加。 */
+  let ttWidgetTimer = null;
+  // 课表、首页和小组件共用相同的课程、考试与本地日程。
+  let agendaDate = fmtDate(new Date()), agendaTarget = '', monthView = false;
+  function openAgenda(date) {
+    agendaTarget = date;
+    switchTab('agenda');
+  }
+  function scheduleDays(start, count) {
+    let meta;
+    try { meta = JSON.parse(localStorage.getItem('portal.e5.meta')); } catch {}
+    const semesters = Array.isArray(meta?.semesters) ? meta.semesters : [];
+    const exams = WebVpn.E5.cachedExams() || [];
+    const events = ttNotes().events;
+    const cache = new Map();
+    return Array.from({length:count}, (_,i) => {
+      const date = addDays(start,i), wk = WEEKDAY_CN[ttWeekday(date)];
+      const sem = semesters.find(s => s.startDate <= date && s.endDate >= date);
+      const courses = [];
+      let week = '', label = '';
+      if (sem && !cache.has(sem.id)) {
+        const table = WebVpn.E5.cachedTable(sem.id);
+        if (table?.scheduleList) cache.set(sem.id,{table,colors:ttAssignColors(table)});
+      }
+      if (sem && cache.has(sem.id)) {
+        const {table,colors} = cache.get(sem.id);
+        const dv = ttAdjust(table,sem.startDate,date);
+        label = ttDayLabel(dv);
+        week = dv.week >= 1 ? '第' + dv.week + '周' : '';
+        function add(sc,t) {
+          const moved = t === 'move', stop = t === 'stop';
+          const lesson = table.lessonMap?.[sc.lessonId];
+          courses.push({
+            n:(lesson?.courseName || '课程') + (moved ? '（调入）' : stop ? '（停课）' : ''),
+            s:+(moved ? sc.newStart : sc.startTime), e:+(moved ? sc.newEnd : sc.endTime),
+            r:stop ? '' : moved ? sc.room || '' : sc.roomName || sc.room?.nameZh || sc.customPlace || '',
+            c:stop ? '#8E8E93' : TT_COLORS[(colors[sc.lessonId] || 0) % TT_COLORS.length][0], t
+          });
+        }
+        dv.courses.forEach(sc => add(sc,'course'));
+        dv.stops.forEach(sc => add(sc,'stop'));
+        dv.movedIn.forEach(sc => add(sc,'move'));
+      }
+      for (const ex of exams) {
+        const tm = ttParseExamTime(ex.time);
+        if (tm?.date === date) courses.push({n:ex.name + '（考试）',s:tm.start,e:tm.end,r:ex.room || '',c:'#ef8652',t:'exam'});
+      }
+      for (const ev of events) if (ev.date === date)
+        courses.push({id:ev.id,n:ev.title,s:+ev.start,e:+ev.end,r:ev.note || '',c:'#36a69e',t:'event'});
+      courses.sort((a,b) => a.s - b.s);
+      return {date,wk,week,holiday:label ? {label} : null,courses};
+    });
+  }
+  function ttWidgetPush() {
+    if (!window.HXNative || !HXNative.pushTimetable || ttWidgetTimer) return;
+    ttWidgetTimer = setTimeout(() => {
+      ttWidgetTimer = null;
+      try {
+        const days = scheduleDays(fmtDate(new Date()),21);
+        HXNative.pushTimetable(JSON.stringify({v:1,updated:Date.now(),days}));
+      } catch {}
+    },400);
+  }
+  function renderAgenda(p, dir = 0) {
+    const now = new Date(), today = fmtDate(now), time = now.getHours()*100+now.getMinutes();
+    const month = agendaDate.slice(0,7), first = month+'-01';
+    const anchor = monthView ? first : agendaDate;
+    const start = addDays(anchor,1-ttWeekday(anchor));
+    const monthEnd = new Date(+first.slice(0,4),+first.slice(5,7),0).getDate();
+    const days = scheduleDays(start,monthView ? 7*Math.ceil((ttWeekday(first)-1+monthEnd)/7) : 7);
+    const day = days.find(d => d.date === agendaDate) || days[0];
+    const go = (date,slide = 0) => {
+      if (date < '1900-01-01' || date > '2100-12-31') return;
+      const focused = document.activeElement.id;
+      agendaDate = date;
+      renderAgenda(p,slide);
+      if (document.documentElement.classList.contains('keyboard'))
+        (document.getElementById(focused) || p.querySelector('[aria-pressed=true]'))?.focus({preventScroll:true});
+    };
+    function step(dir) {
+      if (!monthView) return go(addDays(agendaDate,dir*7),dir);
+      const target = new Date(+first.slice(0,4),+first.slice(5,7)-1+dir,1);
+      const end = new Date(target.getFullYear(),target.getMonth()+1,0).getDate();
+      target.setDate(Math.min(+agendaDate.slice(-2),end));
+      go(fmtDate(target),dir);
+    }
+    const period = monthView ? '月' : '周';
+    const lines = day.courses.map((c,i) => {
+      const live = c.t !== 'stop' && today===day.date && c.s<=time && time<c.e;
+      const conflict = c.t !== 'stop' && day.courses.some(o=>o!==c && o.t!=='stop' && c.s<o.e && c.e>o.s);
+      return `<button class="agenda-line${live?' live':''}" data-entry="${i}" style="--stripe:${c.c}">
+        <span>${hhmm(c.s)}<small>${hhmm(c.e)}</small></span>
+        <span>${escHtml(c.n)}${c.r ? `<small>${escHtml(c.r)}</small>` : ''}
+        ${live || conflict ? `<span class="event-flags">${live ? '<em>进行中</em>' : ''}${conflict?'<em class="conflict">时间重叠</em>':''}</span>` : ''}</span>
+        <i class="chev"></i></button>`;
+    }).join('');
+    p.innerHTML = `<div class="agenda-layout"><section class="week-strip">
+      <div class="week-heading">
+        <button id="agPrev" aria-label="上一${period}">${TT_CHEV_L}</button>
+        <button id="agExpand" aria-expanded="${monthView}" aria-label="${monthView?'收起月历':'展开月历'}">
+          ${+agendaDate.slice(0,4)} 年 ${+agendaDate.slice(5,7)} 月 ${I.down}</button>
+        <button id="agNext" aria-label="下一${period}">${TT_CHEV_R}</button>
+        <button id="agToday" class="text-link">今天</button>
+      </div>
+      <div class="day-list${monthView?' month':''}">
+        ${days.slice(0,7).map(d=>`<span>${d.wk.slice(1)}</span>`).join('')}
+        ${days.map(d => `<button data-date="${d.date}" aria-label="${d.date} ${d.wk} ${d.courses.length}项"
+          class="${d.date===today?'today':''} ${monthView && !d.date.startsWith(month)?'other':''}" aria-pressed="${d.date === agendaDate}">
+          <strong>${+d.date.slice(-2)}</strong>${d.courses.length ? '<i></i>' : ''}</button>`).join('')}
+      </div>
+    </section>
+    <section class="day-detail">
+      <div class="section-head">
+        <h2><label class="date-jump">${+day.date.slice(5,7)} 月 ${+day.date.slice(-2)} 日 ${I.calendar}
+          <input type="date" aria-label="选择日期" id="agDate" value="${day.date}" min="1900-01-01" max="2100-12-31"></label>　${day.wk}${day.week ? ' · ' + day.week : ''}</h2>
+        <small>${escHtml(day.holiday?.label || '')}</small>
+      </div>
+      ${lines ? `<div class="group">${lines}</div>` : `<div class="empty-hint">${I.calendar}<br>暂无安排</div>`}
+    </section></div>`;
+    p.querySelector('#agPrev').onclick = () => step(-1);
+    p.querySelector('#agNext').onclick = () => step(1);
+    p.querySelector('#agDate').onchange = e=>{ if (e.target.value && e.target.validity.valid) go(e.target.value); };
+    p.querySelector('#agExpand').onclick = () => { monthView = !monthView; go(agendaDate); };
+    p.querySelector('#agToday').onclick = () => go(today,Math.sign(today.localeCompare(agendaDate)));
+    p.querySelectorAll('[data-date]').forEach(el => el.onclick = () => go(el.dataset.date));
+    const strip = p.querySelector('.day-list');
+    let origin;
+    strip.onpointerdown = e => { if (e.isPrimary) origin = [e.clientX,e.clientY]; };
+    strip.onpointercancel = () => { origin = null; };
+    strip.onpointerup = e => {
+      if (!origin || !e.isPrimary) return;
+      const dx = e.clientX-origin[0], dy = e.clientY-origin[1];
+      origin = null;
+      if (Math.abs(dx)>Math.max(42,Math.abs(dy)*1.5)) step(dx<0?1:-1);
+    };
+    if (dir && !reducedMotion.matches && strip.animate) strip.animate(
+      [{transform:`translateX(${dir*34}px)`,opacity:.5},{transform:'none',opacity:1}],
+      {duration:190,easing:'cubic-bezier(.22,1,.36,1)'});
+    p.querySelectorAll('[data-entry]').forEach(el => el.onclick = () => {
+      const c = day.courses[+el.dataset.entry];
+      if (c.t === 'event') return editEvent({},ttNotes().events.find(e => e.id === c.id));
+      const sheet = openSheet(`<div class="sheet-title">${escHtml(c.n)}</div>
+        <div class="sheet-sub">${day.date} · ${hhmm(c.s)} – ${hhmm(c.e)}</div>
+        ${c.r ? `<button class="copy-place" id="copyRoom">${I.pin} ${escHtml(c.r)} ${I.copy}</button>` : ''}
+        <div class="event-actions" style="margin-bottom:10px">
+          <button id="agFocus">${I.focus} 专注</button>
+          <button id="agToTask">${I.tick} 加为待办</button>
+        </div>
+        <button class="btn ghost" id="agClose">关闭</button>`);
+      sheet.querySelector('#agClose').onclick = closeSheet;
+      const copy = sheet.querySelector('#copyRoom');
+      if (copy) copy.onclick = () => copyText(c.r);
+      sheet.querySelector('#agFocus').onclick = () => {
+        CampusTools.focus.setTag(c.n.replace(/（.*）$/, ''));
+        closeSheet();
+        switchTab('focus');
+      };
+      sheet.querySelector('#agToTask').onclick = () => {
+        const list = readTasks();
+        list.unshift({ text: c.n + (c.r ? ' · ' + c.r : ''), done: false });
+        try { localStorage.setItem('campus.tasks.v1', JSON.stringify(list)); toast('已加入待办'); closeSheet(); }
+        catch { toast('保存失败', false); }
+      };
+    });
+  }
+  function editEvent(preset, existing) {
+    const now = new Date();
+    const start = preset.date === fmtDate(now) && now.getHours()>=9 ?
+      Math.min(2300,ttAddMin(now.getHours()*100,Math.ceil((now.getMinutes()+1)/15)*15)) : 900;
+    openEventEditor({start,end:Math.min(2359,ttAddMin(start,60)),...preset},existing,() => {
+      if (currentTab === 'home') renderHome($('#page-home'),{auto:false});
+      else if (currentTab === 'agenda') render('agenda');
+      ttWidgetPush();
+    });
+  }
+
+
+  /* 跨天自动跟随（页内「今天/本周」随日期翻转，不依赖网络刷新）：全局一份 */
+  let ttRolloverTimer = null;
+  function ttRolloverStop() {
+    clearInterval(ttRolloverTimer); ttRolloverTimer = null;
+    if (window.__ttMouseUp) {
+      window.removeEventListener('mouseup',window.__ttMouseUp);
+      window.__ttMouseUp = null;
+    }
+    if (window.__ttDayVis) {
+      document.removeEventListener('visibilitychange', window.__ttDayVis);
+      window.__ttDayVis = null;
+    }
+  }
+
+  async function renderTimetable(p) {
+    ttRolloverStop();   // 重新进入先停掉上一份监听，避免旧闭包盖掉新界面
+    const rowHeight = st().settings.density==='compact' ? 70 : 84;
+    const generation = p.generation = (p.generation || 0) + 1;
+    const active = () => currentTab === 'timetable' && p.generation === generation;
+    const state = { semId: null, week: null, weekPinned: false, semPinned: false,
+                    table: null, meta: null, refreshing: false, refreshFailed: false,
+                    exams: WebVpn.E5.cachedExams(), examsLoading: false, weekExamCount: 0 };
+
+    p.innerHTML = `<div class="empty-hint" style="padding:30px 0 10px">正在获取课表…</div>`;
+    try {
+      state.meta = await WebVpn.E5.meta();
+      if (!state.meta?.semesters?.length) throw new Error('暂无学期数据');
+    } catch (e) {
+      if (!active()) return;
+      p.innerHTML = `<div class="empty-hint">${I.warn}<br>${escHtml(e.message || '课表获取失败')}</div>
+        <button class="btn ghost" style="margin-top:10px" id="ttRetryTop">重试</button>`;
+      p.querySelector('#ttRetryTop').onclick = () => renderTimetable(p);
+      return;
+    }
+
+    if (!active()) return;
+    /* 默认学期 = 今天所在的学期，否则最后一个 */
+    const today = fmtDate(new Date());
+    const hit = state.meta.semesters.find(s => s.startDate <= today && s.endDate >= today);
+    state.semId = (hit || state.meta.semesters[0]).id;
+    loadExams();
+    await loadAndDraw(true);
+    if (!active()) return;
+
+    /* 跨天自动跟随：日期一变就重算「今天/本周」并重绘，全程本地计算——
+     * 挂机跨周、Android 后台切回（visibilitychange 补上被节流的定时器）都自动
+     * 翻到新一周，不再需要手动刷新课表；手动翻过周（weekPinned）不打扰 */
+    let lastDay = fmtDate(new Date());
+    const dayTick = () => {
+      const d = fmtDate(new Date());
+      if (d === lastDay) return clockLine();
+      lastDay = d;
+      if (currentTab !== 'timetable' || !state.table) return;
+      const sem = state.meta.semesters.find(s => s.id === state.semId);
+      if (!sem) return;
+      const w = ttNowWeek(state.table, sem);
+      if (!state.weekPinned && state.table.weeks.includes(w)) state.week = w;
+      draw();
+    };
+    ttRolloverTimer = setInterval(dayTick, 30000);
+    window.__ttDayVis = () => { if (!document.hidden) dayTick(); };
+    document.addEventListener('visibilitychange', window.__ttDayVis);
+
+    /* 考试安排后台拉取（quiet：会话失效不弹窗，叠加层静默缺省）；
+     * 有缓存时也照样刷新一次，与课表"每次进入都校准"保持一致 */
+    function loadExams() {
+      if (state.examsLoading) return;
+      state.examsLoading = true;
+      WebVpn.E5.exams({ quiet: true })
+        .then(list => { state.exams = list; if (active() && state.table) draw(); })
+        .catch(() => { /* 考试叠加层缺省即可 */ })
+        .finally(() => { state.examsLoading = false; });
+    }
+
+    function pickDefaultWeek() {
+      const t = state.table;
+      const sem = state.meta.semesters.find(s => s.id === state.semId);
+      state.week = sem ? ttNowWeek(t, sem)
+        : (t.weeks.length ? t.weeks[t.weeks.length - 1] : 1);
+    }
+
+    /* 缓存优先：本地有则秒出，网络只在后台刷新；无缓存则等一次在线拉取 */
+    async function loadAndDraw(pickWeek) {
+      /* 节假日在线校准（TTL 7 天，静默失败）：拿到新数据后重绘并复查调休提醒 */
+      const sem0 = state.meta.semesters.find(s => s.id === state.semId);
+      if (sem0) {
+        const yrs = [...new Set([sem0.startDate.slice(0, 4), sem0.endDate.slice(0, 4),
+          String(new Date().getFullYear())])];
+        ttHolidaySync(yrs).then(got => {
+          if (got && active() && state.table) draw();
+        });
+      }
+      const semId = state.semId;
+      state.refreshing = false;
+      const cached = WebVpn.E5.cachedTable(semId);
+      if (cached) {
+        state.table = cached;
+        state.refreshFailed = false;
+        if (pickWeek) pickDefaultWeek();
+        draw();
+        refresh(true);
+        return;
+      }
+      try {
+        const loaded = await WebVpn.E5.courseTable(semId, { fresh: true });
+        if (!active() || state.semId !== semId) return;
+        state.table = loaded;
+        if (pickWeek) pickDefaultWeek();
+        state.refreshFailed = false;
+        draw();
+        refreshMetaQuietly();
+      } catch (e) {
+        if (!active() || state.semId !== semId) return;
+        const el = p.querySelector('#ttBody') || p;
+        el.innerHTML = `<div class="empty-hint">${I.warn}<br>${escHtml(e.message || '课表获取失败')}</div>
+          <button class="btn ghost" style="margin-top:10px" id="ttRetry0">重试</button>`;
+        const rb = p.querySelector('#ttRetry0');
+        if (rb) rb.onclick = () => loadAndDraw(pickWeek);
+      }
+    }
+
+    /* 每次进入页面都后台刷新（quiet：会话失效不弹登录窗，页内提示即可）；
+     * 失败且有缓存时给出可重试提示条，点重试才走交互式登录 */
+    async function refresh(quiet) {
+      if (state.refreshing) return;
+      const semId = state.semId;
+      state.refreshing = true; state.refreshFailed = false;
+      drawFooter();
+      try {
+        const t = await WebVpn.E5.courseTable(semId, { fresh: true, quiet: !!quiet });
+        if (!active() || state.semId !== semId) return;
+        state.refreshing = false;
+        if (currentTab !== 'timetable') return;
+        state.table = t;
+        if (!state.weekPinned) pickDefaultWeek();
+        draw();
+        refreshMetaQuietly();
+      } catch (e) {
+        if (!active() || state.semId !== semId) return;
+        state.refreshing = false; state.refreshFailed = true;
+        if (currentTab === 'timetable') {
+          drawFooter();
+          if (!quiet) toast(e.message || '更新失败', false);
+        }
+      }
+    }
+
+    /* 学期表后台校准：学校开出新学期时自动切换（用户手动选过学期则不动） */
+    function refreshMetaQuietly() {
+      WebVpn.E5.meta(true, true).then(m => {
+        if (!active() || state.semPinned || !m || !Array.isArray(m.semesters) || !m.semesters.length) return;
+        state.meta = m;
+        const t2 = fmtDate(new Date());
+        const hit2 = m.semesters.find(s => s.startDate <= t2 && s.endDate >= t2) || m.semesters[0];
+        if (hit2 && hit2.id !== state.semId) { state.semId = hit2.id; loadAndDraw(true); return; }
+        if (currentTab === 'timetable') draw();
+      }).catch(() => { /* 元信息刷新失败不影响课表展示 */ });
+    }
+
+    function lessonName(lid) {
+      const l = (state.table.lessonMap || {})[lid];
+      return l ? (l.courseName || l.nameZh || l.name || ('课程' + lid)) : ('课程' + lid);
+    }
+
+    /* 本周考试叠加：日期落在本周的考试按真实起止时间比例定位到节次网格——
+     * 节次区间内线性插值，节次间隙跨接，不吸附整格（19:00 开考但没有节次
+     * 从 19:00 开始时，块从间隙里的 19:00 处起、高度=实际时长） */
+    function rowPos(units, t) {
+      const mins = v => Math.floor(v / 100) * 60 + v % 100;   // hhmm 数字非线性，先换算分钟
+      const tm = mins(t);
+      if (tm <= mins(units[0].startTime)) return 0;
+      for (let i = 0; i < units.length; i++) {
+        const us = mins(units[i].startTime), ue = mins(units[i].endTime);
+        if (tm <= ue) {
+          if (tm <= us) {
+            const prevEnd = i > 0 ? mins(units[i - 1].endTime) : us;
+            return prevEnd >= us ? i : i - 1 + (tm - prevEnd) / (us - prevEnd);
+          }
+          return ue > us ? i + (tm - us) / (ue - us) : i;
+        }
+      }
+      return units.length;   // 晚于末节结束
+    }
+
+    function clockLine() {
+      const line = p.querySelector('.tt-grid:not(.out) .tt-clock');
+      const units = state.units;
+      if (!line || !units?.length) return;
+      const now = new Date(), time = now.getHours()*100+now.getMinutes();
+      line.hidden = time<units[0].startTime || time>units[units.length-1].endTime;
+      if (!line.hidden) line.style.top = rowPos(units,time)*rowHeight+'px';
+    }
+
+    function weekExams(units, dates) {
+      if (!state.exams || !units.length) return [];
+      const inWeek = new Set(dates);
+      return state.exams.map(ex => {
+        const tm = ttParseExamTime(ex.time);
+        if (!tm || !inWeek.has(tm.date)) return null;
+        const p1 = Math.min(rowPos(units, tm.start), units.length - 0.4);   // 钳制在网格内
+        let p2 = Math.max(rowPos(units, tm.end), p1 + 22 / rowHeight);             // 最小可见高度 22px
+        p2 = Math.min(p2, units.length);
+        if (p2 <= p1) return null;
+        /* +2/-2：与白格可见顶端对齐（格子有 2px 上边缝），底端与格子齐平 */
+        return { ex, tm, top: p1 * rowHeight + 2, h: (p2 - p1) * rowHeight - 2 };
+      }).filter(Boolean);
+    }
+
+    /* 自定义日程叠加：与考试同款比例定位 */
+    function weekEvents(units, dates) {
+      if (!units.length) return [];
+      const inWeek = new Set(dates);
+      return ttNotes().events.filter(ev => inWeek.has(ev.date)).map(ev => {
+        const tm = { date: ev.date, start: +ev.start, end: +ev.end, weekday: ttWeekday(ev.date) };
+        const p1 = Math.min(rowPos(units, tm.start), units.length - 0.4);
+        let p2 = Math.max(rowPos(units, tm.end), p1 + 22 / rowHeight);
+        p2 = Math.min(p2, units.length);
+        if (p2 <= p1) return null;
+        return { ev, tm, top: p1 * rowHeight + 2, h: (p2 - p1) * rowHeight - 2 };
+      }).filter(Boolean);
+    }
+
+    function draw() {
+      if (!active()) return;
+      const sem = state.meta.semesters.find(s => s.id === state.semId);
+      const t = state.table;
+      const nowW = ttNowWeek(t, sem);   // 「本周」按当前日期推算，跨天自动跟上
+      /* 7 个日视图（列）：休息/上课日/停课/挪课都在 ttAdjust 内统一裁决 */
+      const dates = ttWeekDates(sem.startDate, state.week);
+      const dayViews = dates.map(d => ttAdjust(t, sem.startDate, d));
+      const weekCourseCnt = dayViews.reduce((n, dv) => n + dv.courses.length, 0);
+      /* 节次行：优先学校 timetable-layout；无则由数据推导（每节 45 分钟） */
+      let units = (t.units || []).slice().sort((a, b) => a.indexNo - b.indexNo);
+      if (!units.length) {
+        const starts = [...new Set(dayViews.flatMap(dv =>
+          dv.courses.concat(dv.stops).map(b=>b.startTime).concat(dv.movedIn.map(m=>+m.newStart))))].sort((a,b)=>a-b);
+        if (!starts.length) {
+          for (const day of scheduleDays(dates[0],7))
+            for (const c of day.courses) if (!starts.includes(c.s)) starts.push(c.s);
+          starts.sort((a,b)=>a-b);
+        }
+        units = starts.map((s, i) => ({ indexNo: i + 1, startTime: s, endTime: ttAddMin(s, 45) }));
+      }
+      units.forEach(u => { if (u.endTime == null) u.endTime = ttAddMin(u.startTime, 45); });
+      state.units = units;   // 挪课编辑器/详情弹层复用同一节次表
+      const todayStr = fmtDate(new Date());
+      const colorMap = ttAssignColors(t);
+
+      /* 列定位不再用 sc.weekday（学校通知列显示的是"按周几"的课）：col = 日期列序 */
+      const blocksOut = [];
+      dayViews.forEach((dv, di) => {
+        const col = di + 1;
+        dv.courses.forEach(sc => {
+          const si = units.findIndex(u => u.startTime === sc.startTime);
+          if (si < 0) return;
+          const ei = units.findIndex(u => u.endTime === sc.endTime);
+          const span = ei >= si ? ei - si + 1 : 1;
+          const ci = colorMap[sc.lessonId];
+          const [c1, c2] = TT_COLORS[ci != null ? ci : Math.abs(sc.lessonId || 0) % TT_COLORS.length];
+          blocksOut.push({ sc, col, si, span, c1, c2 });
+        });
+        /* 停课一次：原位灰显（删除线），点击详情可恢复教务安排 */
+        dv.stops.forEach(sc => {
+          const si = units.findIndex(u => u.startTime === sc.startTime);
+          if (si < 0) return;
+          const ei = units.findIndex(u => u.endTime === sc.endTime);
+          blocksOut.push({ sc, col, si, span: ei >= si ? ei - si + 1 : 1, stopped: true });
+        });
+        /* 本次挪入：虚线框 + 「调」角标；合成 sc 供详情/注释沿用 */
+        dv.movedIn.forEach(m => {
+          const si = units.findIndex(u => u.startTime === +m.newStart);
+          if (si < 0) return;
+          const ei = units.findIndex(u => u.endTime === +m.newEnd);
+          const ci = colorMap[m.lessonId];
+          const [c1, c2] = TT_COLORS[ci != null ? ci : Math.abs(m.lessonId || 0) % TT_COLORS.length];
+          const sc = { lessonId: m.lessonId, weekday: col, startTime: +m.newStart, endTime: +m.newEnd,
+            date: m.date, weekIndex: m.weekIndex, roomName: m.room || '', __move: m };
+          blocksOut.push({ sc, col, si, span: ei >= si ? ei - si + 1 : 1, c1, c2, moved: true });
+        });
+      });
+      state.dropped = weekCourseCnt - blocksOut.filter(b => !b.stopped && !b.moved).length;
+      const examsOut = weekExams(units, dates);
+      state.weekExamCount = examsOut.length;
+      const eventsOut = weekEvents(units, dates);
+      state.weekSchedCount = eventsOut.length;
+      /* 课程块注释：单次注释优先，其次课程通用注释；块内直接展示在教室下方 */
+      const nd = ttNotes();
+      const courseNote = sc =>
+        nd.once[`${sc.date}|${sc.lessonId}`] || nd.lesson[sc.lessonId] || '';
+      const examNote = x => nd.exam[`${x.tm.date}|${x.tm.start}-${x.tm.end}`] || '';
+
+      /* 假期列（与「休」状态字同条件：休息且无学校通知）：整列染色 + 连续列合并
+       * 成一条区间名条——连续假期在视觉上就是一整块色区，一条名字管整段连休 */
+      const holCols = dayViews.map(dv => !!(dv.rest && !dv.notice));
+      const holRuns = [];
+      holCols.forEach((on, i) => {
+        if (!on) return;
+        const run = holRuns[holRuns.length - 1];
+        if (run && run.end === i - 1) run.end = i;
+        else holRuns.push({ start: i, end: i });
+      });
+      holRuns.forEach(r => {
+        const names = [];
+        for (let i = r.start; i <= r.end; i++)
+          if (!names.includes(dayViews[i].rest.name)) names.push(dayViews[i].rest.name);
+        r.label = names.join('·');
+      });
+
+      p.innerHTML = `
+        <button class="tt-semester" id="ttSemBtn">${escHtml(sem.nameZh || sem.nameEn)} ${I.down}</button>
+        <div class="tt-bar">
+          <button class="tt-nav" id="ttPrev" ${state.week===t.weeks[0]?"disabled":""} aria-label="上一周">${TT_CHEV_L}</button>
+          <button class="tt-weekbtn" id="ttWeekBtn">第 ${state.week} 周${state.week === nowW ? ' · 本周' : ''}</button>
+          <button class="tt-nav" id="ttNext" ${state.week===t.weeks[t.weeks.length-1]?"disabled":""} aria-label="下一周">${TT_CHEV_R}</button>
+          ${state.week !== nowW && t.weeks.includes(nowW) ? '<button id="ttToday">本周</button>' : ''}
+        </div>
+        <div class="tt-wrap">
+          <div class="tt-grid" style="grid-template-rows:44px ${units.length?`repeat(${units.length},${rowHeight}px)`:''}">
+            <div class="tt-corner"></div>
+            ${dates.map((d, i) => {
+              const dv = dayViews[i];
+              /* 状态字四选一：无（普通上课日）/ 休（休息且无通知，红）/ 班（官方补班
+               * 且无通知，灰）/ 蓝字周几（学校通知且 ≠ 自然星期）。解释性文字进 sheet */
+              let st = '', stc = '';
+              if (dv.school.source === 'school') {
+                if (dv.school.asWeekday !== i + 1) { st = WEEKDAY_CN[dv.school.asWeekday].slice(1); stc = 'wd'; }
+              } else if (dv.rest) { st = '休'; stc = 'rest'; }
+              else if (dv.school.source === 'official-workday') { st = '班'; stc = 'work'; }
+              return `
+              <div class="tt-day ${d === todayStr ? 'today' : ''}${holCols[i] ? ' hol' : ''}" data-date="${d}">
+                ${st ? `<i class="tt-st ${stc}">${st}</i>` : ''}
+                <span>${WEEKDAY_CN[i + 1]}</span>
+                <small>${+d.slice(5, 7)}/${+d.slice(8)}</small>
+              </div>`;
+            }).join('')}
+            ${units.map((u, i) => `
+              <div class="tt-time" style="grid-row:${i + 2}"><span>${i + 1}</span><small>${hhmm(u.startTime)}</small><small>${hhmm(u.endTime)}</small></div>
+              ${[1, 2, 3, 4, 5, 6, 7].map(d2 => `<div class="tt-slot${holCols[d2 - 1] ? ' hol' : ''}" data-date="${dates[d2 - 1]}" data-start="${u.startTime}" data-end="${u.endTime}" aria-label="${dates[d2-1]} ${hhmm(u.startTime)} 新建日程" style="grid-column:${d2 + 1};grid-row:${i + 2}"></div>`).join('')}`).join('')}
+            ${blocksOut.map(b => b.stopped ? `
+              <button class="tt-block tt-stop" style="grid-column:${b.col + 1};grid-row:${b.si + 2}/span ${b.span}">
+                <b>${escHtml(lessonName(b.sc.lessonId))}</b>
+                <span>停课一次</span>
+              </button>` : `
+              <button class="tt-block${b.moved ? ' tt-moved' : ''}" style="grid-column:${b.col + 1};grid-row:${b.si + 2}/span ${b.span};background:${b.c2};border-color:${b.moved ? b.c1 + 'aa' : b.c1 + '33'}">
+                ${b.moved ? '<i class="tt-mv">调</i>' : ''}
+                <b style="color:${b.c1}">${escHtml(lessonName(b.sc.lessonId))}</b>
+                <span>${escHtml((b.sc.room && b.sc.room.nameZh) || b.sc.roomName || '')}${b.moved ? ' · 调入' : ''}</span>
+                ${courseNote(b.sc) ? `<span>${escHtml(courseNote(b.sc))}</span>` : ''}
+              </button>`).join('')}
+            <div class="tt-overlay">
+              ${dates.includes(todayStr) && units.length ? `<i class="tt-clock" hidden
+                style="left:calc((100% + 2px) / 7 * ${dates.indexOf(todayStr)})"></i>` : ''}
+              ${holRuns.map(r => {
+                const n = r.end - r.start + 1;
+                return `<div class="tt-holband" style="left:calc((100% - 12px) / 7 * ${r.start} + ${2 * r.start}px);width:calc((100% - 12px) / 7 * ${n} + ${2 * (n - 1)}px)">${escHtml(r.label)}</div>`;
+              }).join('')}
+              ${examsOut.map(x => `
+                <button class="tt-block tt-exam" style="left:calc((100% - 12px) / 7 * ${x.tm.weekday - 1} + ${2 * (x.tm.weekday - 1)}px);width:calc((100% - 12px) / 7);top:${x.top}px;height:${x.h}px">
+                  <b>${escHtml(x.ex.name)}</b>
+                  <span>考试·${escHtml(x.ex.room || '')}${examNote(x) ? '·' + escHtml(examNote(x)) : ''}</span>
+                </button>`).join('')}
+              ${eventsOut.map(x => `
+                <button class="tt-block tt-event" style="left:calc((100% - 12px) / 7 * ${x.tm.weekday - 1} + ${2 * (x.tm.weekday - 1)}px);width:calc((100% - 12px) / 7);top:${x.top}px;height:${x.h}px">
+                  <b>${escHtml(x.ev.title)}</b>
+                  <span>${x.ev.note ? escHtml(x.ev.note) : '日程'}</span>
+                </button>`).join('')}
+            </div>
+          </div>
+        </div>
+        <div id="ttFoot"></div>
+        <div id="ttBody"></div>`;
+
+      drawFooter();
+      const body = p.querySelector('#ttBody');
+      const weekAllCnt = dayViews.reduce((n, dv) =>
+        n + dv.courses.length + dv.stops.length + dv.movedIn.length, 0);
+      if (!weekAllCnt) {
+        body.insertAdjacentHTML('afterbegin',
+          `<div class="empty-hint" style="padding:18px 0 6px">${(examsOut.length || eventsOut.length) ? '本周无课程，仅有考试/日程安排' : '本周无课程'}</div>`);
+      }
+
+      const shiftWeek = dir => {
+        const i = t.weeks.indexOf(state.week);
+        if (i < 0) return false;
+        const j = i + dir;
+        if (j < 0 || j >= t.weeks.length) return false;   // 学期首尾周停住，不跨学期
+        state.week = t.weeks[j]; state.weekPinned = true; drawSliding(dir);
+        return true;
+      };
+      const todayButton = p.querySelector('#ttToday');
+      if (todayButton) todayButton.onclick = () => {
+        const dir = nowW > state.week ? 1 : -1;
+        state.week = nowW; state.weekPinned = false; drawSliding(dir);
+      };
+      p.querySelector('#ttPrev').onclick = () => shiftWeek(-1);
+      p.querySelector('#ttNext').onclick = () => shiftWeek(1);
+      p.querySelector('#ttWeekBtn').onclick = () => {
+        const from = t.weeks.indexOf(state.week);
+        portalPicker('选择周次',
+          t.weeks.map(w => ({ name: `第 ${w} 周${w === nowW ? '（本周）' : ''}`, w })),
+          it => {
+            const to = t.weeks.indexOf(it.w);
+            state.week = it.w; state.weekPinned = true;
+            drawSliding(to >= from ? 1 : -1);
+          });
+      };
+      p.querySelector('#ttSemBtn').onclick = () => {
+        portalPicker('选择学期',
+          state.meta.semesters.map(s => ({ name: s.nameZh || s.nameEn, id: s.id })),
+          it => { state.semId = it.id; state.semPinned = true; state.weekPinned = false; loadAndDraw(true); });
+      };
+      const grid = p.querySelector('.tt-grid');
+      /* 点列头（日期）= 「这一天」sheet：休息日与学校通知分开写，不直接改状态 */
+      p.querySelectorAll('.tt-day').forEach(el => el.onclick = () => {
+        if (grid.dataset.swiped) return;
+        showDaySheet(el.dataset.date);
+      });
+      grid.querySelectorAll('.tt-block:not(.tt-exam):not(.tt-event)').forEach((el,idx) => el.onclick = () => {
+        if (grid.dataset.swiped) return;   // 滑动翻周后的松手点击不弹详情
+        showBlockSheet(blocksOut[idx]);
+      });
+      grid.querySelectorAll('.tt-exam').forEach((el,idx) => el.onclick = () => {
+        if (grid.dataset.swiped) return;
+        showExamSheet(examsOut[idx]);
+      });
+      grid.querySelectorAll('.tt-event').forEach((el,idx) => el.onclick = () => {
+        if (grid.dataset.swiped) return;
+        openEventEditor(null, eventsOut[idx].ev, draw);
+      });
+      /* 点击空白格 = 在该日期/时段新建日程 */
+      p.querySelectorAll('.tt-slot').forEach(el => el.onclick = () => {
+        if (grid.dataset.swiped) return;
+        openEventEditor({ date: el.dataset.date, start: +el.dataset.start, end: +el.dataset.end }, null, draw);
+      });
+      clockLine();
+      bindSwipe(shiftWeek);
+      /* 课表/考试/日程数据变化都会重绘：顺带把最新快照推给桌面小组件（去抖合并） */
+      ttWidgetPush();
+    }
+
+    /* 左右滑动翻周：dx 超阈值且近乎水平才触发；窄屏课表横向可滚时，
+     * 滚动未到边缘优先滚动；学期首尾周停住（不跨学期） */
+    function bindSwipe(shiftWeek) {
+      const grid = p.querySelector('.tt-grid');
+      const wrap = p.querySelector('.tt-wrap');
+      if (!grid || !wrap) return;
+      const TH = 50;
+      let sx = 0, sy = 0, down = false, moved = false;
+      const atEdge = dx => {
+        if (wrap.scrollWidth <= wrap.clientWidth) return true;   // 无横向滚动条
+        return dx < 0 ? wrap.scrollLeft + wrap.clientWidth >= wrap.scrollWidth - 2
+                      : wrap.scrollLeft <= 2;
+      };
+      const trySwipe = (dx, dy) => {
+        if (!down || moved || Math.abs(dx) < TH || Math.abs(dy) > 45 || !atEdge(dx)) return;
+        moved = true;
+        grid.dataset.swiped = '1';
+        setTimeout(() => { delete grid.dataset.swiped; }, 50);
+        shiftWeek(dx < 0 ? 1 : -1);
+      };
+      grid.addEventListener('touchstart', e => {
+        const t0 = e.touches[0]; sx = t0.clientX; sy = t0.clientY; down = true; moved = false;
+      }, { passive: true });
+      grid.addEventListener('touchend', e => {
+        const t0 = e.changedTouches[0];
+        trySwipe(t0.clientX - sx, t0.clientY - sy); down = false;
+      }, { passive: true });
+      /* PC：鼠标拖拽（mouseup 挂 window 以覆盖拖出网格的松手；重复绘制只留一份） */
+      grid.addEventListener('mousedown', e => { sx = e.clientX; sy = e.clientY; down = true; moved = false; });
+      if (window.__ttMouseUp) window.removeEventListener('mouseup', window.__ttMouseUp);
+      window.__ttMouseUp = e => {
+        if (!down) return;
+        trySwipe(e.clientX - sx, e.clientY - sy); down = false;
+      };
+      window.addEventListener('mouseup', window.__ttMouseUp);
+    }
+
+    /* 切周滑动动画：重绘前抓下旧网格节点，重绘后作为绝对定位层与新网格一起平移
+     * （dir=1 下一周：新页从右侧滑入、旧页向左滑出；dir=-1 反向） */
+    function drawSliding(dir) {
+      const wrapOld = p.querySelector('.tt-wrap');
+      const oldGrid = wrapOld?.querySelector('.tt-grid:not(.out)');
+      draw();
+      const wrap = p.querySelector('.tt-wrap');
+      if (reducedMotion.matches) return;
+      const fresh = wrap && wrap.firstElementChild;
+      if (!wrap || !oldGrid || !fresh || !oldGrid.classList.contains('tt-grid')) return;
+      oldGrid.inert = true;
+      oldGrid.classList.add('tt-slide', 'out');
+      oldGrid.style.setProperty('--dx', dir > 0 ? '-100%' : '100%');
+      wrap.insertBefore(oldGrid, fresh);
+      fresh.classList.add('tt-slide', 'in');
+      fresh.style.setProperty('--dx', dir > 0 ? '100%' : '-100%');
+      setTimeout(() => {
+        if (oldGrid.parentNode) oldGrid.remove();
+        fresh.classList.remove('tt-slide', 'in');
+        fresh.style.removeProperty('--dx');
+      }, 340);
+    }
+
+    /* 底部状态行：缓存更新时间 / 后台刷新中 / 更新失败可重试 / 本地调整待核对 */
+    function drawFooter() {
+      const el = p.querySelector('#ttFoot');
+      if (!el) return;
+      const t = state.table;
+      const upd = t && t._ts ? fmtTs(t._ts) : null;
+      const sem = state.meta.semesters.find(s => s.id === state.semId);
+      const health = sem && t ? ttAdjustHealth(t, sem.startDate) : { synced: [], stale: [] };
+      const adjCnt = health.synced.length + health.stale.length;
+      el.innerHTML = `
+        ${state.refreshFailed ? `<div class="tt-hint">本地课表${upd ? ' · ' + escHtml(upd) : ''} · <a href="javascript:void 0" id="ttRetry">重试同步</a></div>` : ''}
+        ${adjCnt ? `<div class="tt-hint">教务课表已更新：${adjCnt} 条本地调整待核对 · <a href="javascript:void 0" id="ttAdjReview">去处理</a></div>` : ''}
+        <p style="text-align:center;font-size:0.71875rem;color:var(--ios-label3);margin:8px 0 4px">
+          共 ${t.weeks.length} 教学周${state.weekExamCount ? ` · 本周 ${state.weekExamCount} 场考试` : ''}${state.weekSchedCount ? ` · ${state.weekSchedCount} 个日程` : ''}${state.dropped ? ` · ${state.dropped} 条非常规时间段课程未上图` : ''}${state.refreshing ? ' · 正在更新…' : (!state.refreshFailed && upd ? ' · 更新于 ' + escHtml(upd) : '')}
+        </p>`;
+      const rb = p.querySelector('#ttRetry');
+      if (rb) rb.onclick = () => refresh(false);   // 重试 = 交互式（允许弹登录/验证码）
+      const ab = p.querySelector('#ttAdjReview');
+      if (ab) ab.onclick = () => openAdjustReview();
+    }
+
+    function showBlockSheet(b) {
+      const sc = b.sc;
+      const mv = sc.__move;   // 挪入块：携带本地 move 记录
+      const sem = state.meta.semesters.find(s => s.id === state.semId);
+      const les = (state.table.lessonMap || {})[sc.lessonId] || {};
+      const units = state.units || [];
+      const u1 = units.find(u => u.startTime === sc.startTime);
+      const u2 = units.find(u => u.endTime === sc.endTime);
+      const time = `${u1 ? u1.startTimeText : hhmm(sc.startTime)} ~ ${u2 ? u2.endTimeText : hhmm(sc.endTime)}`;
+      const teachers = [sc.personName, ...((les.teacherAssignmentList || []).map(t2 => t2.name))]
+        .filter((v, i, a) => v && a.indexOf(v) === i).join('、');
+      const nd = ttNotes();
+      const onceKey = `${sc.date}|${sc.lessonId}`;
+      const onceText = nd.once[onceKey] || '';
+      const allText = nd.lesson[sc.lessonId] || '';
+      /* 时间/日期行：挪入块显示 教务原时间 → 新时间 */
+      const timeRow = mv
+        ? `${WEEKDAY_CN[mv.weekday]} ${hhmm(mv.startTime)}~${hhmm(mv.endTime)} → ${WEEKDAY_CN[ttWeekday(mv.newDate)]} ${hhmm(mv.newStart)}~${hhmm(mv.newEnd)}`
+        : `${WEEKDAY_CN[sc.weekday]} ${time}（第${b.si + 1}${b.span > 1 ? '-' + (b.si + b.span) : ''}节）`;
+      const dateRow = mv
+        ? `${mv.date || '第' + mv.weekIndex + '周'} → ${mv.newDate}（第 ${ttWeekNo(sem.startDate, mv.newDate)} 周）`
+        : `${sc.date || ''} · 第 ${sc.weekIndex || state.week} 周`;
+      const roomStr = sc.customPlace || (sc.room && sc.room.nameZh) || sc.roomName || '';
+      openSheet(`
+        <div class="sheet-title">${escHtml(les.courseName || lessonName(sc.lessonId))}</div>
+        ${mv || b.stopped ? `<div class="sheet-sub">${mv ? '本地调课' : '停课一次'}</div>` : ''}
+        <div class="info-rows" style="margin-top:4px">
+          ${les.courseTypeName ? `<div class="info-row"><span class="ik">课程类型</span><span class="iv">${escHtml(les.courseTypeName)}</span></div>` : ''}
+          <div class="info-row"><span class="ik">时间</span><span class="iv">${escHtml(timeRow)}</span></div>
+          <div class="info-row"><span class="ik">日期</span><span class="iv">${escHtml(dateRow)}</span></div>
+          ${roomStr ? `<button class="info-row contact-copy" id="nbCopyRoom"><span class="ik">教室</span><span class="iv">${escHtml(roomStr)}</span>${I.copy}</button>`
+            : `<div class="info-row"><span class="ik">教室</span><span class="iv">—</span></div>`}
+          <div class="info-row"><span class="ik">教师</span><span class="iv">${escHtml(teachers || '—')}</span></div>
+          ${!mv && !b.stopped ? `<div class="info-row"><span class="ik">学时</span><span class="iv">${sc.periods != null ? sc.periods : '—'}</span></div>` : ''}
+        </div>
+        <div class="section-title">本次调整</div>
+        <div class="info-rows">
+          ${b.stopped
+            ? `<div class="info-row clickable" id="nbUndoStop"><span class="ik">停课一次</span><span class="iv" style="color:var(--ios-blue)">恢复教务</span></div>`
+            : mv
+              ? `<div class="info-row clickable" id="nbUndoMove"><span class="ik">本地调课</span><span class="iv" style="color:var(--ios-blue)">恢复教务</span></div>`
+              : `<div class="info-row clickable" id="nbStop"><span class="ik">停课一次</span><span class="iv">不上课</span></div>
+                 <div class="info-row clickable" id="nbMove"><span class="ik">调整时间</span><span class="iv">挪到其他时间</span></div>`}
+        </div>
+        <div class="section-title">注释</div>
+        <div class="info-rows">
+          <div class="info-row clickable" id="nbOnce"><span class="ik">本次（${(sc.date || '').slice(5)}）</span><span class="iv">${onceText ? escHtml(onceText) : '添加'}</span></div>
+          <div class="info-row clickable" id="nbAll"><span class="ik">通用（每周）</span><span class="iv">${allText ? escHtml(allText) : '添加'}</span></div>
+        </div>
+        <div class="event-actions" style="margin-top:10px">
+          <button id="nbFocus">${I.focus} 专注这门课</button>
+        </div>
+        <button class="btn ghost" style="margin-top:8px" onclick="document.querySelector('.sheet-mask').click()">关闭</button>`);
+      const sheet = document.querySelector('#sheetRoot .sheet');
+      const copyRoomBtn = sheet.querySelector('#nbCopyRoom');
+      if (copyRoomBtn) copyRoomBtn.onclick = () => copyText(roomStr);
+      sheet.querySelector('#nbFocus').onclick = () => {
+        CampusTools.focus.setTag(les.courseName || lessonName(sc.lessonId));
+        closeSheet();
+        switchTab('focus');
+      };
+      sheet.querySelector('#nbOnce').onclick = () => openNoteEditor(`本次注释 · ${sc.date}`,
+        onceText, v => { const d2 = ttNotes(); if (v) d2.once[onceKey] = v; else delete d2.once[onceKey]; if (!ttNotesSave(d2)) return false; draw(); });
+      sheet.querySelector('#nbAll').onclick = () => openNoteEditor('课程通用注释（每周生效）',
+        allText, v => { const d2 = ttNotes(); if (v) d2.lesson[sc.lessonId] = v; else delete d2.lesson[sc.lessonId]; if (!ttNotesSave(d2)) return false; draw(); });
+      /* 本次调整：停课 / 挪课 / 恢复（教务数据永远只读，全部只动本地叠加层） */
+      const nbStop = sheet.querySelector('#nbStop');
+      if (nbStop) nbStop.onclick = () => {
+        const d2 = ttNotes();
+        const exists = d2.adjust.cancels.some(c => c.lessonId === sc.lessonId && ttSameDay(sc, c));
+        if (!exists) d2.adjust.cancels.push({ date: sc.date || null,
+          weekIndex: sc.weekIndex != null ? +sc.weekIndex : null,
+          weekday: sc.weekday != null ? +sc.weekday : null, lessonId: sc.lessonId });
+        if (!ttNotesSave(d2)) return;
+        closeSheet(); draw();
+        toast('已停课一次（仅本次）');
+      };
+      const nbMove = sheet.querySelector('#nbMove');
+      if (nbMove) nbMove.onclick = () => { closeSheet(); openMoveEditor(b); };
+      const nbUndoStop = sheet.querySelector('#nbUndoStop');
+      if (nbUndoStop) nbUndoStop.onclick = () => {
+        const d2 = ttNotes();
+        d2.adjust.cancels = d2.adjust.cancels.filter(c => !(c.lessonId === sc.lessonId && ttSameDay(sc, c)));
+        if (!ttNotesSave(d2)) return;
+        closeSheet(); draw();
+        toast('已恢复教务安排');
+      };
+      const nbUndoMove = sheet.querySelector('#nbUndoMove');
+      if (nbUndoMove) nbUndoMove.onclick = () => {
+        const d2 = ttNotes();
+        /* 用 mv（原始 move 记录）匹配：合成 sc 的 weekday 是目标列序，与原记录
+         * 的 weekday 不同（周三课挪到周五列 3≠5），拿 sc 匹配会永远 miss */
+        d2.adjust.moves = d2.adjust.moves.filter(m => !(m.lessonId === mv.lessonId
+          && +m.startTime === +mv.startTime && ttSameDay(mv, m)));
+        if (!ttNotesSave(d2)) return;
+        closeSheet(); draw();
+        toast('已恢复教务安排');
+      };
+    }
+
+    /* 挪课编辑器（本次）：日期 + 起始节次 双列 iOS 滚轮，跨节数保持原块；
+     * 目标冲突时首次保存提示、再次点击确认（数据仍允许落盘，现实里就是冲突的） */
+    function openMoveEditor(b) {
+      const sc = b.sc;
+      const sem = state.meta.semesters.find(s => s.id === state.semId);
+      const units = state.units || [];
+      if (!units.length) { toast('暂无节次数据', false); return; }
+      /* 学期内全部日期（目标不限本周；挪到别的周也只影响这一次课） */
+      const dayList = [];
+      for (let dt = new Date(sem.startDate + 'T00:00:00');
+           fmtDate(dt) <= sem.endDate; dt.setDate(dt.getDate() + 1)) {
+        dayList.push(fmtDate(dt));
+      }
+      const dayLabels = dayList.map(d =>
+        `${+d.slice(5, 7)}/${+d.slice(8)} ${WEEKDAY_CN[ttWeekday(d)]}`);
+      const unitLabels = units.map((u, i) => `第${i + 1}节 ${hhmm(u.startTime)}`);
+      /* 默认定位：目标 = 原课日期（本周该列），起节 = 原节 */
+      const defDate = sc.date || addDays(ttWeekDates(sem.startDate, state.week)[0], (sc.weekday || 1) - 1);
+      let dIdx = Math.max(0, dayList.indexOf(defDate));
+      let uIdx = b.si;
+      let armed = false;   // 冲突确认：第一次点保存提示，第二次放行
+      const sheet = openSheet(`
+        <div class="sheet-title">调整时间 · ${escHtml(lessonName(sc.lessonId))}</div>
+        <div class="sheet-sub">教务原时间：${WEEKDAY_CN[sc.weekday]} ${hhmm(sc.startTime)}~${hhmm(sc.endTime)}（第${b.si + 1}${b.span > 1 ? '-' + (b.si + b.span) : ''}节）</div>
+        <div id="mvWheel" style="margin-top:8px"></div>
+        <div class="tt-move-preview" id="mvPrev"></div>
+        <button class="btn primary" id="mvSave" style="margin-top:12px">保存调整</button>
+        <button class="btn ghost" style="margin-top:10px" onclick="document.querySelector('.sheet-mask').click()">取消</button>`);
+      const preview = () => {
+        const d = dayList[dIdx];
+        const u1 = units[uIdx];
+        const u2 = units[Math.min(uIdx + b.span - 1, units.length - 1)];
+        /* 选中日放假或不按自然星期上课时补一句话（滚轮标签里不再拼休/班） */
+        const dv2 = ttAdjust(state.table, sem.startDate, d);
+        let extra = '';
+        if (dv2.notice && dv2.school.asWeekday !== ttWeekday(d))
+          extra = `<br>当天按${WEEKDAY_CN[dv2.school.asWeekday]}课表`;
+        else if (dv2.rest && !dv2.notice)
+          extra = `<br>当天为${escHtml(dv2.rest.name)}放假`;
+        sheet.querySelector('#mvPrev').innerHTML =
+          `挪至 <b>${+d.slice(5, 7)}/${+d.slice(8)} ${WEEKDAY_CN[ttWeekday(d)]}</b> · 第${uIdx + 1}`
+          + (b.span > 1 ? '-' + (Math.min(uIdx + b.span, units.length)) : '')
+          + `节 · ${hhmm(u1.startTime)}~${hhmm(u2.endTime)}（跨 ${b.span} 节）` + extra;
+      };
+      const wheel = ttWheel([{ vals: dayLabels }, { vals: unitLabels }], idx => {
+        dIdx = idx[0]; uIdx = idx[1]; armed = false; preview();
+      });
+      sheet.querySelector('#mvWheel').appendChild(wheel.el);
+      wheel.set([dIdx, uIdx]);
+      preview();
+      sheet.querySelector('#mvSave').onclick = () => {
+        const newDate = dayList[dIdx];
+        const newStart = units[uIdx].startTime;
+        const newEnd = units[Math.min(uIdx + b.span - 1, units.length - 1)].endTime;
+        if (newDate === (sc.date || defDate) && +newStart === +sc.startTime) {
+          toast('目标时间与原时间相同', false); return;
+        }
+        if (!armed) {
+          const dv = ttAdjust(state.table, sem.startDate, newDate);
+          const clash = dv.courses.concat(dv.stops, dv.movedIn.map(m => ({ startTime: m.newStart, endTime: m.newEnd })))
+            .filter(x => x.lessonId !== sc.lessonId
+              && +x.startTime < +newEnd && +x.endTime > +newStart);
+          if (clash.length) {
+            armed = true;
+            toast(`与《${lessonName(clash[0].lessonId)}》时间冲突，再点一次保存确认`, false);
+            return;
+          }
+        }
+        const d2 = ttNotes();
+        d2.adjust.moves.push({
+          date: sc.date || null,
+          weekIndex: sc.weekIndex != null ? +sc.weekIndex : null,
+          weekday: sc.weekday != null ? +sc.weekday : null,
+          lessonId: sc.lessonId,
+          startTime: sc.startTime, endTime: sc.endTime,
+          newDate, newStart: +newStart, newEnd: +newEnd,
+          room: sc.roomName || (sc.room && sc.room.nameZh) || '',
+          createdAt: Date.now()
+        });
+        if (!ttNotesSave(d2)) return;
+        closeSheet(); draw();
+        toast('已调整，新位置带「调」标记');
+      };
+    }
+
+    /* 「这一天」sheet：休息日与学校通知是两张独立的卡，分开写、分开删。
+     * 不做三选一互斥——「放假但仍按周四上课」是合法组合：先标假期、再写通知，
+     * 结论行显示「按周四课表上课」，依据行同时有官方和学校两条。
+     * 操作三条始终都在：按学校通知上课 / 标为假期 / 恢复默认（无用户数据时隐藏） */
+    function showDaySheet(dateStr) {
+      const sem = state.meta.semesters.find(s => s.id === state.semId);
+      const dv = ttAdjust(state.table, sem.startDate, dateStr);
+      const wd = ttWeekday(dateStr);
+      const cal = ttCal();
+      const hol = ttHolidayInfo(dateStr);
+      const papers = (ttHolidays()[dateStr.slice(0, 4)] || {}).papers;
+      const hasUser = !!(cal.rest[dateStr] || cal.notice[dateStr]);
+      /* 结论行：一句话说明今天怎么显示（v2 假期列课程照排，只说结论不说排布） */
+      const conclusion = dv.rest && !dv.notice ? '放假，不上课（列内为本来课表）'
+        : (dv.school.source === 'official-workday' && !dv.notice)
+          ? `补班，按${WEEKDAY_CN[wd]}课表`
+        : `按${WEEKDAY_CN[dv.school.asWeekday]}课表上课`;
+      /* 依据行：官方公告 / 学校通知，有则显示 */
+      const basisRows = [];
+      if (hol) basisRows.push(`<div class="info-row"><span class="ik">官方公告</span><span class="iv">${escHtml(hol.name)} · ${hol.off ? '放假' : '调休补班'}${papers && papers[0] ? ` · <a href="${papers[0]}" target="_blank" rel="noopener">国务院公告</a>` : ''}</span></div>`);
+      if (dv.notice) basisRows.push(`<div class="info-row"><span class="ik">学校通知</span><span class="iv">按${WEEKDAY_CN[dv.notice.asWeekday]}上课${dv.notice.note ? ' · ' + escHtml(dv.notice.note) : ''}</span></div>`);
+      const curRest = cal.rest[dateStr];
+      let days = 1;
+      const sheet = openSheet(`
+        <div class="sheet-title">${+dateStr.slice(5, 7)}月${+dateStr.slice(8)}日 ${WEEKDAY_CN[wd]}</div>
+        ${basisRows.length ? `<div class="info-rows" style="margin-top:8px">${basisRows.join('')}</div>` : ''}
+        <div class="info-rows" style="margin-top:${basisRows.length ? 10 : 4}px">
+          <div class="info-row"><span class="ik">今天怎么显示</span><span class="iv" id="dpConclusion">${conclusion}</span></div>
+        </div>
+        <div class="section-title">操作</div>
+        <div class="info-rows">
+          <div class="info-row clickable" id="dpNotice"><span class="ik">按学校通知上课</span><span class="iv">${dv.notice ? `按${WEEKDAY_CN[dv.notice.asWeekday]} · 点击修改` : '按另一个星期的课表上'}</span></div>
+          <div class="info-row clickable" id="dpRest"><span class="ik">标为假期</span><span class="iv">${curRest ? '已标记 · 点击修改' : '这一天不上课'}</span></div>
+          ${hasUser ? `<div class="info-row clickable" id="dpReset"><span class="ik">恢复默认</span><span class="iv" style="color:var(--danger)">删掉这一天的假期标记和学校通知</span></div>` : ''}
+        </div>
+        <div id="dpNoticeBox" hidden>
+          <div class="tt-pill7" id="dpPills">${[1, 2, 3, 4, 5, 6, 7].map(w =>
+            `<button data-w="${w}"${dv.notice && +dv.notice.asWeekday === w ? ' class="on"' : ''}>${WEEKDAY_CN[w].slice(1)}${w === wd ? '<small>当天</small>' : ''}</button>`).join('')}</div>
+          <input class="ios-input" id="dpNote" maxlength="20" placeholder="备注（可选，如：教务处 10 月 8 日通知）" style="margin-top:8px">
+        </div>
+        <div id="dpRestBox" hidden>
+          <input class="ios-input" id="dpName" maxlength="6" placeholder="假期名称" style="margin-top:10px" value="${escHtml(curRest ? curRest.name : (hol && hol.off ? hol.name : '假期'))}">
+          <div class="tt-step-row">
+            <span style="font-size:0.84375rem">连续天数</span>
+            <div class="tt-stepper">
+              <button id="dpMinus">−</button><span id="dpDays">1 天</span><button id="dpPlus">＋</button>
+            </div>
+          </div>
+          <button class="btn primary" id="dpRestSave" style="margin-top:12px">标记为假期</button>
+        </div>
+        <button class="btn ghost" style="margin-top:12px" onclick="document.querySelector('.sheet-mask').click()">关闭</button>`);
+      const noticeBox = sheet.querySelector('#dpNoticeBox');
+      const restBox = sheet.querySelector('#dpRestBox');
+      sheet.querySelector('#dpNotice').onclick = () => {
+        noticeBox.hidden = !noticeBox.hidden; restBox.hidden = true;
+      };
+      sheet.querySelector('#dpRest').onclick = () => {
+        restBox.hidden = !restBox.hidden; noticeBox.hidden = true;
+      };
+      /* 选定即写一条学校通知（备注先填后选；改选时输入为空则保留旧备注） */
+      sheet.querySelectorAll('#dpPills button').forEach(btn => btn.onclick = () => {
+        const w = +btn.dataset.w;
+        const d2 = ttCal();
+        const old = d2.notice[dateStr];
+        const note = sheet.querySelector('#dpNote').value.trim() || (old && old.note) || '';
+        d2.notice[dateStr] = { asWeekday: w, note, at: Date.now() };
+        if (!ttCalSave(d2)) return;
+        closeSheet(); draw();
+        toast(`已按${WEEKDAY_CN[w]}课表上课`);
+      });
+      sheet.querySelector('#dpMinus').onclick = () => { if (days > 1) days--; sheet.querySelector('#dpDays').textContent = days + ' 天'; };
+      sheet.querySelector('#dpPlus').onclick = () => { if (days < 14) days++; sheet.querySelector('#dpDays').textContent = days + ' 天'; };
+      sheet.querySelector('#dpRestSave').onclick = () => {
+        const nm = sheet.querySelector('#dpName').value.trim() || '假期';
+        const d2 = ttCal();
+        for (let i = 0; i < days; i++) d2.rest[addDays(dateStr, i)] = { name: nm };
+        if (!ttCalSave(d2)) return;
+        closeSheet(); draw();
+        toast(`已标记${days > 1 ? days + ' 天' : ''}为${nm}`);
+      };
+      const reset = sheet.querySelector('#dpReset');
+      if (reset) reset.onclick = () => {
+        const d2 = ttCal();
+        delete d2.rest[dateStr];
+        delete d2.notice[dateStr];
+        if (!ttCalSave(d2)) return;
+        closeSheet(); draw();
+        toast('已恢复默认');
+      };
+    }
+
+    /* 教务刷新后的本地调整核对：synced（教务已同步，可删）/ stale（原记录已变）。
+     * 永不自动修改，只在此由用户裁决 */
+    function openAdjustReview() {
+      const sem = state.meta.semesters.find(s => s.id === state.semId);
+      const health = ttAdjustHealth(state.table, sem.startDate);
+      const items = health.synced.map(m => ({ k: 'synced', m }))
+        .concat(health.stale.map(m => ({ k: 'stale', m })));
+      if (!items.length) { toast('所有本地调整均有效'); return; }
+      /* 匹配谓词与数据同源（同一棵 ttNotes 树）：跨树按引用删除永远 miss */
+      const matchMove = (x, d) => x.lessonId === d.lessonId
+        && +x.startTime === +d.startTime && ttSameDay(d, x);
+      const matchCancel = (x, d) => x.lessonId === d.lessonId && ttSameDay(d, x);
+      const sheet = openSheet(`
+        <div class="sheet-title">本地调课核对</div>
+        <div class="sheet-sub">教务课表更新后以下调整需确认（不会自动修改）</div>
+        ${items.map((it, i) => `
+          <div class="info-rows" style="margin-top:10px">
+            <div class="info-row"><span class="ik" style="color:${it.k === 'synced' ? 'var(--ios-blue)' : 'var(--warm-deep)'}">${it.k === 'synced' ? '已同步' : '已失效'}</span>
+              <span class="iv">${escHtml(lessonName(it.m.lessonId))}：${it.k === 'synced'
+                ? '教务已做同样调整，本地记录可删除'
+                : (it.m._k === 'move'
+                  ? `教务原记录（${WEEKDAY_CN[it.m.weekday] || ''} ${hhmm(it.m.startTime)}）已变化`
+                  : '该课在教务已不存在')}</span></div>
+          </div>
+          <div style="display:flex;gap:8px;margin-top:8px">
+            <button class="btn ghost" data-i="${i}" data-act="del" style="flex:1;margin-top:0">删除本地记录</button>
+            ${it.k === 'stale' ? `<button class="btn ghost" data-i="${i}" data-act="keep" style="flex:1;margin-top:0">保留调整</button>` : ''}
+          </div>`).join('')}
+        <button class="btn ghost" style="margin-top:14px" onclick="document.querySelector('.sheet-mask').click()">关闭</button>`);
+      sheet.querySelectorAll('button[data-act]').forEach(btn => btn.onclick = () => {
+        const it = items[+btn.dataset.i];
+        const d2 = ttNotes();
+        if (it.m._k === 'move') {
+          if (btn.dataset.act === 'del') d2.adjust.moves = d2.adjust.moves.filter(x => !matchMove(x, it.m));
+          else { const hit = d2.adjust.moves.find(x => matchMove(x, it.m)); if (hit) hit.keep = true; }
+        } else {
+          if (btn.dataset.act === 'del') d2.adjust.cancels = d2.adjust.cancels.filter(x => !matchCancel(x, it.m));
+          else { const hit = d2.adjust.cancels.find(x => matchCancel(x, it.m)); if (hit) hit.keep = true; }
+        }
+        if (!ttNotesSave(d2)) return;
+        draw();
+        closeSheet();
+        openAdjustReview();   // 刷新列表
+      });
+    }
+
+    function showExamSheet(x) {
+      const ex = x.ex;
+      const place = [ex.campus, ex.building, ex.room].filter(Boolean).join(' · ');
+      const examKey = `${x.tm.date}|${x.tm.start}-${x.tm.end}`;
+      const noteText = ttNotes().exam[examKey] || '';
+      openSheet(`
+        <div class="sheet-title">${escHtml(ex.name)}</div>
+        <div class="sheet-sub">考试安排</div>
+        <div class="info-rows" style="margin-top:4px">
+          <div class="info-row"><span class="ik">时间</span><span class="iv">${escHtml(ex.time)}</span></div>
+          <div class="info-row"><span class="ik">日期</span><span class="iv">${escHtml(x.tm.date)} · 第 ${state.week} 周</span></div>
+          <div class="info-row"><span class="ik">考场</span><span class="iv">${escHtml(place || '—')}</span></div>
+        </div>
+        <div class="section-title">注释</div>
+        <div class="info-rows">
+          <div class="info-row clickable" id="nbExam"><span class="ik">本场考试</span><span class="iv">${noteText ? escHtml(noteText) : '添加'}</span></div>
+        </div>
+        <button class="btn ghost" style="margin-top:14px" onclick="document.querySelector('.sheet-mask').click()">关闭</button>`);
+      const sheet = document.querySelector('#sheetRoot .sheet');
+      sheet.querySelector('#nbExam').onclick = () => openNoteEditor('考试注释',
+        noteText, v => { const d2 = ttNotes(); if (v) d2.exam[examKey] = v; else delete d2.exam[examKey]; if (!ttNotesSave(d2)) return false; draw(); });
+    }
+
+    /* 注释编辑弹层：text 为空时无删除按钮；保存回调收到 trim 后的文本（空串 = 删除） */
+    function openNoteEditor(title, text, onSave) {
+      const sheet = openSheet(`
+        <div class="sheet-title">${escHtml(title)}</div>
+        <textarea class="ios-input" id="neText" style="height:110px;resize:none;padding:12px;margin-top:12px" placeholder="输入注释…">${escHtml(text || '')}</textarea>
+        <button class="btn primary" id="neSave" style="margin-top:12px">保存</button>
+        ${text ? `<button class="btn ghost" id="neDel" style="margin-top:10px;color:var(--danger)">删除注释</button>` : ''}
+        <button class="btn ghost" style="margin-top:10px" onclick="document.querySelector('.sheet-mask').click()">取消</button>`);
+      sheet.querySelector('#neSave').onclick = () => { if (onSave(sheet.querySelector('#neText').value.trim()) !== false) closeSheet(); };
+      const del = sheet.querySelector('#neDel');
+      if (del) del.onclick = () => { if (onSave('') !== false) closeSheet(); };
+    }
+
+  }
+
+  /* 日程编辑/新建：preset = {date,start,end}（来自点击的空白格），existing = 编辑已有 */
+  function openEventEditor(preset, existing, draw) {
+    const isNew = !existing;
+    const ev = existing ? {...existing} : Object.assign({ id: 'ev' + Date.now(), title: '', note: '' }, preset);
+    const sheet = openSheet(`
+      <div class="sheet-title">${isNew ? '新建日程' : '编辑日程'}</div>
+      <div class="info-rows" style="margin-top:4px">
+        <div class="info-row"><span class="ik">日期</span><input id="evDate" type="date" min="1900-01-01" max="2100-12-31" aria-label="日程日期" value="${escHtml(ev.date)}"></div>
+      </div>
+      <input class="ios-input" id="evTitle" style="margin-top:12px" maxlength="30" aria-label="日程标题" placeholder="日程标题" value="${escHtml(ev.title)}">
+      <div class="seg" id="evEndSel" style="margin:12px 0 0">
+        <button class="seg-item active" data-value="start">开始 ${hhmm(+ev.start)}</button>
+        <button class="seg-item" data-value="end">结束 ${hhmm(+ev.end)}</button>
+      </div>
+      <div id="evWheel"></div>
+      <div class="duration-options">${[30,45,60,90].map(n=>`<button data-min="${n}">${n} 分钟</button>`).join('')}</div>
+      <div id="evOverlap" role="status"></div>
+      <textarea class="ios-input" id="evNote" aria-label="备注" placeholder="地点或备注">${escHtml(ev.note || '')}</textarea>
+      <button class="btn primary" id="evSave" style="margin-top:12px">${isNew ? '创建' : '保存'}</button>
+      ${isNew ? '' : `<div class="event-actions"><button id="evCopy">${I.copy} 复制日程</button>
+        <button id="evDel">${I.trash} 删除</button></div>`}`);
+    let checkDate, others;
+    const dateInput = sheet.querySelector('#evDate');
+    function updateEventInfo() {
+      if (checkDate !== dateInput.value) {
+        checkDate = dateInput.value;
+        others = checkDate && dateInput.validity.valid ? scheduleDays(checkDate,1)[0].courses.filter(c=>c.id!==ev.id && c.t!=='stop') : [];
+      }
+      const conflict = others.find(c=>c.s<ev.end && c.e>ev.start);
+      sheet.querySelector('#evOverlap').textContent = ev.end<=ev.start ? '结束时间需晚于开始时间' :
+        conflict ? '时间重叠 · '+conflict.n : '';
+      sheet.querySelectorAll('[data-min]').forEach(btn=>{
+        const end = ttAddMin(ev.start,+btn.dataset.min);
+        btn.disabled = end>2359;
+        btn.setAttribute('aria-pressed',end===ev.end);
+      });
+    }
+    dateInput.onchange = updateEventInfo;
+    /* 自绘时间滚轮：编辑"开始/结束"中当前选中的那个；滚动即回写并刷新 seg 标签 */
+    const markSeg = () => {
+      sheet.querySelector('#evEndSel [data-value="start"]').textContent = '开始 ' + hhmm(ev.start);
+      sheet.querySelector('#evEndSel [data-value="end"]').textContent = '结束 ' + hhmm(ev.end);
+    };
+    let editing = 'start';
+    const wheel = timeWheel(ev.start, v => {
+      if (editing === 'start') {
+        const minutes = n => Math.floor(n/100)*60+n%100;
+        const duration = minutes(ev.end)-minutes(ev.start);
+        ev.start = v;
+        ev.end = Math.min(2359,ttAddMin(v,Math.max(1,duration)));
+      } else ev.end = v;
+      updateEventInfo();
+      markSeg();
+    });
+    sheet.querySelector('#evWheel').appendChild(wheel.el);
+    wheel.set(ev.start);   /* 挂载后再定位（滚动初值） */
+    setupSeg(sheet,v=>{wheel.commit(); editing=v; wheel.set(ev[v]);});
+    sheet.querySelectorAll('[data-min]').forEach(btn=>btn.onclick=()=>{
+      wheel.commit();
+      const end = ttAddMin(ev.start,+btn.dataset.min);
+      if (end>2359) return;
+      ev.end = end;
+      if (editing==='end') wheel.set(end);
+      markSeg();
+      updateEventInfo();
+    });
+    updateEventInfo();
+    const readEv = () => ({
+      id: ev.id, date: sheet.querySelector('#evDate').value, start: ev.start, end: ev.end,
+      title: sheet.querySelector('#evTitle').value.trim(),
+      note: sheet.querySelector('#evNote').value.trim()
+    });
+    const copy = sheet.querySelector('#evCopy');
+    if (copy) copy.onclick = () => {
+      wheel.commit();
+      const {id,...draft} = readEv();
+      if (!draft.date || !dateInput.validity.valid) return toast('请选择日期',false);
+      openEventEditor({...draft,date:addDays(draft.date,1)},null,draw);
+    };
+    sheet.querySelector('#evSave').onclick = () => {
+      wheel.commit();
+      const ne = readEv();
+      if (!ne.date || !dateInput.validity.valid) return toast('请选择日期',false);
+      if (!ne.title) { toast('请填写日程标题', false); return; }
+      if (ne.end <= ne.start) { toast('结束时间需晚于开始时间', false); return; }
+      const d2 = ttNotes();
+      if (isNew) d2.events.push(ne);
+      else d2.events = d2.events.map(x => x.id === ne.id ? ne : x);
+      if (!ttNotesSave(d2)) return;
+      agendaDate = ne.date;
+      closeSheet();
+      draw();
+    };
+    const del = sheet.querySelector('#evDel');
+    if (del) del.onclick = () => confirmAction('删除日程',escHtml(ev.title),() => {
+      const d2 = ttNotes();
+      d2.events = d2.events.filter(x => x.id !== ev.id);
+      if (!ttNotesSave(d2)) return;
+      closeSheet();
+      draw();
+    });
+  }
+  function hhmm(v) {
+    return String(Math.floor(v / 100)).padStart(2, '0') + ':' + String(v % 100).padStart(2, '0');
+  }
+  /* hhmm 数字 + 分钟（跨小时进位）；节次结束时间未知时按 45 分钟/小节推算 */
+  function ttAddMin(v, min) {
+    let h = Math.floor(v / 100), m = v % 100 + min;
+    h += Math.floor(m / 60); m %= 60;
+    return h * 100 + m;
+  }
+  function fmtTs(ts) {
+    const d = new Date(ts);
+    const pad = n => String(n).padStart(2, '0');
+    return fmtDate(d) === fmtDate(new Date())
+      ? `${pad(d.getHours())}:${pad(d.getMinutes())}`
+      : `${d.getMonth() + 1}-${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
+  /* ---------- 成绩单 ---------- */
+  async function renderGrades(p) {
+    p.innerHTML = `<div class="empty-hint" style="padding:30px 0 10px">正在获取成绩…</div>`;
+    const generation = p.generation = (p.generation||0)+1;
+    const active = () => currentTab==='grades' && p.generation===generation;
+    let gs;
+    try { gs = await WebVpn.E5.gradeSemesters(); if (!active()) return; }
+    catch (e) {
+      if (!active()) return;
+      p.innerHTML = `<div class="empty-hint">${I.warn}<br>${escHtml(e.message || '成绩获取失败')}</div>
+        <button class="btn ghost">重试</button>`;
+      p.querySelector('button').onclick=()=>renderGrades(p);
+      return;
+    }
+    if (!gs.semesters.length) {
+      p.innerHTML = `<div class="empty-hint">${I.doc}<br>暂无已出分的学期</div>`;
+      return;
+    }
+    const state = { semId: gs.semesters[0].id };
+
+    function gradeColor(g) {
+      if (g == null) return 'var(--ios-label3)';
+      if (/^[0-9.]+$/.test(g)) {
+        const v = parseFloat(g);
+        return v >= 80 ? 'var(--light-deep)' : v >= 60 ? 'var(--ac-deep)' : 'var(--danger-soft-text)';
+      }
+      return 'var(--ios-blue)';   // 优/良/中/及格 等文字等级
+    }
+
+    async function draw(switchIfEmpty) {
+      const sem = gs.semesters.find(s => s.id === state.semId);
+      p.innerHTML = `
+        <button class="btn ghost" id="gdSem" style="width:100%;font-size:0.9375rem;margin-bottom:12px">${escHtml(sem.nameZh || sem.nameEn)} ▾</button>
+        <div id="gdBody">${skeletonHtml(4)}</div>`;
+      p.querySelector('#gdSem').onclick = () => {
+        portalPicker('选择学期',
+          gs.semesters.map(s => ({ name: s.nameZh || s.nameEn, id: s.id })),
+          it => { state.semId = it.id; draw(false); });
+      };
+      const body = p.querySelector('#gdBody');
+      try {
+        const { list, stat } = await WebVpn.E5.gradeSheet(gs.dataId, state.semId);
+        if (!active() || !body.isConnected) return;
+        lastGradeList = list;
+        /* 最新学期全部待评教时自动切到更早的学期（只回退一次） */
+        if (switchIfEmpty && !stat.count && gs.semesters.length > 1) {
+          const next = gs.semesters[gs.semesters.indexOf(sem) + 1];
+          if (next) { state.semId = next.id; return draw(false); }
+        }
+        body.innerHTML = `
+          <div class="stat-row" style="margin:0 0 12px">
+            <div class="stat-cell"><div class="sc-num">${stat.avg != null ? stat.avg : '—'}</div><div class="sc-label">加权均分</div></div>
+            <div class="stat-cell"><div class="sc-num">${stat.gpa != null ? stat.gpa : '—'}</div><div class="sc-label">平均绩点</div></div>
+            <div class="stat-cell"><div class="sc-num">${stat.credits}<small>分</small></div><div class="sc-label">总学分</div></div>
+          </div>
+          ${list.length > 1 ? `<div class="srch-bar">${I.search.replace('<svg','<svg width="18" height="18"')}
+            <input type="search" id="gradeQuery" placeholder="课程名称或代码" aria-label="筛选课程">
+            <select id="gradeOrder" aria-label="成绩排序"><option value="default">默认排序</option>
+              <option value="grade">成绩从高到低</option><option value="low">成绩从低到高</option><option value="credit">学分从高到低</option></select></div>` : ''}
+          ${stat.pending ? `<div id="gradeStatus" class="seg">
+            <button class="seg-item active" data-value="all">全部 ${list.length}</button>
+            <button class="seg-item" data-value="graded">已出分 ${list.length-stat.pending}</button>
+            <button class="seg-item" data-value="pending">未出分 ${stat.pending}</button></div>` : ''}
+          ${!list.length ? '<div class="empty-hint">本学期暂无成绩</div>' : ''}
+          <div class="group">${list.map((c, i) => `
+            <div class="group-row clickable" data-i="${i}">
+              <div class="row-main">
+                <div class="row-title" style="font-size:0.90625rem">${escHtml(c.name)}</div>
+                <div class="row-sub">${c.credit ? '学分 ' + c.credit : '学分—'}${!c.pending && c.hasGp ? ' · 绩点 ' + c.gp : ''}${c.pending ? ' · 成绩未出' : ''}</div>
+              </div>
+              <div class="row-value strong" style="font-size:1.1875rem;color:${gradeColor(c.grade)}">${c.grade != null ? escHtml(c.grade) : '—'}</div>
+            </div>`).join('')}</div>
+          <div class="empty-hint" id="gradeEmpty" hidden>没有匹配的课程</div>`;
+        const rows = [...body.querySelectorAll('[data-i]')];
+        rows.forEach(el => el.onclick = () => showDetail(list[+el.dataset.i]));
+        if (rows.length) {
+          const group = body.querySelector('.group');
+          const query = body.querySelector('#gradeQuery'), order = body.querySelector('#gradeOrder');
+          const filter = () => {
+            const text = query?.value.trim().toLowerCase() || '';
+            const status = body.querySelector('#gradeStatus .active')?.dataset.value;
+            const sort = order?.value || 'default';
+            const matched = rows.filter(el => {
+              const c = list[+el.dataset.i];
+              if (status==='graded' && c.pending || status==='pending' && !c.pending) return false;
+              return [c.name,c.code].some(s => String(s || '').toLowerCase().includes(text));
+            });
+            const score = el => {
+              const v = list[+el.dataset.i][sort==='low'?'grade':sort];
+              return v!=null && Number.isFinite(+v) ? (sort==='low'?-v:+v) : -Infinity;
+            };
+            if (sort !== 'default') matched.sort((a,b) => score(b)-score(a));
+            group.replaceChildren(...matched);
+            body.querySelector('#gradeEmpty').hidden = !!matched.length;
+          };
+          if (query) query.oninput = order.onchange = filter;
+          setupSeg(body,filter);
+        }
+      } catch (e) {
+        if (!active() || !body.isConnected) return;
+        p.querySelector('#gdBody').innerHTML =
+          `<div class="empty-hint">${I.warn}<br>${escHtml(e.message || '加载失败')}</div>
+          <button class="btn ghost">重试</button>`;
+        body.querySelector('button').onclick = () => draw(false);
+      }
+    }
+
+    function showDetail(c) {
+      const parts = [];
+      const re = /([^:：]+)[:：]([0-9.]+)/g;
+      let m;
+      while ((m = re.exec(c.detail || ''))) parts.push({ k: m[1], v: m[2] });
+      openSheet(`
+        <div class="sheet-title">${escHtml(c.name)}</div>
+        <div class="sheet-sub">教学班 ${escHtml(c.clazz || '—')} · 课程代码 ${escHtml(c.code || '—')}</div>
+        <div class="info-rows" style="margin-top:4px">
+          <div class="info-row"><span class="ik">总评成绩</span><span class="iv" style="font-weight:700;color:${gradeColor(c.grade)}">${c.grade != null ? escHtml(c.grade) : '未出'}</span></div>
+          <div class="info-row"><span class="ik">学分 / 绩点</span><span class="iv">${c.credit || '—'} / ${!c.pending && c.hasGp ? c.gp : '—'}</span></div>
+        </div>
+        ${parts.length ? `<div class="section-title">成绩构成</div>
+        <div class="info-rows">${parts.map(pt => `
+          <div class="info-row"><span class="ik">${escHtml(pt.k)}</span><span class="iv">${escHtml(pt.v)}</span></div>`).join('')}
+        </div>` : (c.detail ? `<div class="sheet-sub" style="margin-top:8px">${escHtml(c.detail)}</div>` : '')}
+        <button class="btn ghost" style="margin-top:14px" onclick="document.querySelector('.sheet-mask').click()">关闭</button>`);
+    }
+
+    draw(true);
+  }
+
+  /* ---------- 考试安排 ---------- */
+  function examEntries(list,today,time) {
+    return list.map(ex=>{
+      const tm = ttParseExamTime(ex.time);
+      const days = tm && (Date.parse(tm.date)-Date.parse(today))/86400000;
+      return {ex,tm,days,ended:!!tm && (days<0 || (days===0 && tm.end<=time))};
+    }).sort((a,b)=>(a.days??Infinity)-(b.days??Infinity) || (a.tm?.start||0)-(b.tm?.start||0));
+  }
+  async function renderExams(p, retryLogin = false) {
+    const cached = WebVpn.E5.cachedExams();
+    function draw(list, status) {
+      const today = fmtDate(new Date());
+      const now = new Date();
+      const entries = examEntries(list,today,now.getHours()*100+now.getMinutes());
+      const upcoming = entries.filter(x=>!x.ended), past = entries.filter(x=>x.ended);
+      const rows = entries => entries.map(({ex,tm}) => {
+        const place = [...new Set([ex.campus,ex.building,ex.room].filter(Boolean))].join(' · ');
+        const days = tm && (Date.parse(tm.date)-Date.parse(today)) / 86400000;
+        const when = !tm ? '' : days === 0 ? '今天' : days === 1 ? '明天' : days > 0 ? days + ' 天后' : tm.date.slice(5);
+        return `<button class="exam-line" ${tm ? `data-exam="${tm.date}"` : 'disabled'}>
+          <b>${escHtml(ex.name)}</b><strong>${when}</strong>
+          <span>${escHtml(ex.time)}</span><span>${escHtml(place)}</span>
+        </button>`;
+      }).join('');
+      p.innerHTML = `
+        ${status ? `<div class="exam-status">${escHtml(status)} ${status !== '更新中…' ? '<button class="text-link" id="examRetry">重试</button>' : ''}</div>` : ''}
+        ${upcoming.length ? `<div class="group">${rows(upcoming)}</div>` : ''}
+        ${past.length ? `<details class="exam-past" ${upcoming.length ? '' : 'open'}><summary>已结束 · ${past.length}</summary>
+         <div class="group">${rows(past.reverse())}</div></details>` : ''}
+        ${!list.length && !status ? `<div class="empty-hint">${I.doc}<br>暂无考试安排</div>` : ''}`;
+      p.querySelectorAll('[data-exam]').forEach(b => b.onclick = () => {
+        openAgenda(b.dataset.exam);
+      });
+    }
+    draw(cached || [],'更新中…');
+    const marker = p.firstElementChild;
+    try {
+      const list = await WebVpn.E5.exams({quiet:!!cached?.length && !retryLogin});
+      if (marker.isConnected) draw(list);
+      ttWidgetPush();
+    } catch (e) {
+      if (!marker.isConnected) return;
+      draw(cached || [],cached?.length ? '本地缓存' : '考试安排暂不可用');
+      p.querySelector('#examRetry').onclick = () => renderExams(p,true);
+    }
+  }
+
+  function renderLib(p) {
+    p.innerHTML = `<div class="group">
+      ${menuRow('libBorrow','book','我的借阅','续借')}
+      ${menuRow('libHome','search','图书馆门户','馆藏检索')}
+    </div>`;
+    p.querySelector('#libBorrow').onclick = () => openWebVpnPage('我的借阅',WebVpn.LIB.myBorrow());
+    p.querySelector('#libHome').onclick = () => openWebVpnPage('图书馆门户',WebVpn.LIB.home());
+  }
+
+  /* ---------- 学工桌面（正方 xsfw，原生卡片） ----------
+   * 请求格式与路径 2026-09-30 从 xgjsutil.js/卡片 JS 源码实锤：
+   * 卡片用 data=<JSON> 表单字段（见 webvpn.js XG._post），各卡片独立降级 */
+  function xgOpenUrl(fwdz) {
+    if (!fwdz) { toast('该服务暂无法直接打开', false); return; }
+    if (/^https?:\/\//i.test(fwdz)) {
+      const m = fwdz.match(/^https?:\/\/webvpn\.hfut\.edu\.cn(\/.+)$/i);
+      openWebVpnPage('学工服务', m ? m[1] : fwdz);
+    } else if (fwdz.startsWith('/')) {
+      /* 站内路径：官方模板以 CONTENT_PATH(=/xsfw) 前缀拼链接，这里同样补齐 */
+      const p = fwdz.startsWith('/xsfw') ? fwdz : '/xsfw' + fwdz;
+      openWebVpnPage('学工服务', WebVpn.CIPHER.stu + p);
+    } else {
+      openWebVpnPage('学工服务', WebVpn.CIPHER.stu + '/xsfw/' + fwdz);
+    }
+  }
+
+  async function renderXg(p) {
+    p.innerHTML = `<div class="empty-hint" style="padding:30px 0 10px">正在读取学工信息…</div>`;
+    let user = null;
+    try { user = await WebVpn.XG.userInfo(); }
+    catch (e) {
+      p.innerHTML = `<div class="empty-hint">${I.warn}<br>${escHtml(e.message || '学工信息获取失败')}</div>
+        <button class="btn ghost" style="margin-top:10px" id="xgRetryTop">重试</button>`;
+      p.querySelector('#xgRetryTop').onclick = () => renderXg(p);
+      return;
+    }
+    const photo = await WebVpn.XG.photo(user.userId);
+    p.innerHTML = `
+      <div class="card" style="padding:16px 18px">
+        <div style="display:flex;align-items:center;gap:14px">
+          ${photo
+            ? `<img src="${photo}" style="width:52px;height:52px;border-radius:16px;object-fit:cover">`
+            : `<div style="width:52px;height:52px;border-radius:16px;background:linear-gradient(140deg,#0E9DB8,#2E6BE8);display:flex;align-items:center;justify-content:center">${I.user.replace('<svg', '<svg width="26" height="26" style="color:#fff"')}</div>`}
+          <div style="flex:1">
+            <div style="font-size:1.03125rem;font-weight:700">${escHtml(user.userName || '—')}</div>
+            <div style="font-size:0.78125rem;color:var(--ios-label3);margin-top:2px">学号 ${escHtml(user.userId || '')} </div>
+          </div>
+        </div>
+      </div>
+      <div class="group" style="margin-top:14px">
+        <div class="group-row clickable" id="xgJj">
+          <div class="row-icon" style="background:#FF9F0A">${I.calendar}</div>
+          <div class="row-main"><div class="row-title">节假日离返校</div></div>
+          <span class="chev"></span>
+        </div>
+      </div>
+      <div id="xgCards"><div class="empty-hint" style="padding:22px 0 8px">正在加载桌面卡片…</div></div>
+      <div class="section-title">更多</div>
+      <div class="group">
+        <div class="group-row clickable" id="xgOpen">
+          <div class="row-icon" style="background:#0E9DB8">${I.apps}</div>
+          <div class="row-main"><div class="row-title">学生工作桌面</div></div>
+          <span class="chev"></span>
+        </div>
+      </div>`;
+
+    p.querySelector('#xgOpen').onclick = () => openWebVpnPage('学工桌面',
+      WebVpn.CIPHER.stu + '/xsfw/sys/xggzptapp/*default/index.do');
+    const box = p.querySelector('#xgCards');
+    p.querySelector('#xgJj').onclick = () => switchTab('xgjj');
+    const results = await Promise.allSettled([
+      WebVpn.XG.notices(), WebVpn.XG.cyfw(), WebVpn.XG.apps('SCYY', 16, 1), WebVpn.XG.messages()
+    ]);
+    if (!box.isConnected) return;
+    const [notices, cyfw, apps, msgs] = results.map(r2 => (r2.status === 'fulfilled' ? r2.value : null));
+    const okAny = notices || cyfw || apps || msgs;
+    const f2 = v => Array.isArray(v) ? v : ((v && (v.records || v.list || v.rows)) || null);
+    const nList = f2(notices), cList = f2(cyfw), aList = f2(apps), mList = f2(msgs);
+    const pick = (o, keys) => { for (const k of keys) if (o && o[k] != null && o[k] !== '') return o[k]; return ''; };
+
+    let html = '';
+    /* 应用/服务的名称与链接字段经官方模板 yyCard.html/cyyy.html 实锤：
+     * 名称=YYMC、链接=FWDZ、图标=pubWork/appIcon.do?id=YYID；
+     * 通知=TITLE(WID/PCURL)、消息=XXZT(PCURL) */
+    const tile = (name, color) => `
+      <span class="svc-ico" style="background:${color}">
+        <span style="font-size:1rem;font-weight:700;color:#fff;line-height:1">${escHtml(String(name || '?').charAt(0).toUpperCase())}</span>
+      </span>`;
+    if (nList && nList.length) {
+      html += `
+        <div class="section-title">通知公告</div>
+        <div class="group">${nList.slice(0, 6).map(n => {
+          const title = String(pick(n, ['TITLE', 'TZBT', 'BT', 'title'])) || '通知';
+          const url = String(pick(n, ['PCURL', 'URL', 'url']));
+          return `
+          <div class="group-row clickable" data-xgurl="${url ? escHtml(url) : '__tzmore__'}" style="padding:12px 16px">
+            <div class="row-icon" style="background:#FF9F0A;width:34px;height:34px;border-radius:10px">${I.doc}</div>
+            <div class="row-main">
+              <div class="row-title" style="font-size:0.90625rem">${escHtml(title.slice(0, 40))}</div>
+              <div class="row-sub">${escHtml(String(pick(n, ['PUB_TIME', 'FBSJ'])).slice(0, 16))}</div>
+            </div>
+            <span class="chev"></span>
+          </div>`;
+        }).join('')}</div>`;
+    }
+    if (cList && cList.length) {
+      html += `
+        <div class="section-title">常用服务</div>
+        <div class="svc-grid">${cList.slice(0, 8).map((c, i) => {
+          const name = String(pick(c, ['YYMC', 'FWMC', 'MC', 'NAME', 'name']));
+          return `
+          <button class="svc-item" data-xgurl="${escHtml(pick(c, ['FWDZ', 'URL', 'url']))}">
+            ${tile(name, ['#0E9DB8', '#5856D6', '#1FA94D', '#FF9F0A'][i % 4])}
+            <span class="svc-name">${escHtml(name.slice(0, 6) || '服务')}</span>
+          </button>`;
+        }).join('')}</div>`;
+    }
+    if (aList && aList.length) {
+      html += `
+        <div class="section-title">全部应用</div>
+        <div class="svc-grid">${aList.slice(0, 16).map((c, i) => {
+          const name = String(pick(c, ['YYMC', 'FWMC', 'MC', 'NAME', 'name']));
+          return `
+          <button class="svc-item" data-xgurl="${escHtml(pick(c, ['FWDZ', 'URL', 'url']))}">
+            ${tile(name, ['#2E6BE8', '#AF52DE', '#F5527B', '#0E9DB8', '#FF9F0A', '#1FA94D'][i % 6])}
+            <span class="svc-name">${escHtml(name.slice(0, 6) || '应用')}</span>
+          </button>`;
+        }).join('')}</div>`;
+    }
+    if (mList && mList.length) {
+      html += `
+        <div class="section-title">我的消息</div>
+        <div class="group">${mList.slice(0, 6).map(m2 => {
+          const title = String(pick(m2, ['XXZT', 'XXBT', 'TITLE', 'title'])) || '消息';
+          const url = String(pick(m2, ['PCURL', 'URL', 'url']));
+          return `
+          <div class="group-row clickable" data-xgurl="${url ? escHtml(url) : '__xgmore__'}" style="padding:12px 16px">
+            <div class="row-icon" style="background:#5856D6;width:34px;height:34px;border-radius:10px">${I.message}</div>
+            <div class="row-main">
+              <div class="row-title" style="font-size:0.90625rem">${escHtml(title.slice(0, 40))}</div>
+              <div class="row-sub">${escHtml(String(pick(m2, ['FSRQ', 'XXFSSJ'])).slice(0, 16))}${pick(m2, ['FSRXM']) ? ' · ' + escHtml(String(pick(m2, ['FSRXM']))) : ''}</div>
+            </div>
+            <span class="chev"></span>
+          </div>`;
+        }).join('')}</div>`;
+    }
+    if (!okAny) {
+      html += `<div class="empty-hint" style="padding:18px 0">卡片暂不可用</div>`;
+    }
+    box.innerHTML = html || '';
+    box.querySelectorAll('[data-xgurl]').forEach(el => {
+      const v = el.dataset.xgurl;
+      el.onclick = () => {
+        if (v === '__tzmore__') return xgOpenUrl('/sys/tzggapp/*default/index.do#/ggll');
+        if (v === '__xgmore__') return xgOpenUrl('/sys/xggzptapp/*default/index.do');
+        xgOpenUrl(v);
+      };
+    });
+
+  }
+
+  /* ---------- 节假日离返校（jjrlfxapp 原生只读） ----------
+   * 协议 2026-09-30 真数据实锤：假期设置 T_JJR_SZ、历史 xsdjlsjlbg.do、
+   * 详情 getCurStuApply.do；SHZT 0=被退回(SFTH=1,THYJ 退回意见)/30=待院级审核/99=已通过。
+   * 登记提交表单（去向明细+校验）v1 不做原生，一键直达官方登记页 */
+  const JJ_SHZT = { '0': '被退回', '30': '待院级审核', '99': '已通过' };
+  function jjShzt(row) {
+    if (row.SHZT === '0' && row.SFTH === '1') return { t: '被退回', c: 'var(--danger)' };
+    const m = JJ_SHZT[String(row.SHZT)];
+    return { t: (row.SHZT_DISPLAY || m || ('状态 ' + row.SHZT)), c: 'var(--ios-label)' };
+  }
+
+  let state2Retried = false;
+  async function renderXgjj(p) {
+    p.innerHTML = `<div class="empty-hint" style="padding:30px 0 10px">正在获取节假日数据…</div>`;
+    let sz = [], rows = [];
+    const r = await Promise.allSettled([WebVpn.XG.jjSettings(), WebVpn.XG.jjHistory()]);
+    if (r[0].status === 'fulfilled') sz = r[0].value;
+    if (r[1].status === 'fulfilled') rows = r[1].value;
+    if (r[0].status === 'rejected' && r[1].status === 'rejected') {
+      /* 双双失败：启动首轮偶发时自动补试一次 */
+      if (!state2Retried) {
+        state2Retried = true;
+        setTimeout(() => renderXgjj(p), 800);
+        return;
+      }
+      const __why = String((r[0].reason && (r[0].reason.message || r[0].reason)) || 'none') + ' || ' + String((r[1].reason && (r[1].reason.message || r[1].reason)) || 'none');
+      try { localStorage.setItem('__jjwhy', __why); } catch (e) {}
+      p.innerHTML = `<div class="empty-hint">${I.warn}<br>${escHtml(__why)}</div>
+        <button class="btn ghost" style="margin-top:10px" id="jjRetryTop">重试</button>`;
+      p.querySelector('#jjRetryTop').onclick = () => renderXgjj(p);
+      return;
+    }
+    const cur = sz[0] || null;
+    const today = fmtDate(new Date()).replace(/-/g, '');
+    const open = cur && today >= String(cur.DJKSRQ).replace(/-/g, '') && today <= String(cur.DJJSRQ).replace(/-/g, '');
+
+    p.innerHTML = `
+      <div class="card" style="padding:16px 18px">
+        <div style="display:flex;align-items:center;gap:12px">
+          <div style="width:44px;height:44px;border-radius:13px;background:linear-gradient(140deg,#FF9F0A,#FF6B22);display:flex;align-items:center;justify-content:center">
+            ${I.calendar.replace('<svg', '<svg width="23" height="23" style="color:#fff"')}
+          </div>
+          <div style="flex:1">
+            <div style="font-size:1rem;font-weight:700">${cur ? escHtml(cur.JJRMC) : '当前无启用的节假日登记'}</div>
+            <div style="font-size:0.78125rem;color:var(--ios-label3);margin-top:2px">${cur ? `假期 ${cur.JJRKSRQ} ~ ${cur.JJRJSRQ}` : ''}</div>
+          </div>
+          ${cur ? `<span style="flex:none;padding:4px 10px;border-radius:999px;font-size:0.71875rem;font-weight:600;${open ? 'background:rgba(31,169,77,.14);color:var(--light-deep)' : 'background:var(--ios-fill);color:var(--ios-label3)'}">${open ? '登记开放中' : '未开放'}</span>` : ''}
+        </div>
+        ${cur ? `<div style="font-size:0.75rem;color:var(--ios-label3);margin-top:10px">登记窗口 ${cur.DJKSRQ} ~ ${cur.DJJSRQ}</div>` : ''}
+      </div>
+      <div class="section-title">我的登记记录（${rows.length}）</div>
+      <div id="jjBody"></div>
+      <button class="btn ghost" id="jjGo" style="margin-top:2px">前往官方页登记 ›</button>`;
+
+    const body = p.querySelector('#jjBody');
+    if (!rows.length) {
+      body.innerHTML = `<div class="empty-hint" style="padding:16px 0 6px">${I.doc}<br>还没有登记记录</div>`;
+    } else {
+      body.innerHTML = `<div class="group">${rows.map(x => {
+        const st = jjShzt(x);
+        return `
+        <div class="group-row clickable" data-wid="${escHtml(x.WID)}" style="padding:12px 16px">
+          <div class="row-icon" style="background:#5856D6;width:34px;height:34px;border-radius:10px">${I.calendar}</div>
+          <div class="row-main">
+            <div class="row-title" style="font-size:0.90625rem">${escHtml(x.JJRDM_DISPLAY || '节假日')}</div>
+            <div class="row-sub">登记于 ${escHtml(x.DJRQ || '—')}</div>
+          </div>
+          <div class="row-value strong" style="font-size:0.8125rem;color:${st.c}">${escHtml(st.t)}</div>
+        </div>`;
+      }).join('')}</div>`;
+      body.querySelectorAll('[data-wid]').forEach(el => el.onclick = () => showJjDetail(el.dataset.wid));
+    }
+    p.querySelector('#jjGo').onclick = () => openWebVpnPage('登记节假日离返校',
+      WebVpn.CIPHER.stu + '/xsfw/sys/jjrlfxapp/*default/index.do#/register');
+  }
+
+  async function showJjDetail(wid) {
+    let d;
+    openSheet(`<div class="sheet-title">加载中…</div>`);
+    try { d = await WebVpn.XG.jjDetail(wid); }
+    catch (e) { closeSheet(); toast(e.message || '详情获取失败', false); return; }
+    const D = d.DATA || {};
+    const mx = Array.isArray(d.MXDATA) ? d.MXDATA : [];
+    const st = jjShzt(D);
+    openSheet(`
+      <div class="sheet-title">${escHtml(D.JJRDM_DISPLAY || '节假日登记详情')}</div>
+      <div class="info-rows" style="margin-top:4px">
+        <div class="info-row"><span class="ik">状态</span><span class="iv" style="color:${st.c}">${escHtml(st.t)}</span></div>
+        <div class="info-row"><span class="ik">登记学年</span><span class="iv">${escHtml(D.DJXN_DISPLAY || D.DJXN || '—')}</span></div>
+        <div class="info-row"><span class="ik">离校日期</span><span class="iv">${escHtml(D.LXRQ || '—')}</span></div>
+        <div class="info-row"><span class="ik">预计返校</span><span class="iv">${escHtml(D.YJFXRQ || '—')}</span></div>
+        <div class="info-row"><span class="ik">紧急联系人</span><span class="iv">${escHtml(D.JJLXR || '—')}${D.JJLXRDH ? ' ' + escHtml(D.JJLXRDH) : ''}</span></div>
+      </div>
+      ${D.SFTH === '1' && D.THYJ ? `<div class="err-banner">${I.warn.replace('<svg', '<svg width="18" height="18"')}<span>退回意见：${escHtml(D.THYJ)}</span></div>` : ''}
+      ${mx.length ? `<div class="section-title">去向明细（${mx.length}）</div>
+      <div class="info-rows">${mx.map(m2 => `
+        <div class="info-row" style="align-items:flex-start">
+          <span class="ik">${escHtml(m2.JJRQXLX_DISPLAY || '去向')}</span>
+          <span class="iv" style="font-weight:500;text-align:right">${escHtml(
+            [m2.KSRQ && m2.JSRQ ? m2.KSRQ + ' ~ ' + m2.JSRQ : (m2.DZ_YJDDSJ || ''),
+             m2.QXDZ_DISPLAY || m2.QXDZ || m2.XXDZ || '',
+             m2.BY2 ? '备注:' + m2.BY2 : ''].filter(Boolean).join('<br>'))}</span>
+        </div>`).join('')}
+      </div>` : ''}
+      ${D.SHYJ ? `<div class="section-title">审核流水</div>
+      <div class="card" style="padding:12px 16px;font-size:0.78125rem;line-height:1.8;color:var(--ios-label2);white-space:pre-line">${escHtml(D.SHYJ)}</div>` : ''}
+      <button class="btn ghost" style="margin-top:14px" onclick="document.querySelector('.sheet-mask').click()">关闭</button>`);
+  }
+
+  /* ---------- 安卓物理返回键 ----------
+   * MainActivity.onBackPressed 调用本函数决定去向：
+   *   有弹层/内嵌页 -> 逐层关闭；在子页 -> 退回上一级（与左上角"‹ 返回"同路）；
+   *   已在根页面 -> 返回 false，由原生 finish 退出应用。
+   * 返回值经 !! 确保为布尔，PC 端无物理返回键，此函数不会被调用 */
+  window.HXBack = function () {
+    if (window.YktUI && YktUI.closeLightbox()) return true;
+    const picker = $('#sheetRoot .sheet:not([inert]) #accPick .pick-back');
+    if (picker) { picker.click(); return true; }
+    if ($('#sheetRoot .sheet:not([inert])')) { closeSheet(); return true; }
+    const emb = $('.embed-view.show');
+    if (emb) {
+      emb.classList.remove('show');
+      setTimeout(() => emb.remove(), 340);
+      return true;
+    }
+    if (trail.length || !isRoot(currentTab)) {
+      navigateBack();
+      return true;
+    }
+    return false;
+  };
+
+  /* ---------- 外观主题 ----------
+   * settings.theme = auto(默认) | light | dark；auto 跟随系统并监听变化。
+   * CSS 变量层在 app.css 的 html[data-theme="dark"]，切换后重绘当前页（图表 canvas 需重画） */
+  function applyTheme() {
+    const dark = Appearance.apply();
+    /* APK 内（edge-to-edge）：注入真实系统栏高度覆盖 CSS 默认值，
+     * 状态栏图标明暗随主题切换（浅色主题→深色图标） */
+    if (window.HXNative && HXNative.statusBarCss) {
+      try {
+        const st = +HXNative.statusBarCss(), sb = +HXNative.navBarCss();
+        if (st > 0) document.documentElement.style.setProperty('--safe-top', st + 'px');
+        if (sb > 0) document.documentElement.style.setProperty('--safe-inset-b', sb + 'px');
+        HXNative.setStatusBarIcons(!dark);
+      } catch (e) { /* 原生桥未就绪时用 CSS 默认值 */ }
+    }
+  }
+  try {
+    const mq = matchMedia('(prefers-color-scheme: dark)');
+    const onSysTheme = () => {
+      if ((Store.state.settings.theme || 'auto') !== 'auto') return;
+      applyTheme();
+      $('.page.active canvas.chart')?.chartInstance?.draw();
+    };
+    mq.addEventListener ? mq.addEventListener('change', onSysTheme) : mq.addListener(onSysTheme);
+  } catch (e) { /* 老内核无此 API */ }
+
+  // 跨分钟更新下一项，避免后台恢复后仍显示已结束的课程。
+  let homeMinute = Math.floor(Date.now()/60000);
+  function updateDay() {
+    const now = Math.floor(Date.now()/60000);
+    if (now === homeMinute || document.hidden || $('#sheetRoot .sheet')) return;
+    const lastDate = fmtDate(new Date(homeMinute*60000));
+    homeMinute = now;
+    if (currentTab === 'agenda' && !document.activeElement.matches('input,textarea')) {
+      if (agendaDate === lastDate) agendaDate = fmtDate(new Date());
+      renderAgenda($('#page-agenda'));
+    }
+    if (currentTab === 'home') renderHome($('#page-home'),{auto:false});
+  }
+  setInterval(updateDay,15000);
+  document.addEventListener('visibilitychange',updateDay);
+
+  /* ---------- 启动 ---------- */
+  applyTheme();
+  if (window.HXNative) document.body.classList.add('native');   // APK 内隐藏模拟状态栏
+  renderTabbar();
+  /* 深链：#records / #washer 等直达子页（原先无路由，此处为新增能力） */
+  const deepLink = (location.hash || '').replace('#', '');
+  switchTab(deepLink || 'home');
+  /* 深链：#washeruse 直达洗衣机扫码使用（与 #washer 等并列的入口能力） */
+  if (deepLink === 'washeruse') setTimeout(() => openWasherScanSheet(), 400);
+  /* 深链：#washerdev=<设备号> 直接打开该设备的使用流程（等价于扫到该设备的机身码） */
+  if (deepLink.startsWith('washerdev=')) {
+    let no;
+    try { no = decodeURIComponent(deepLink.slice(10)); } catch { toast('设备号无效',false); }
+    if (no) setTimeout(() => openWasherDeviceSheet({
+      qrText: 'https://www.xiaolianhb.com/ad/' + no, deviceNo: no, tag: 'ad'
+    }), 400);
+  }
+  /* 桌面小组件（仅 APK）：启动即用缓存课表刷新一帧，不进课表页也能更新 */
+  ttWidgetPush();
+  if (isReal()) {
+    // 合并后台快照。仅在首页和用电页请求电表，深链打开其他页面不触发无关的认证请求。
+    Store.pullServerSnaps().then(changed => {
+      if (changed && currentTab === 'overview') renderOverview($('#page-overview'),false);
+      if (changed && currentTab === 'home') renderHome($('#page-home'),{auto:false});
+    });
+  }
+})();
