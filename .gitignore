@@ -1,0 +1,34 @@
+# 会话、凭据、抓包与运行日志
+.webvpn_cookies.json
+proxy_log.txt
+tools/*state*.json
+tools/server_log.txt
+tools/server_shot.log
+tools/caps/
+tools/jadx/
+tools/protocol/
+tools/_*
+tools/official_*
+tools/*.png
+tools/*_test.html
+tools/*_shot.html
+!tools/tt_seed_test.html
+tools/*_probe*.py
+tools/cdp_probe.py
+tools/webvpn_login.py
+tools/qr_decode.py
+tools/layout_probe.html
+
+# 构建缓存、签名密钥、调试脚本与安装包
+__pycache__/
+*.pyc
+android/build/
+android/*.apk
+android/*.idsig
+android/preview/
+android/make_*_apk.py
+
+# 临时截图与本地第三方参考包
+.emu_shots/
+reference/
+vibe_images/
