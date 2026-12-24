@@ -1,4 +1,4 @@
-package com.huixin.monitor;
+package com.hfutbox.app;
 
 import android.app.PendingIntent;
 import android.appwidget.AppWidgetManager;

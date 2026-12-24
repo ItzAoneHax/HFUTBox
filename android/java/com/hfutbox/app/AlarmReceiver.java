@@ -1,4 +1,4 @@
-package com.huixin.monitor;
+package com.hfutbox.app;
 
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -14,12 +14,12 @@ public class AlarmReceiver extends BroadcastReceiver {
     new Thread(() -> {
       try {
         SyncTask.run(ctx);
-        Log.i("HuiXin", "定时同步成功");
+        Log.i("HFUTBox", "定时同步成功");
       } catch (Exception e) {
-        Log.w("HuiXin", "定时同步失败: " + e.getMessage());
+        Log.w("HFUTBox", "定时同步失败: " + e.getMessage());
       } finally {
         result.finish();
       }
-    }, "hx-sync").start();
+    }, "hfutbox-sync").start();
   }
 }

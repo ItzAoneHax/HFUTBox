@@ -1246,12 +1246,27 @@
         ${menuRow('meBudget','trend','每月电费预算',s.monthlyBudget ? '¥' + s.monthlyBudget : '未设置')}
         ${menuRow('meThreshold','warn','低余额提醒',s.lowThreshold ? '¥' + s.lowThreshold : '关闭')}
       </div>
+      <div class="section-title">版本与更新</div>
+      <div class="group">
+        <button class="menu-row group-row clickable" id="meAutoUpdSw" role="switch" aria-checked="${s.autoCheckUpdate !== false}">
+          <span class="menu-icon">${I.refresh}</span><span class="row-main">启动时自动检查更新</span><span class="ios-switch ${s.autoCheckUpdate !== false ? 'on' : ''}"></span>
+        </button>
+        ${menuRow('meCheckUpd','apps','检查更新',(() => { const u = window.AppUpdater?.getCached(APP_VERSION); return u ? '新版本 v' + u.version : 'v' + APP_VERSION; })())}
+      </div>
       <div class="section-title">本机数据</div>
       <div class="group">
         ${menuRow('meReset','trash','清空本机数据','',true)}
       </div>`;
     $('#meAppearance').onclick = () => switchTab('appearance');
     $('#meQuickbar').onclick = () => UI.openQuickbarSheet();
+    $('#meAutoUpdSw').onclick = () => {
+      const next = st().settings.autoCheckUpdate === false;
+      Store.updateSettings({ autoCheckUpdate: next });
+      const sw = p.querySelector('#meAutoUpdSw');
+      sw.setAttribute('aria-checked', String(next));
+      sw.querySelector('.ios-switch').classList.toggle('on', next);
+    };
+    $('#meCheckUpd').onclick = () => UI.checkForUpdate({ force: true });
     $('#mePrice').onclick = () => UI.openPriceSheet();
     $('#meThreshold').onclick = () => UI.openThresholdSheet();
     $('#meBudget').onclick = () => {
@@ -1826,19 +1841,153 @@
 
     /* ---------- 关于 ---------- */
     openAboutSheet() {
-      openSheet(`
+      const cached = window.AppUpdater?.getCached(APP_VERSION);
+      const sheet = openSheet(`
         <img class="about-logo" src="favicon.png" alt="">
         <div class="sheet-title">工大盒子</div>
         <div class="sheet-sub">合肥工业大学校园服务工具 · v${APP_VERSION}</div>
         <div class="info-rows" style="margin-bottom:4px">
           <div class="info-row"><span class="ik">服务来源</span><span class="iv">慧新易校 · 信息门户 · 雨课堂 · 智慧笑联 · 凯路水控</span></div>
           <div class="info-row"><span class="ik">雨课堂致谢</span><span class="iv">工小湖 (StalinDev54/gongxiaohu)</span></div>
+          <div class="info-row"><span class="ik">开源仓库</span><span class="iv"><button class="text-link" id="abRepo" style="padding:0;font-size:inherit">ItzAoneHax/HFUTBox</button></span></div>
           <div class="info-row"><span class="ik">隐私</span><span class="iv">账号与记录保存在本机</span></div>
           <div class="info-row"><span class="ik">性质</span><span class="iv">学生自制非官方工具</span></div>
         </div>
         <div class="license">Noto Sans SC · SIL OFL 1.1<br>工小湖 (gongxiaohu) · MIT License</div>
-        <button class="btn ghost" onclick="document.querySelector('.sheet-mask').click()">完成</button>
+        <button class="btn primary" id="abCheckUpd">${cached ? `发现新版本 v${escHtml(cached.version)}` : '检查更新'}</button>
+        <button class="btn ghost" style="margin-top:10px" onclick="document.querySelector('.sheet-mask').click()">完成</button>
       `);
+      sheet.querySelector('#abRepo').onclick = () => AppUpdater?.openUrl(AppUpdater.REPO_URL);
+      sheet.querySelector('#abCheckUpd').onclick = () => {
+        if (cached) UI.openUpdateSheet(cached);
+        else UI.checkForUpdate({ force: true });
+      };
+    },
+
+    /* ---------- 应用更新 ---------- */
+    async checkForUpdate(opts = {}) {
+      if (!window.AppUpdater) return;
+      const { force = true } = opts;
+      const btn = $('#abCheckUpd');
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spin"></span> 正在检查…';
+      }
+      const res = await AppUpdater.check(APP_VERSION, { force });
+      if (btn && btn.isConnected) {
+        btn.disabled = false;
+        btn.textContent = res.hasUpdate ? `发现新版本 v${res.version}` : '检查更新';
+      }
+      if (!res.ok) {
+        if (!res.busy) toast(res.error || '检查更新失败', false);
+        return;
+      }
+      if (res.hasUpdate) {
+        UI.openUpdateSheet(res);
+      } else if (res.empty) {
+        toast('暂无已发布的线上版本');
+      } else {
+        toast(`当前已是最新版本 (v${APP_VERSION})`);
+      }
+      if (currentTab === 'me') renderMe($('#page-me'));
+      if (currentTab === 'settings') renderSettings($('#page-settings'));
+    },
+
+    openUpdateSheet(info) {
+      if (!window.AppUpdater || !info) return;
+      const isNative = !!window.HXNative?.downloadUpdate;
+      const hasApk = !!info.assetUrl;
+      const meta = [
+        info.publishedAt ? '发布于 ' + AppUpdater.formatDate(info.publishedAt) : '',
+        info.assetName ? info.assetName : '',
+        info.assetSize ? AppUpdater.formatBytes(info.assetSize) : ''
+      ].filter(Boolean).join(' · ');
+      const notes = (info.body || '').trim() || '暂无更新说明';
+
+      const render = (ev) => {
+        const stUpd = AppUpdater.state;
+        const unknownTotal = stUpd.percent < 0;
+        const pct = unknownTotal ? 0 : Math.max(0, Math.min(100, stUpd.percent || 0));
+        const progText = stUpd.total > 0
+          ? `${AppUpdater.formatBytes(stUpd.loaded)} / ${AppUpdater.formatBytes(stUpd.total)}`
+          : (AppUpdater.formatBytes(stUpd.loaded) || '准备下载…');
+        const cur = $('#sheetRoot .sheet');
+        if (ev?.state === 'progress' && cur?.dataset.upd === '1' && !cur.inert) {
+          const bar = cur.querySelector('.upd-bar > i');
+          const txt = cur.querySelector('.upd-prog-text');
+          if (bar && txt) {
+            bar.style.width = (unknownTotal ? 35 : pct) + '%';
+            txt.innerHTML = `<span>${escHtml(progText)}</span><span>${unknownTotal ? '…' : pct + '%'}</span>`;
+            return;
+          }
+        }
+        const bodyHtml = `
+          <div class="sheet-title">发现新版本</div>
+          <div class="upd-ver">
+            <span class="old">v${escHtml(APP_VERSION)}</span>
+            <span>→</span>
+            <span class="new">v${escHtml(info.version || info.tag || '')}</span>
+          </div>
+          ${meta ? `<div class="upd-meta">${escHtml(meta)}</div>` : ''}
+          <div class="upd-notes">${escHtml(notes)}</div>
+          ${stUpd.downloading ? `
+            <div class="upd-prog">
+              <div class="upd-bar"><i style="width:${unknownTotal ? 35 : pct}%"></i></div>
+              <div class="upd-prog-text"><span>${escHtml(progText)}</span><span>${unknownTotal ? '…' : pct + '%'}</span></div>
+            </div>
+            <button class="btn ghost" id="updCancel">取消下载</button>
+          ` : stUpd.ready ? `
+            ${stUpd.needPermission ? '<div class="upd-meta" style="color:var(--warm-deep)">请在系统设置中允许“安装未知应用”，返回后将自动继续安装。</div>' : ''}
+            <button class="btn primary" id="updInstall">立即安装</button>
+            <button class="btn ghost" id="updClose" style="margin-top:10px">稍后</button>
+          ` : `
+            ${stUpd.error ? `<div class="err-banner">${I.warn}<span>${escHtml(stUpd.error)}</span></div>` : ''}
+            <button class="btn primary" id="updGo">${isNative && hasApk ? '立即下载更新' : (hasApk ? '下载新版本 APK' : '前往 GitHub 查看')}</button>
+            <div class="upd-actions">
+              <button class="btn ghost" id="updBrowser">浏览器打开</button>
+              <button class="btn ghost" id="updSkip">忽略此版本</button>
+            </div>
+          `}`;
+        const sheet = $('#sheetRoot .sheet');
+        if (sheet && sheet.dataset.upd === '1' && !sheet.inert) {
+          const grab = sheet.querySelector('.grab');
+          sheet.innerHTML = '';
+          if (grab) sheet.appendChild(grab);
+          sheet.insertAdjacentHTML('beforeend', bodyHtml);
+          bind(sheet);
+        } else {
+          const s = openSheet(bodyHtml);
+          s.dataset.upd = '1';
+          bind(s);
+        }
+      };
+
+      const bind = sheet => {
+        sheet.querySelector('#updGo')?.addEventListener('click', () => {
+          if (!isNative || !hasApk) {
+            AppUpdater.openUrl(hasApk ? info.assetUrl : (info.htmlUrl || AppUpdater.RELEASES_URL));
+            return;
+          }
+          AppUpdater.download(info, ev => {
+            const s = $('#sheetRoot .sheet');
+            if (s && s.dataset.upd === '1' && !s.inert) render(ev);
+          });
+          render();
+        });
+        sheet.querySelector('#updCancel')?.addEventListener('click', () => AppUpdater.cancel());
+        sheet.querySelector('#updInstall')?.addEventListener('click', () => AppUpdater.installPending());
+        sheet.querySelector('#updClose')?.addEventListener('click', closeSheet);
+        sheet.querySelector('#updBrowser')?.addEventListener('click', () => AppUpdater.openUrl(info.htmlUrl || AppUpdater.RELEASES_URL));
+        sheet.querySelector('#updSkip')?.addEventListener('click', () => {
+          AppUpdater.skipVersion(info.version);
+          closeSheet();
+          if (currentTab === 'me') renderMe($('#page-me'));
+          if (currentTab === 'settings') renderSettings($('#page-settings'));
+          toast(`已忽略 v${info.version}`);
+        });
+      };
+
+      render();
     }
   };
 
@@ -2391,7 +2540,7 @@
       <div class="group">
         ${!quickbar().includes('messages') ? row('meMessages','message','我的消息') : ''}
         ${row('meFeedback','doc','意见反馈')}
-        ${row('meAbout','apps','关于工大盒子','v' + APP_VERSION)}
+        ${row('meAbout','apps','关于工大盒子',(() => { const u = window.AppUpdater?.getCached(APP_VERSION); return u ? '新版本 v' + u.version : 'v' + APP_VERSION; })())}
       </div>
       ${bound ? `<div class="group">${row('meUnbind','user','解除绑定','',true)}</div>` : ''}`;
     const handlers = {
@@ -6806,5 +6955,19 @@
       if (changed && currentTab === 'overview') renderOverview($('#page-overview'),false);
       if (changed && currentTab === 'home') renderHome($('#page-home'),{auto:false});
     });
+  }
+  /* 启动后静默检查新版本（24 小时最多一次，可通过设置关闭） */
+  if (window.AppUpdater && st().settings.autoCheckUpdate !== false) {
+    setTimeout(() => {
+      AppUpdater.check(APP_VERSION, { silent: true }).then(res => {
+        if (!res?.ok || !res.hasUpdate || res.suppressed) return;
+        if (currentTab === 'me') renderMe($('#page-me'));
+        if (currentTab === 'settings') renderSettings($('#page-settings'));
+        toast(`发现新版本 v${res.version}`, true, {
+          label: '查看',
+          fn: () => UI.openUpdateSheet(res)
+        });
+      }).catch(() => {});
+    }, 2500);
   }
 })();

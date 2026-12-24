@@ -1,4 +1,4 @@
-package com.huixin.monitor;
+package com.hfutbox.app;
 
 import android.content.BroadcastReceiver;
 import android.content.Context;

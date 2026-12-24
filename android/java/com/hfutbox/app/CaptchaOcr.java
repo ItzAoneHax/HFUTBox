@@ -1,4 +1,4 @@
-package com.huixin.monitor;
+package com.hfutbox.app;
 
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;

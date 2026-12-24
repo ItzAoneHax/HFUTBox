@@ -1,8 +1,8 @@
 """记录型 HTTP(S) 代理：只记录目标主机与路径，正常转发流量。
 用于观察 App 真实连接的服务器。"""
-import asyncio, sys
+import asyncio, os, sys
 
-LOG = open(r'C:\Users\limin\IdeaProjects\HuiXin-Monitor\proxy_log.txt', 'a', encoding='utf-8')
+LOG = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'proxy_log.txt'), 'a', encoding='utf-8')
 
 def log(msg):
     LOG.write(msg + '\n'); LOG.flush()

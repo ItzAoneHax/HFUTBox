@@ -1,4 +1,4 @@
-package com.huixin.monitor;
+package com.hfutbox.app;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;

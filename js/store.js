@@ -7,7 +7,8 @@
 (function () {
   'use strict';
 
-  const KEY = 'huixin-dorm-power-v1';
+  const KEY = 'hfutbox-v1';
+  const LEGACY_KEY = 'huixin-dorm-power-v1';
 
   /* ---------- 工具 ---------- */
   const pad2 = n => String(n).padStart(2, '0');
@@ -38,6 +39,7 @@
         quickbar: [],         // 自定义快捷栏（页面 key，最多 3 个；首页/我的固定）
         monthlyBudget: 0,
         hideBalances: false,
+        autoCheckUpdate: true,
         theme: 'auto',       // 外观：auto(跟随系统) | light | dark
         pinned: []           // 首页置顶应用（act 顺序数组，见 renderHome 的 pinCatalog）
       },
@@ -71,7 +73,7 @@
   function load() {
     let saved = null;
     try {
-      saved = JSON.parse(localStorage.getItem(KEY));
+      saved = JSON.parse(localStorage.getItem(KEY) || localStorage.getItem(LEGACY_KEY));
     } catch (e) { /* 损坏则重建 */ }
     if (!saved || !saved.settings) {
       const st = defaultState();
@@ -402,8 +404,9 @@
       if (window.HXNative && HXNative.clearPortal) HXNative.clearPortal();
       if (window.HXNative && HXNative.pushTimetable) HXNative.pushTimetable('{"days":[]}');
       if (window.YKT) YKT.clearAllData();
+      if (window.AppUpdater) AppUpdater.clearCache();
       for (const k of Object.keys(localStorage)) {
-        if (k === KEY || ['campus.tasks.v1','campus.focus.v1','campus.countdown.v1','campus.gpa.v1','campus.meals.v1','searchHist','huixin-xl-auth','huixin-xl-reg','__jjwhy'].includes(k) ||
+        if (k === KEY || k === LEGACY_KEY || ['campus.tasks.v1','campus.focus.v1','campus.countdown.v1','campus.gpa.v1','campus.meals.v1','searchHist','hfutbox-xl-auth','hfutbox-xl-reg','huixin-xl-auth','huixin-xl-reg','__jjwhy'].includes(k) ||
             /^portal\.(e5\.|tt\.|holidays\.)/.test(k) || /^ykt\./.test(k)) localStorage.removeItem(k);
       }
       location.reload();

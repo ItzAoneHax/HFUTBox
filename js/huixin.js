@@ -639,17 +639,17 @@
       return { ok: false, msg: (r.data && (r.data.msg || r.data.debugMessage)) || '设备查询失败' };
     },
 
-    /* ---------- 账号（token 存本机 localStorage，键 huixin-xl-auth） ---------- */
+    /* ---------- 账号（token 存本机 localStorage，键 hfutbox-xl-auth） ---------- */
     auth() {
       try {
-        const a = JSON.parse(localStorage.getItem('huixin-xl-auth'));
+        const a = JSON.parse(localStorage.getItem('hfutbox-xl-auth') || localStorage.getItem('huixin-xl-auth'));
         return a && a.token ? a : null;
       } catch (e) { return null; }
     },
     saveAuth(a) {
-      try { localStorage.setItem('huixin-xl-auth', JSON.stringify(a)); } catch (e) { }
+      try { localStorage.setItem('hfutbox-xl-auth', JSON.stringify(a)); localStorage.removeItem('huixin-xl-auth'); } catch (e) { }
     },
-    clearAuth() { try { localStorage.removeItem('huixin-xl-auth'); } catch (e) { } },
+    clearAuth() { try { localStorage.removeItem('hfutbox-xl-auth'); localStorage.removeItem('huixin-xl-auth'); } catch (e) { } },
 
     /* 登录：POST /mp/h5/login {mobile,password,schoolId,campusId,...}
      * 生产实测：账号不存在 → result:false code 30004「小主人，该账号不存在 T ^ T」 */
@@ -659,7 +659,7 @@
         product: 1, system: 4, platform: 3,
         brand: window.HXNative ? 'android' : 'web',
         model: navigator.userAgent.slice(0, 32),
-        appVersion: '1.0.0', uniqueId: 'huixin-box', ip: ''
+        appVersion: '1.0.0', uniqueId: 'hfutbox', ip: ''
       };
       const r = await this.rawCall('/mp/h5/login', body);
       const d = r.data;
@@ -687,7 +687,7 @@
         product: 1, system: 4, platform: 3,
         brand: window.HXNative ? 'android' : 'web',
         model: navigator.userAgent.slice(0, 32),
-        appVersion: '1.0.0', uniqueId: 'huixin-box'
+        appVersion: '1.0.0', uniqueId: 'hfutbox'
       };
       const r = await this.rawCall('/mp/register', body);
       const d = r.data;
@@ -714,21 +714,23 @@
      * 之后该号在短信 tab 直走「重置密码并登录」，不再白耗一次验证码 */
     regHint: {
       get(mobile) {
-        try { return !!(JSON.parse(localStorage.getItem('huixin-xl-reg') || '{}')[mobile]); }
+        try { return !!(JSON.parse(localStorage.getItem('hfutbox-xl-reg') || localStorage.getItem('huixin-xl-reg') || '{}')[mobile]); }
         catch (e) { return false; }
       },
       set(mobile) {
         try {
-          const m = JSON.parse(localStorage.getItem('huixin-xl-reg') || '{}');
+          const m = JSON.parse(localStorage.getItem('hfutbox-xl-reg') || localStorage.getItem('huixin-xl-reg') || '{}');
           m[mobile] = Date.now();
-          localStorage.setItem('huixin-xl-reg', JSON.stringify(m));
+          localStorage.setItem('hfutbox-xl-reg', JSON.stringify(m));
+          localStorage.removeItem('huixin-xl-reg');
         } catch (e) { }
       },
       clear(mobile) {
         try {
-          const m = JSON.parse(localStorage.getItem('huixin-xl-reg') || '{}');
+          const m = JSON.parse(localStorage.getItem('hfutbox-xl-reg') || localStorage.getItem('huixin-xl-reg') || '{}');
           delete m[mobile];
-          localStorage.setItem('huixin-xl-reg', JSON.stringify(m));
+          localStorage.setItem('hfutbox-xl-reg', JSON.stringify(m));
+          localStorage.removeItem('huixin-xl-reg');
         } catch (e) { }
       }
     },

@@ -1,4 +1,4 @@
-package com.huixin.monitor;
+package com.hfutbox.app;
 
 import android.app.Activity;
 import android.content.Context;
@@ -282,6 +282,38 @@ public class Bridge {
   @JavascriptInterface
   public String version() {
     return "1.0";
+  }
+
+  /* ---- GitHub Releases 应用内自动更新 ---- */
+  @JavascriptInterface
+  public void checkUpdate(final String currentVersion, final String jsCallback) {
+    pool.execute(() -> {
+      String out = AppUpdater.checkUpdate(ctx, currentVersion);
+      main.post(() -> web.evaluateJavascript(jsCallback + out + ")", null));
+    });
+  }
+
+  @JavascriptInterface
+  public void downloadUpdate(final String payloadJson, final String jsCallback) {
+    pool.execute(() -> AppUpdater.downloadAndInstall(ctx, payloadJson, ev -> {
+      final String out = ev.toString();
+      main.post(() -> web.evaluateJavascript(jsCallback + out + ")", null));
+    }));
+  }
+
+  @JavascriptInterface
+  public void cancelUpdate() {
+    AppUpdater.cancelDownload();
+  }
+
+  @JavascriptInterface
+  public void installPendingUpdate() {
+    main.post(() -> AppUpdater.installPending(ctx));
+  }
+
+  @JavascriptInterface
+  public void openUrl(final String url) {
+    main.post(() -> AppUpdater.openExternalUrl(ctx, url));
   }
 
   /* ---- Edge-to-edge：系统栏 inset 查询与状态栏图标风格 ----

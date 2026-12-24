@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.huixin.monitor"
+    package="com.hfutbox.app"
     android:versionCode="66"
     android:versionName="3.6.2">
     <!-- 版本号唯一出处：js/app.js 顶部的 APP_VERSION / APP_VERSION_CODE，
@@ -11,6 +11,8 @@
   <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
   <!-- 扫一扫：WebView getUserMedia 实时取景解码 -->
   <uses-permission android:name="android.permission.CAMERA"/>
+  <!-- 应用内自动更新：Android 8.0+ 拉起系统 APK 安装器 -->
+  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
 
   <application
       android:label="@string/app_name"
@@ -64,5 +66,12 @@
         android:name=".TimetableViewsService"
         android:exported="true"
         android:permission="android.permission.BIND_REMOTEVIEWS"/>
+
+    <!-- 自动更新 APK 私有文件共享（无 AndroidX 依赖，仅暴露 cacheDir/updates/*.apk） -->
+    <provider
+        android:name=".UpdateFileProvider"
+        android:authorities="com.hfutbox.app.updateprovider"
+        android:exported="false"
+        android:grantUriPermissions="true"/>
   </application>
 </manifest>

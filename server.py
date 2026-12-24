@@ -278,9 +278,9 @@ def _captcha_ocr(png_bytes):
 
 def _webvpn_handler(self):
     """POST /webvpn_proxy  {action:'req'|'captcha'|'login', ...}"""
-    if os.environ.get('HUIXIN_OFFLINE'):
+    if os.environ.get('HFUTBOX_OFFLINE'):
         # 测试模式：外发一律 503，客户端走"已有缓存+失败提示"分支，结果确定
-        self._json(503, {'error': 'offline (HUIXIN_OFFLINE)'})
+        self._json(503, {'error': 'offline (HFUTBOX_OFFLINE)'})
         return
     length = int(self.headers.get('Content-Length') or 0)
     raw = self.rfile.read(length) if length else b''
@@ -379,8 +379,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def _xl_proxy(self):
         """POST /xl_proxy {path, body, token} -> mapi.xiaolianhb.com（JSON）
         免登录端点与 accessToken 鉴权端点统一走此通道（协议见 js/huixin.js）"""
-        if os.environ.get('HUIXIN_OFFLINE'):
-            self._json(503, {'error': 'offline (HUIXIN_OFFLINE)'})
+        if os.environ.get('HFUTBOX_OFFLINE'):
+            self._json(503, {'error': 'offline (HFUTBOX_OFFLINE)'})
             return
         length = int(self.headers.get('Content-Length') or 0)
         raw = self.rfile.read(length) if length else None
@@ -429,8 +429,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def _ykt_proxy(self):
         """POST /ykt_proxy {url, method, headers, body, binary, multipart, timeout, aiProxy}"""
-        if os.environ.get('HUIXIN_OFFLINE'):
-            self._json(503, {'error': 'offline (HUIXIN_OFFLINE)'})
+        if os.environ.get('HFUTBOX_OFFLINE'):
+            self._json(503, {'error': 'offline (HFUTBOX_OFFLINE)'})
             return
         length = int(self.headers.get('Content-Length') or 0)
         raw = self.rfile.read(length) if length else b''

@@ -19,10 +19,10 @@ PLATFORM = os.path.join(SDK, 'platforms', 'android-35', 'android.jar')
 BUILD = os.path.join(HERE, 'build')
 GEN = os.path.join(BUILD, 'gen')   # aapt2 link --java 产出的 R.java 目录
 PREVIEW = '--preview' in sys.argv
-APK_OUT = os.path.join(HERE, 'HuiXinMonitor-preview.apk' if PREVIEW else 'HuiXinMonitor-debug.apk')
+APK_OUT = os.path.join(HERE, 'HFUTBox-preview.apk' if PREVIEW else 'HFUTBox-debug.apk')
 
-KEYSTORE = os.path.join(BUILD, 'debug.keystore')
-KS_PASS = 'huixin2026'
+KEYSTORE = os.path.join(BUILD, 'hfutbox-debug.keystore')
+KS_PASS = 'hfutbox2026'
 
 # 验证码自动识别（onnxruntime-android + ddddocr old 模型，端侧离线推理）
 ORT_AAR = os.path.join(HERE, 'libs', 'onnxruntime-android-1.18.0.aar')
@@ -84,8 +84,8 @@ def compile_java(classpath):
     if os.path.exists(classes):
         shutil.rmtree(classes)
     os.makedirs(classes)
-    srcs = glob.glob(os.path.join(HERE, 'java', 'com', 'huixin', 'monitor', '*.java'))
-    rjava = os.path.join(GEN, 'com', 'huixin', 'monitor', 'R.java')
+    srcs = glob.glob(os.path.join(HERE, 'java', 'com', 'hfutbox', 'app', '*.java'))
+    rjava = os.path.join(GEN, 'com', 'hfutbox', 'app', 'R.java')
     if os.path.exists(rjava):
         srcs.append(rjava)   # 小组件等原生代码引用 R.id/R.layout/R.color
     run(['javac', '--release', '8', '-encoding', 'UTF-8',
@@ -95,7 +95,7 @@ def compile_java(classpath):
 
 def make_dex(classes, extra_jars):
     """d8 dex 化：应用 class + onnxruntime classes.jar（输出同目录合并 dex）"""
-    inputs = glob.glob(os.path.join(classes, 'com', 'huixin', 'monitor', '*.class')) \
+    inputs = glob.glob(os.path.join(classes, 'com', 'hfutbox', 'app', '*.class')) \
         + list(extra_jars)
     run([os.path.join(BT, 'd8.bat'), '--release', '--lib', PLATFORM,
          '--min-api', '24', '--output', BUILD] + inputs)
@@ -130,8 +130,10 @@ def link_resources(assets):
     manifest = os.path.join(HERE, 'AndroidManifest.xml')
     if PREVIEW:
         with open(manifest, encoding='utf-8') as src:
-            xml = src.read().replace('package="com.huixin.monitor"', 'package="com.huixin.monitor.preview"')
-        xml = xml.replace('android:name=".', 'android:name="com.huixin.monitor.')
+            xml = src.read().replace('package="com.hfutbox.app"', 'package="com.hfutbox.app.preview"')
+        xml = xml.replace('android:authorities="com.hfutbox.app.updateprovider"',
+                          'android:authorities="com.hfutbox.app.preview.updateprovider"')
+        xml = xml.replace('android:name=".', 'android:name="com.hfutbox.app.')
         xml = xml.replace('@string/app_name', '工大盒子预览版')
         manifest = os.path.join(BUILD, 'preview.xml')
         with open(manifest, 'w', encoding='utf-8') as dest:
@@ -144,7 +146,7 @@ def link_resources(assets):
     run([os.path.join(BT, 'aapt2.exe'), 'link',
          '-o', apk,
          '-I', PLATFORM,
-         '--manifest', manifest, '--custom-package', 'com.huixin.monitor',
+         '--manifest', manifest, '--custom-package', 'com.hfutbox.app',
          '-A', assets,
          '--java', GEN,
          '--min-sdk-version', '24',
@@ -176,10 +178,10 @@ def align_and_sign(apk):
     run([os.path.join(BT, 'zipalign.exe'), '-f', '4', apk, aligned])
     if not os.path.exists(KEYSTORE):
         run(['keytool', '-genkeypair', '-v',
-             '-keystore', KEYSTORE, '-alias', 'huixin',
+             '-keystore', KEYSTORE, '-alias', 'hfutbox',
              '-keyalg', 'RSA', '-keysize', '2048', '-validity', '10950',
              '-storepass', KS_PASS, '-keypass', KS_PASS,
-             '-dname', 'CN=HuiXin Monitor,O=Personal,C=CN'])
+             '-dname', 'CN=HFUTBox,O=Personal,C=CN'])
     run([os.path.join(BT, 'apksigner.bat'), 'sign',
          '--ks', KEYSTORE, '--ks-pass', 'pass:' + KS_PASS,
          '--key-pass', 'pass:' + KS_PASS,

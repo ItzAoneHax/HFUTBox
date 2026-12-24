@@ -1,4 +1,4 @@
-package com.huixin.monitor;
+package com.hfutbox.app;
 
 import android.Manifest;
 import android.app.Activity;
@@ -73,6 +73,12 @@ public class MainActivity extends Activity {
       content.requestApplyInsets();
     }
     scheduleSync(this);
+  }
+
+  @Override
+  protected void onResume() {
+    super.onResume();
+    AppUpdater.onHostResume(this);
   }
 
   @Override
@@ -280,7 +286,7 @@ public class MainActivity extends Activity {
 
   static PendingIntent syncIntent(Context ctx) {
     Intent i = new Intent(ctx, AlarmReceiver.class);
-    i.setAction("com.huixin.monitor.SYNC");
+    i.setAction("com.hfutbox.app.SYNC");
     return PendingIntent.getBroadcast(ctx, 1, i,
         PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
   }
