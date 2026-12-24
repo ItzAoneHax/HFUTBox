@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 今日课表小组件：默认 2×3，可拉伸 2×2 ~ 4×5（minResize/maxResize 旧公式
+     n*70-30dp；targetCellWidth/Height 供 Android 12+ 直接按格数取位）。
+     行数随高度自适应（见 TimetableWidget.rowsFor），拉伸后立即重绘。
+     30 分钟系统周期刷新兜底跨天翻转（数据在应用内更新时即时刷新）。 -->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:minWidth="110dp"
+    android:minHeight="110dp"
+    android:minResizeWidth="110dp"
+    android:minResizeHeight="110dp"
+    android:targetCellWidth="2"
+    android:targetCellHeight="3"
+    android:maxResizeWidth="320dp"
+    android:maxResizeHeight="560dp"
+    android:updatePeriodMillis="1800000"
+    android:initialLayout="@layout/widget_timetable_v2"
+    android:previewLayout="@layout/widget_timetable_v2"
+    android:resizeMode="horizontal|vertical"
+    android:widgetCategory="home_screen"
+    android:description="@string/widget_tt_desc"/>

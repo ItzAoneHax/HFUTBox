@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 自适应图标背景：与概览页 hero 卡片同款 135° 品牌渐变（左上→右下） -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+  <gradient
+    android:angle="315"
+    android:startColor="#3D7BFF"
+    android:centerColor="#2E5FE8"
+    android:endColor="#5B4CE8" />
+</shape>

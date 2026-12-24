@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108">
+  <defs>
+    <linearGradient id="sky" x1=".17" x2=".72" y2="1">
+      <stop stop-color="#39b9ff"/><stop offset=".48" stop-color="#2169f8"/><stop offset="1" stop-color="#2945cf"/>
+    </linearGradient>
+    <linearGradient id="leaf" x2=".4" y2="1">
+      <stop stop-color="#edfffe"/><stop offset="1" stop-color="#93edff"/>
+    </linearGradient>
+    <linearGradient id="ribbon" x2="0" y2="1">
+      <stop stop-color="#ffde68"/><stop offset="1" stop-color="#ff9750"/>
+    </linearGradient>
+    <mask id="seal">
+      <path fill="white" d="M50 25Q54 23 58 25L82 35.8Q87 38.5 82 41L58 52.2Q54 54 50 52.2L26 41Q21 38.5 26 35.8Z"/>
+      <path stroke="black" stroke-width="4.2" stroke-linecap="round" d="M40 38.5 54 32m-1 13 15-7M47.5 35l13 6.4"/>
+    </mask>
+  </defs>
+  <g id="background">
+    <path fill="url(#sky)" d="M0 0h108v108H0z"/>
+    <path fill="#0831b1" opacity=".14" d="M0 88Q49 98 108 42v66H0Z"/>
+    <path fill="#8efaff" opacity=".12" d="M0 54Q31 16 108 14V0H0Z"/>
+  </g>
+  <g id="mark" transform="translate(4.32 4.32) scale(.92)">
+    <path fill="url(#leaf)" d="M28 48.5 34.5 51.4v12.9l3.7-1 3.8 4.4V54.8L51.5 59v23L33 73.2Q28 70.8 28 65Z"/>
+    <path fill="white" d="M80 48.5 56.5 59v23L75 73.2Q80 70.8 80 65Z"/>
+    <path id="bookmark" fill="url(#ribbon)" d="M34.5 51.4 42 54.8v12.9l-3.8-4.4-3.7 1Z"/>
+    <path mask="url(#seal)" d="M21 23h66v32H21z" fill="white"/>
+  </g>
+</svg>

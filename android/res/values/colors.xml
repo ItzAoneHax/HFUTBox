@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <color name="icon_bg">#0A84FF</color>
+
+  <!-- 今日课表小组件（浅色） -->
+  <color name="w_bg">#FFFFFF</color>
+  <color name="w_stroke">#E8E8ED</color>
+  <color name="w_title">#1D1D1F</color>
+  <color name="w_text">#3A3A3C</color>
+  <color name="w_sub">#8E8E93</color>
+  <color name="w_accent">#2E6BE8</color>
+</resources>

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- 今日课表小组件（深色：随系统夜间模式自动切换） -->
+  <color name="w_bg">#1C1C22</color>
+  <color name="w_stroke">#2E2E36</color>
+  <color name="w_title">#F5F5F7</color>
+  <color name="w_text">#E5E5EA</color>
+  <color name="w_sub">#98989F</color>
+  <color name="w_accent">#7DA5FF</color>
+</resources>

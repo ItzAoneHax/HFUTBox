@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 课次行（ListView item，由 TimetableViewsService.Factory 渲染）：
+     左列开始时间（课程色），右侧名称 + 教室两行；无教室的课 meta 由代码置 GONE。 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/w_item"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="horizontal"
+    android:gravity="center_vertical"
+    android:paddingTop="3dp"
+    android:paddingBottom="3dp">
+  <TextView
+      android:id="@+id/w_time"
+      android:layout_width="48dp"
+      android:layout_height="wrap_content"
+      android:textColor="@color/w_accent"
+      android:textSize="12sp"
+      android:textStyle="bold"/>
+  <LinearLayout
+      android:layout_width="0dp"
+      android:layout_height="wrap_content"
+      android:layout_weight="1"
+      android:layout_marginLeft="8dp"
+      android:orientation="vertical">
+    <TextView
+        android:id="@+id/w_name"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:maxLines="1"
+        android:ellipsize="end"
+        android:textColor="@color/w_text"
+        android:textSize="13sp"/>
+    <TextView
+        android:id="@+id/w_meta"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:maxLines="1"
+        android:ellipsize="end"
+        android:textColor="@color/w_sub"
+        android:textSize="11sp"/>
+  </LinearLayout>
+</LinearLayout>

@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 今日课表小组件（2×2 ~ 4×5 可拉伸，可滚动）：头部 日期/周次/假日 +
+     课次列表（RemoteViews ListView，行数不限、超出滚动，item 渲染在
+     TimetableViewsService）+ 空态（与列表互斥显示）。
+     点按任意区域深链打开课程表页。 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="@drawable/widget_bg"
+    android:paddingLeft="12dp"
+    android:paddingRight="12dp"
+    android:paddingTop="10dp"
+    android:paddingBottom="10dp">
+
+  <TextView
+      android:id="@+id/w_title"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:text="@string/widget_tt_label"
+      android:textColor="@color/w_title"
+      android:textSize="16sp"
+      android:textStyle="bold"/>
+
+  <TextView
+      android:id="@+id/w_date"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:layout_marginTop="1dp"
+      android:maxLines="1"
+      android:ellipsize="end"
+      android:textColor="@color/w_sub"
+      android:textSize="12sp"/>
+
+  <ListView
+      android:id="@+id/w_courses"
+      android:layout_width="match_parent"
+      android:layout_height="0dp"
+      android:layout_weight="1"
+      android:layout_marginTop="7dp"
+      android:divider="@null"
+      android:dividerHeight="0dp"
+      android:scrollbars="none"
+      android:overScrollFooter="@null"
+      android:listSelector="@android:color/transparent"/>
+
+  <TextView
+      android:id="@+id/w_empty"
+      android:layout_width="match_parent"
+      android:layout_height="0dp"
+      android:layout_weight="1"
+      android:gravity="center"
+      android:lineSpacingExtra="3dp"
+      android:textColor="@color/w_sub"
+      android:textSize="13sp"
+      android:visibility="gone"/>
+</LinearLayout>

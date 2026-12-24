@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="app_name">工大盒子</string>
+
+  <!-- 桌面小组件 -->
+  <string name="widget_tt_label">今日课表</string>
+  <string name="widget_tt_desc">查看今天的课程与考试安排，可调整大小（2×2 至 4×5），点按打开课程表</string>
+</resources>
