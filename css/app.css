@@ -1094,3 +1094,66 @@ html[data-theme=dark] .tt-block:not(.tt-exam):not(.tt-event) b { filter:brightne
 .exam-past strong { color:var(--ios-label3); }
 
 #navExport { width:auto; color:var(--ios-blue); white-space:nowrap; }
+
+/* ================= 分表可用天数、通知提示、洗衣倒计时与常用机位 ================= */
+.meter-grid .mc-sub { gap:4px; flex-wrap:wrap; align-items:center; }
+.mc-est { font-weight:600; color:var(--ios-label2); font-variant-numeric:tabular-nums; }
+.mc-est.low { color:var(--danger-soft-text); background:var(--danger-soft-bg); padding:1px 6px; border-radius:8px; font-size:0.6875rem; }
+
+.notify-tip {
+  display:flex; align-items:center; justify-content:space-between; gap:10px;
+  margin-top:10px; padding:10px 12px; border-radius:12px;
+  background:var(--danger-soft-bg); color:var(--danger-soft-text); font-size:0.8125rem; line-height:1.45;
+}
+.notify-tip .text-link { flex:none; margin:0; font-weight:600; white-space:nowrap; }
+
+.wash-timer-card {
+  margin-bottom:14px; padding:14px 16px; border-radius:16px;
+  border:1px solid rgba(14,157,184,.22);
+}
+.wash-timer-card.is-done { border-color:rgba(52,199,89,.35); }
+.wt-head { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.wt-title { display:flex; align-items:center; gap:7px; font-size:0.9375rem; font-weight:700; color:var(--ios-label); }
+.wt-dot { width:8px; height:8px; border-radius:50%; background:#0E9DB8; flex:none; box-shadow:0 0 0 3px rgba(14,157,184,.2); }
+.wt-dot.done { background:#34C759; box-shadow:0 0 0 3px rgba(52,199,89,.22); }
+.wt-num { font-size:1.125rem; font-weight:800; color:#0E9DB8; font-variant-numeric:tabular-nums; }
+.wash-timer-card.is-done .wt-num { color:var(--light-deep); }
+.wt-meta { margin-top:5px; font-size:0.8125rem; color:var(--ios-label3); }
+.wt-track { margin:10px 0 8px; height:6px; border-radius:99px; background:var(--ios-fill); overflow:hidden; }
+.wt-track i { display:block; height:100%; border-radius:99px; background:linear-gradient(90deg,#119bab,#34C759); transition:width .4s ease; }
+.wt-actions { display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:0.78125rem; color:var(--ios-label3); }
+.wt-actions .text-link { margin:0; font-size:0.8125rem; font-weight:600; }
+
+.wash-fav-head { display:flex; align-items:center; justify-content:space-between; margin:12px 4px 8px; }
+.wash-probe-btn { display:inline-flex; align-items:center; gap:4px; margin:0; font-size:0.8125rem; }
+.wash-probe-btn svg { width:14px; height:14px; }
+.wash-fav-note { margin:0 4px 8px; font-size:0.75rem; color:var(--ios-label3); }
+.wash-fav-empty { margin:4px 4px 14px; text-align:center; font-size:0.78125rem; color:var(--ios-label3); }
+.wash-fav-list { margin-bottom:14px; }
+.wash-dev-row { gap:8px; padding:10px 12px 10px 16px; }
+.wash-dev-main { flex:1; min-width:0; text-align:left; display:flex; flex-direction:column; gap:2px; padding:2px 0; cursor:pointer; }
+.wash-dev-title { display:flex; align-items:center; gap:4px; font-size:0.9375rem; font-weight:600; color:var(--ios-label); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.wd-star { display:inline-flex; color:#F58A07; flex:none; }
+.wd-star svg { width:13px; height:13px; }
+.wash-dev-sub { font-size:0.75rem; color:var(--ios-label3); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.wash-status {
+  flex:none; font-size:0.71875rem; font-weight:600; padding:3px 8px; border-radius:99px;
+  background:var(--ios-fill); color:var(--ios-label3); white-space:nowrap;
+}
+.wash-status.idle { background:rgba(31,169,77,.14); color:var(--light-deep); }
+.wash-status.busy { background:rgba(245,138,7,.16); color:var(--ac-deep); }
+.wash-status.online { background:rgba(56,102,219,.13); color:var(--ios-blue); }
+.wash-status.offline,.wash-status.closed,.wash-status.err { background:var(--danger-soft-bg); color:var(--danger-soft-text); }
+.wash-dev-edit {
+  flex:none; width:32px; height:32px; border-radius:9px; display:inline-flex; align-items:center; justify-content:center;
+  color:var(--ios-label3); cursor:pointer;
+}
+.wash-dev-edit:active { background:var(--ios-fill); }
+.wash-dev-edit svg { width:16px; height:16px; }
+
+.xl-dev-actions { display:flex; align-items:center; justify-content:center; gap:18px; margin-top:10px; flex-wrap:wrap; }
+.xl-dev-actions .text-link { display:inline-flex; align-items:center; gap:4px; margin:0; font-size:0.84375rem; }
+.xl-dev-actions svg { width:15px; height:15px; }
+.ok-timer-tip { margin-top:10px; font-size:0.8125rem; color:var(--ios-label2); }
+.ok-timer-tip .text-link { margin:0 0 0 6px; font-size:0.8125rem; }
+.info-row .iv.mono { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:0.8125rem; }

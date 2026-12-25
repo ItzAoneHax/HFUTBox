@@ -1,0 +1,283 @@
+/* =========================================================
+ * 学工系统内置子页面样式（复用工大盒子主题、配色、密度与暗色变量）
+ * ========================================================= */
+
+/* ---------- 通用状态胶囊与卡片头 ---------- */
+.xg-pill {
+  display: inline-flex; align-items: center; gap: 4px; flex: none;
+  padding: 3px 9px; border-radius: 999px; font-size: 0.75rem; font-weight: 650;
+  background: var(--soft); color: var(--ios-blue); white-space: nowrap; max-width: 100%;
+  overflow: hidden; text-overflow: ellipsis;
+}
+.xg-pill.ok { background: color-mix(in srgb, var(--light-deep) 14%, var(--ios-card)); color: var(--light-deep); }
+.xg-pill.warn { background: color-mix(in srgb, var(--ac-deep) 16%, var(--ios-card)); color: var(--ac-deep); }
+.xg-pill.danger { background: var(--danger-soft-bg); color: var(--danger-soft-text); }
+.xg-pill.muted { background: var(--ios-fill); color: var(--ios-label3); }
+
+.xg-hero {
+  padding: 16px; margin-bottom: 14px;
+}
+.xg-hero-top {
+  display: flex; align-items: center; gap: 12px; min-width: 0;
+}
+.xg-hero-ico {
+  width: 44px; height: 44px; border-radius: 14px; flex: none;
+  display: grid; place-items: center; color: #fff;
+}
+.xg-hero-ico svg { width: 23px; height: 23px; }
+.xg-hero-meta { flex: 1 1 auto; min-width: 0; }
+.xg-hero-title {
+  font-size: 1rem; font-weight: 700; color: var(--ios-label);
+  overflow-wrap: anywhere; line-height: 1.35;
+}
+.xg-hero-sub {
+  font-size: 0.78125rem; color: var(--ios-label3); margin-top: 3px;
+  overflow-wrap: anywhere; line-height: 1.45;
+}
+.xg-hero-foot {
+  margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--ios-sep);
+  font-size: 0.78125rem; color: var(--ios-label2); line-height: 1.5;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+}
+.xg-hero-actions {
+  display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px;
+}
+.xg-hero-actions .btn { flex: 1 1 110px; min-height: 40px; padding: 9px 12px; font-size: 0.875rem; }
+
+/* ---------- 三列统计条 ---------- */
+.xg-stats {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;
+  margin-bottom: 14px;
+}
+.xg-stat-cell {
+  background: var(--ios-card); border-radius: var(--radius); box-shadow: var(--shadow);
+  padding: 12px 8px; text-align: center; min-width: 0;
+}
+.xg-stat-cell small {
+  display: block; font-size: 0.71875rem; color: var(--ios-label3);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.xg-stat-cell strong {
+  display: block; margin-top: 4px; font-size: 1.125rem; font-weight: 750;
+  color: var(--ios-label); font-variant-numeric: tabular-nums;
+}
+.xg-stat-cell.accent strong { color: var(--ios-blue); }
+.xg-stat-cell.ok strong { color: var(--light-deep); }
+.xg-stat-cell.warn strong { color: var(--ac-deep); }
+
+/* ---------- 横向筛选胶囊条 ---------- */
+.xg-chips {
+  display: flex; align-items: center; gap: 7px; overflow-x: auto;
+  padding: 2px 2px 10px; margin-bottom: 4px;
+  scrollbar-width: none; -webkit-overflow-scrolling: touch;
+}
+.xg-chips::-webkit-scrollbar { display: none; }
+.xg-chip {
+  flex: none; padding: 6px 12px; border-radius: 999px; font-size: 0.8125rem; font-weight: 600;
+  background: var(--ios-card); color: var(--ios-label2);
+  border: 1px solid var(--ios-sep); white-space: nowrap; transition: background-color .15s, color .15s;
+}
+.xg-chip.on {
+  background: var(--solid); color: #fff; border-color: transparent;
+}
+
+/* ---------- 搜索栏 ---------- */
+.xg-search-row {
+  display: flex; align-items: center; gap: 8px; margin-bottom: 12px; min-width: 0;
+}
+.xg-search-row .srch-bar { flex: 1 1 auto; margin: 0; min-width: 0; }
+.xg-search-row .btn { width: auto; flex: none; padding: 0 14px; min-height: 40px; font-size: 0.875rem; white-space: nowrap; }
+
+/* ---------- 列表条目增强 ---------- */
+.xg-row {
+  display: flex; align-items: flex-start; gap: 11px; padding: 13px 15px;
+  min-width: 0; width: 100%; text-align: left; position: relative;
+}
+.xg-row + .xg-row::before {
+  content: ""; position: absolute; top: 0; left: 15px; right: 15px; height: 1px; background: var(--ios-sep);
+}
+.xg-row.clickable { cursor: pointer; }
+.xg-row.clickable:active { background: var(--ios-fill); }
+.xg-row-main { flex: 1 1 auto; min-width: 0; }
+.xg-row-title {
+  font-size: 0.9375rem; font-weight: 600; color: var(--ios-label);
+  line-height: 1.4; overflow-wrap: anywhere;
+  display: flex; align-items: flex-start; gap: 6px; flex-wrap: wrap;
+}
+.xg-row-sub {
+  font-size: 0.78125rem; color: var(--ios-label3); margin-top: 4px;
+  line-height: 1.45; overflow-wrap: anywhere;
+}
+.xg-row-meta {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px;
+}
+.xg-row-end {
+  flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 5px;
+  max-width: 36%;
+}
+.xg-top-tag {
+  display: inline-block; padding: 1px 6px; border-radius: 5px;
+  font-size: 0.6875rem; font-weight: 700; background: var(--danger-soft-bg);
+  color: var(--danger-soft-text); flex: none; margin-top: 2px;
+}
+.xg-mini-tag {
+  display: inline-block; padding: 1px 7px; border-radius: 6px;
+  font-size: 0.6875rem; font-weight: 600; background: var(--ios-fill);
+  color: var(--ios-label2); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.xg-mini-tag.ok { background: color-mix(in srgb, var(--light-deep) 14%, var(--ios-card)); color: var(--light-deep); }
+.xg-mini-tag.warn { background: color-mix(in srgb, var(--ac-deep) 14%, var(--ios-card)); color: var(--ac-deep); }
+
+/* ---------- 分段控件（紧凑适配 320px 宽四列） ---------- */
+.xg-seg { margin-bottom: 12px; }
+.xg-seg.cols4 .seg-item { font-size: 0.8125rem; padding: 0 2px; }
+
+/* ---------- 审核流程时间线 ---------- */
+.xg-flow {
+  list-style: none; margin: 0; padding: 12px 14px;
+  background: var(--ios-card); border-radius: var(--radius); box-shadow: var(--shadow);
+}
+.xg-flow-item {
+  position: relative; padding: 0 0 14px 30px; min-width: 0;
+}
+.xg-flow-item:last-child { padding-bottom: 0; }
+.xg-flow-item::before {
+  content: ""; position: absolute; left: 9px; top: 20px; bottom: 0; width: 2px;
+  background: var(--ios-sep);
+}
+.xg-flow-item:last-child::before { display: none; }
+.xg-flow-dot {
+  position: absolute; left: 0; top: 1px; width: 20px; height: 20px; border-radius: 50%;
+  display: grid; place-items: center; font-size: 0.6875rem; font-weight: 700;
+  background: var(--ios-fill); color: var(--ios-label3);
+}
+.xg-flow-item.done .xg-flow-dot { background: var(--light-deep); color: #fff; }
+.xg-flow-item.active .xg-flow-dot { background: var(--ac-deep); color: #fff; }
+.xg-flow-item.danger .xg-flow-dot { background: var(--danger); color: #fff; }
+.xg-flow-title { font-size: 0.875rem; font-weight: 650; color: var(--ios-label); }
+.xg-flow-note {
+  margin-top: 4px; padding: 7px 10px; border-radius: 10px;
+  background: var(--ios-fill); font-size: 0.78125rem; color: var(--ios-label2);
+  line-height: 1.5; overflow-wrap: anywhere;
+}
+
+/* ---------- 表单与去向卡片（节假日申请 / 请假申请 / 延期返校） ---------- */
+.xg-form { display: flex; flex-direction: column; gap: 11px; margin-top: 8px; }
+.xg-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.xg-field-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+.xg-label { font-size: 0.8125rem; font-weight: 600; color: var(--ios-label2); }
+.xg-label em { color: var(--danger); font-style: normal; margin-left: 2px; }
+.xg-select, .xg-textarea {
+  width: 100%; border-radius: 12px; border: 1px solid var(--ios-sep);
+  background: var(--ios-fill); color: var(--ios-label); padding: 10px 12px;
+  font: inherit; font-size: 0.9375rem; box-sizing: border-box;
+}
+.xg-textarea { min-height: 76px; resize: vertical; line-height: 1.5; }
+.xg-dir-card {
+  padding: 12px 13px; border-radius: 14px; background: var(--ios-fill);
+  border: 1px solid var(--ios-sep); display: flex; flex-direction: column; gap: 5px;
+}
+.xg-dir-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.xg-dir-title { font-size: 0.875rem; font-weight: 700; color: var(--ios-label); overflow-wrap: anywhere; }
+.xg-dir-ops { display: flex; align-items: center; gap: 10px; flex: none; }
+.xg-dir-ops button { font-size: 0.78125rem; font-weight: 600; color: var(--ios-blue); }
+.xg-dir-ops button.del { color: var(--danger); }
+.xg-dir-line { font-size: 0.78125rem; color: var(--ios-label2); line-height: 1.45; overflow-wrap: anywhere; }
+.xg-dir-editor {
+  padding: 12px; border-radius: 14px; border: 1px dashed var(--ios-blue);
+  background: color-mix(in srgb, var(--ios-blue) 5%, var(--ios-card));
+  display: flex; flex-direction: column; gap: 10px;
+}
+.xg-hint-box {
+  padding: 10px 12px; border-radius: 12px; background: var(--soft);
+  color: var(--ios-label2); font-size: 0.78125rem; line-height: 1.55; overflow-wrap: anywhere;
+}
+
+/* ---------- 公告富文本正文与附件 ---------- */
+.xg-article-meta {
+  font-size: 0.78125rem; color: var(--ios-label3); margin: 6px 0 12px;
+  line-height: 1.5; display: flex; flex-wrap: wrap; gap: 6px 12px;
+}
+.xg-article {
+  font-size: 0.90625rem; line-height: 1.72; color: var(--ios-label);
+  overflow-wrap: anywhere; word-break: break-word;
+  padding: 12px 0; border-top: 1px solid var(--ios-sep);
+}
+.xg-article p { margin: 0 0 10px; }
+.xg-article img { max-width: 100%; height: auto; border-radius: 10px; display: block; margin: 8px auto; }
+.xg-article a { color: var(--ios-blue); text-decoration: underline; }
+.xg-article ul, .xg-article ol { padding-left: 20px; margin: 0 0 10px; }
+.xg-tbl-wrap { width: 100%; overflow-x: auto; margin: 8px 0; }
+.xg-article table { border-collapse: collapse; width: 100%; font-size: 0.8125rem; }
+.xg-article td, .xg-article th { border: 1px solid var(--ios-sep); padding: 6px 8px; text-align: left; }
+.xg-attach-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 10px 12px; border-radius: 12px; background: var(--ios-fill); margin-top: 8px;
+}
+.xg-attach-name { font-size: 0.84375rem; color: var(--ios-label); overflow-wrap: anywhere; flex: 1 1 auto; }
+
+/* ---------- 综合测评指标对比条 ---------- */
+.xg-radar-list {
+  background: var(--ios-card); border-radius: var(--radius); box-shadow: var(--shadow);
+  padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; margin-bottom: 14px;
+}
+.xg-radar-head {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+  font-size: 0.84375rem;
+}
+.xg-radar-head b { color: var(--ios-label); font-weight: 650; }
+.xg-radar-head span { font-size: 0.78125rem; color: var(--ios-label3); font-variant-numeric: tabular-nums; }
+.xg-radar-track {
+  position: relative; height: 8px; border-radius: 99px; background: var(--ios-fill);
+  margin-top: 6px; overflow: visible;
+}
+.xg-radar-fill {
+  height: 100%; border-radius: 99px; background: linear-gradient(90deg, var(--start), var(--end));
+}
+.xg-radar-avg {
+  position: absolute; top: -3px; bottom: -3px; width: 2px; border-radius: 2px;
+  background: var(--ac-deep);
+}
+
+/* ---------- 勤工助学空余时间矩阵 ---------- */
+.xg-ft-wrap { overflow-x: auto; margin: 10px 0; }
+.xg-ft-tbl { width: 100%; border-collapse: separate; border-spacing: 4px; font-size: 0.75rem; }
+.xg-ft-tbl th { color: var(--ios-label3); font-weight: 600; padding: 4px 2px; text-align: center; }
+.xg-ft-slot {
+  width: 100%; min-height: 30px; border-radius: 8px; border: 1px solid var(--ios-sep);
+  background: var(--ios-fill); color: var(--ios-label3); font-size: 0.71875rem; font-weight: 600;
+}
+.xg-ft-slot.on { background: var(--solid); color: #fff; border-color: transparent; }
+
+/* ---------- 区域搜索列表 ---------- */
+.xg-region-list {
+  max-height: 220px; overflow-y: auto; border: 1px solid var(--ios-sep);
+  border-radius: 12px; background: var(--ios-card); margin-top: 6px;
+}
+.xg-region-item {
+  width: 100%; text-align: left; padding: 9px 12px; font-size: 0.84375rem;
+  color: var(--ios-label); border-bottom: 1px solid var(--ios-sep);
+}
+.xg-region-item:last-child { border-bottom: none; }
+.xg-region-item.on { background: var(--soft); color: var(--ios-blue); font-weight: 650; }
+
+/* ---------- 页底官方网页兜底入口 ---------- */
+.xg-foot-bar {
+  margin-top: 12px; display: flex; justify-content: center;
+}
+.xg-foot-bar .text-link { font-size: 0.8125rem; color: var(--ios-label3); }
+
+/* ---------- 学工桌面快捷入口头 ---------- */
+.xg-sec-head {
+  display: flex; align-items: center; justify-content: space-between;
+  margin: 18px 4px 9px;
+}
+.xg-sec-head .section-title { margin: 0; }
+.xg-sec-head .text-link { min-height: 28px; font-size: 0.8125rem; }
+
+@media (max-width: 360px) {
+  .xg-field-row { grid-template-columns: minmax(0, 1fr); }
+  .xg-stat-cell strong { font-size: 1rem; }
+}

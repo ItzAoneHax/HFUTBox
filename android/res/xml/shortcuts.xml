@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+  <shortcut
+      android:shortcutId="sc_paycode"
+      android:enabled="true"
+      android:icon="@drawable/ic_sc_paycode"
+      android:shortcutShortLabel="@string/sc_paycode_short"
+      android:shortcutLongLabel="@string/sc_paycode_long">
+    <intent
+        android:action="android.intent.action.VIEW"
+        android:targetPackage="com.hfutbox.app"
+        android:targetClass="com.hfutbox.app.MainActivity">
+      <extra android:name="tab" android:value="paycode"/>
+    </intent>
+  </shortcut>
+
+  <shortcut
+      android:shortcutId="sc_scan"
+      android:enabled="true"
+      android:icon="@drawable/ic_sc_scan"
+      android:shortcutShortLabel="@string/sc_scan_short"
+      android:shortcutLongLabel="@string/sc_scan_long">
+    <intent
+        android:action="android.intent.action.VIEW"
+        android:targetPackage="com.hfutbox.app"
+        android:targetClass="com.hfutbox.app.MainActivity">
+      <extra android:name="tab" android:value="scan"/>
+    </intent>
+  </shortcut>
+
+  <shortcut
+      android:shortcutId="sc_recharge"
+      android:enabled="true"
+      android:icon="@drawable/ic_sc_recharge"
+      android:shortcutShortLabel="@string/sc_recharge_short"
+      android:shortcutLongLabel="@string/sc_recharge_long">
+    <intent
+        android:action="android.intent.action.VIEW"
+        android:targetPackage="com.hfutbox.app"
+        android:targetClass="com.hfutbox.app.MainActivity">
+      <extra android:name="tab" android:value="recharge"/>
+    </intent>
+  </shortcut>
+
+  <shortcut
+      android:shortcutId="sc_ykt"
+      android:enabled="true"
+      android:icon="@drawable/ic_sc_ykt"
+      android:shortcutShortLabel="@string/sc_ykt_short"
+      android:shortcutLongLabel="@string/sc_ykt_long">
+    <intent
+        android:action="android.intent.action.VIEW"
+        android:targetPackage="com.hfutbox.app"
+        android:targetClass="com.hfutbox.app.MainActivity">
+      <extra android:name="tab" android:value="ykt"/>
+    </intent>
+  </shortcut>
+</shortcuts>

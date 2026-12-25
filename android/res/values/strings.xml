@@ -5,4 +5,14 @@
   <!-- 桌面小组件 -->
   <string name="widget_tt_label">今日课表</string>
   <string name="widget_tt_desc">查看今天的课程与考试安排，可调整大小（2×2 至 4×5），点按打开课程表</string>
+
+  <!-- 桌面长按快捷方式 -->
+  <string name="sc_paycode_short">付款码</string>
+  <string name="sc_paycode_long">出示校园卡付款码</string>
+  <string name="sc_scan_short">扫一扫</string>
+  <string name="sc_scan_long">扫洗衣机与签到码</string>
+  <string name="sc_recharge_short">充宿舍电费</string>
+  <string name="sc_recharge_long">空调与照明电费充值</string>
+  <string name="sc_ykt_short">雨课堂</string>
+  <string name="sc_ykt_long">进入雨课堂</string>
 </resources>

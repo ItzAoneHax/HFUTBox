@@ -65,7 +65,7 @@ public class TimetableWidget extends AppWidgetProvider {
     RemoteViews v = new RemoteViews(ctx.getPackageName(), R.layout.widget_timetable_v2);
     Intent open = new Intent(ctx, MainActivity.class);
     open.putExtra(EXTRA_TAB, "timetable");
-    open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+    open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
     PendingIntent pi = PendingIntent.getActivity(ctx, 2, open,
         PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     v.setOnClickPendingIntent(R.id.widget_root, pi);   // 头部等非列表区域

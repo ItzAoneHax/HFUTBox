@@ -40,9 +40,31 @@ public class SyncTask {
     snap.put("light", bal.getDouble("light"));
     synchronized (SyncTask.class) {
       JSONObject current = Io.readObj(ctx, "auth.json");
-      if (current != null && a.toString().equals(current.toString())) appendSnap(ctx, snap);
+      if (sameRoom(a, current)) {
+        appendSnap(ctx, snap);
+        try { Notifier.notifyLowPower(ctx, bal, current); } catch (Exception ignored) {}
+      }
     }
     return bal;
+  }
+
+  private static boolean sameRoom(JSONObject a, JSONObject b) {
+    if (a == null || b == null) return false;
+    if (!a.optString("studentId").equals(b.optString("studentId"))) return false;
+    String c = a.optString("campus");
+    if (!c.equals(b.optString("campus"))) return false;
+    if ("xc".equals(c)) {
+      JSONObject xa = a.optJSONObject("xc"), xb = b.optJSONObject("xc");
+      return xa != null && xb != null
+          && xa.optString("building").equals(xb.optString("building"))
+          && xa.optString("room").equals(xb.optString("room"));
+    }
+    JSONObject ha = a.optJSONObject("hf"), hb = b.optJSONObject("hf");
+    return ha != null && hb != null
+        && ha.optString("acBuilding").equals(hb.optString("acBuilding"))
+        && ha.optString("acRoom").equals(hb.optString("acRoom"))
+        && ha.optString("lightBuilding").equals(hb.optString("lightBuilding"))
+        && ha.optString("lightRoom").equals(hb.optString("lightRoom"));
   }
 
   static final String CHARGE_BASIC = "Basic Y2hhcmdlOmNoYXJnZV9zZWNyZXQ=";
@@ -121,7 +143,7 @@ public class SyncTask {
         String known = ends == null ? "" : ends.optString(mk, "");
         String[] cand = !known.isEmpty() ? new String[]{known}
             : (mk.equals("light") ? new String[]{"11", "21"} : new String[]{"12", "22"});
-        Double v = null;
+        Reading v = null;
         for (String end : cand) {
           Map<String, String> form = new LinkedHashMap<>();
           form.put("feeitemid", "414");
@@ -131,7 +153,8 @@ public class SyncTask {
           if (v != null) break;
         }
         if (v == null) throw new IllegalStateException("宣城" + ("light".equals(mk) ? "照明" : "空调") + "表查询失败");
-        out.put(mk, v);
+        out.put(mk, v.val);
+        out.put(mk + "Unit", v.unit);
       }
     } else {
       JSONObject hf = a.optJSONObject("hf");
@@ -149,21 +172,28 @@ public class SyncTask {
         form.put("level", "1");
         form.put("building", m[1]);
         form.put("room", m[2]);
-        Double v = parseElec(Http.postForm("charge/feeitem/getThirdData", form, h).body);
+        Reading v = parseElec(Http.postForm("charge/feeitem/getThirdData", form, h).body);
         if (v == null) throw new IllegalStateException("合肥" + ("ac".equals(m[0]) ? "空调" : "照明") + "表查询失败");
-        out.put(m[0], v);
+        out.put(m[0], v.val);
+        out.put(m[0] + "Unit", v.unit);
       }
     }
     return out;
   }
 
+  static final class Reading {
+    final double val;
+    final String unit;
+    Reading(double v, String u) { val = v; unit = u; }
+  }
+
   /** 与 js parseElec 相同：优先剩余电量(度)，其次剩余金额(元) */
-  static Double parseElec(String body) {
+  static Reading parseElec(String body) {
     if (body == null || !(body.contains("success") || body.contains("操作成功"))) return null;
     Matcher k = RE_KWH.matcher(body);
-    if (k.find()) return Double.parseDouble(k.group(1));
+    if (k.find()) return new Reading(Double.parseDouble(k.group(1)), "kwh");
     Matcher y = RE_YUAN.matcher(body);
-    if (y.find()) return Double.parseDouble(y.group(1));
+    if (y.find()) return new Reading(Double.parseDouble(y.group(1)), "yuan");
     return null;
   }
 

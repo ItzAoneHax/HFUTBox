@@ -24,6 +24,8 @@ public class MainActivity extends Activity {
   private WebView vpnWeb = null;
   private android.widget.ProgressBar vpnProgress = null;
   private android.widget.TextView vpnErrText = null;
+  private float savedBrightness = android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
+  private boolean boostBrightness = false;
 
   @Override
   protected void onCreate(Bundle b) {
@@ -56,8 +58,8 @@ public class MainActivity extends Activity {
     web.setWebViewClient(new WebViewClient());
     chrome = new ScanChromeClient(this);   // 摄像头授权 + 相册选图
     web.setWebChromeClient(chrome);
-    /* 小组件点按深链：带 tab=timetable 时以 hash 启动，网页启动段（app.js 末尾）接管 */
-    String tab = getIntent() == null ? null : getIntent().getStringExtra(TimetableWidget.EXTRA_TAB);
+    /* 小组件/通知/桌面快捷方式深链：带 tab extra 时以 hash 启动，网页启动段接管 */
+    String tab = extractTab(getIntent());
     web.loadUrl("file:///android_asset/index.html"
         + (tab != null && !tab.isEmpty() ? "#" + tab : ""));
     setContentView(web);
@@ -76,8 +78,64 @@ public class MainActivity extends Activity {
   }
 
   @Override
+  protected void onNewIntent(Intent intent) {
+    super.onNewIntent(intent);
+    setIntent(intent);
+    String tab = extractTab(intent);
+    if (tab != null && !tab.isEmpty() && web != null) {
+      closeVpnOverlay();
+      final String js = "window.HXOpenTab&&window.HXOpenTab(" + org.json.JSONObject.quote(tab) + ")";
+      web.evaluateJavascript(js, null);
+    }
+  }
+
+  private static String extractTab(Intent intent) {
+    if (intent == null) return null;
+    String tab = intent.getStringExtra(TimetableWidget.EXTRA_TAB);
+    if (tab != null && !tab.isEmpty()) return tab;
+    android.net.Uri data = intent.getData();
+    if (data != null && "hfutbox".equals(data.getScheme())) {
+      String seg = data.getLastPathSegment();
+      if (seg != null && !seg.isEmpty()) return seg;
+    }
+    return null;
+  }
+
+  /** 付款码/认证码页自动拉高亮度，离开页面或切后台恢复系统原亮度 */
+  void setBrightnessBoost(boolean enable) {
+    android.view.Window w = getWindow();
+    if (w == null) return;
+    android.view.WindowManager.LayoutParams lp = w.getAttributes();
+    if (enable) {
+      if (!boostBrightness) savedBrightness = lp.screenBrightness;
+      boostBrightness = true;
+      lp.screenBrightness = 0.95f;
+      w.setAttributes(lp);
+    } else if (boostBrightness) {
+      boostBrightness = false;
+      lp.screenBrightness = savedBrightness;
+      w.setAttributes(lp);
+    }
+  }
+
+  @Override
+  protected void onPause() {
+    super.onPause();
+    if (boostBrightness) {
+      android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
+      lp.screenBrightness = savedBrightness;
+      getWindow().setAttributes(lp);
+    }
+  }
+
+  @Override
   protected void onResume() {
     super.onResume();
+    if (boostBrightness) {
+      android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
+      lp.screenBrightness = 0.95f;
+      getWindow().setAttributes(lp);
+    }
     AppUpdater.onHostResume(this);
   }
 
@@ -194,9 +252,12 @@ public class MainActivity extends Activity {
 
   @Override
   public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
+    boolean granted = results != null && results.length > 0
+        && results[0] == PackageManager.PERMISSION_GRANTED;
     if (code == ScanChromeClient.REQ_CAMERA && bridge != null) {
-      bridge.onCameraResult(results != null && results.length > 0
-          && results[0] == PackageManager.PERMISSION_GRANTED);
+      bridge.onCameraResult(granted);
+    } else if (code == Bridge.REQ_NOTIFY && bridge != null) {
+      bridge.onNotifyResult(granted);
     }
   }
 

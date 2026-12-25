@@ -6,8 +6,8 @@
   'use strict';
 
   /* 版本号唯一出处：改这里，build_apk.py 会解析后注入 APK 的 versionCode/Name */
-  const APP_VERSION = '3.6.3';
-  const APP_VERSION_CODE = 67;
+  const APP_VERSION = '3.7.0';
+  const APP_VERSION_CODE = 70;
 
   const $ = s => document.querySelector(s);
   const $$ = s => Array.from(document.querySelectorAll(s));
@@ -403,10 +403,12 @@
         if (r !== st().real || !isReal()) return false;
         Store.applyRealSnapshot(bal, payloads, units);
         r.cardUpdated = false;
-        // APK 模式：把账号与房间绑定交给原生层，供后台每 12 小时定时同步
+        // APK 模式：把账号、房间绑定与低电费阈值交给原生层，供后台每 12 小时定时巡检与预警
         if (HuiXin.saveSchedule) {
+          const cfg = st().settings;
           HuiXin.saveSchedule({
             studentId: r.studentId, password: r.password, campus: r.campus,
+            lowThreshold: cfg.lowThreshold, acPrice: cfg.acPrice, lightPrice: cfg.lightPrice,
             hf: r.campus === 'hf' && r.hf ? {
               acBuilding: r.hf.acBuilding, acRoom: r.hf.acRoom,
               lightBuilding: r.hf.lightBuilding, lightRoom: r.hf.lightRoom
@@ -556,6 +558,16 @@
     lib: { title: '我的图书馆', large: '我的图书馆' },
     xg: { title: '学工桌面', large: '学工桌面' },
     xgjj: { title: '节假日离返校', large: '节假日离返校' },
+    xgtz: { title: '通知公告', large: '通知公告' },
+    xgxx: { title: '学工消息', large: '学工消息' },
+    xgqj: { title: '学生请假', large: '学生请假' },
+    xgzs: { title: '宿舍住宿', large: '宿舍住宿' },
+    xgzc: { title: '综合测评', large: '综合测评' },
+    xgjxj: { title: '奖学金', large: '奖学金' },
+    xgry: { title: '荣誉称号', large: '荣誉称号' },
+    xgkns: { title: '困难生认定', large: '困难生认定' },
+    xgqgzx: { title: '勤工助学', large: '勤工助学' },
+    xgdk: { title: '助学贷款', large: '助学贷款' },
     focus: { title: '番茄专注', large: '番茄专注' },
     countdown: { title: '倒数日', large: '倒数日' },
     gpa: { title: '绩点模拟', large: '绩点模拟' },
@@ -611,7 +623,9 @@
     scan: 'home', offlinecode: 'paycode', codesort: 'paycode',
     devices: 'me', logs: 'devices',
     portal: 'home', grades: 'portal',
-    exams: 'portal', lib: 'portal', xg: 'portal', xgjj: 'xg',
+    exams: 'portal', lib: 'portal', xg: 'portal',
+    xgjj: 'xg', xgtz: 'xg', xgxx: 'xg', xgqj: 'xg', xgzs: 'xg',
+    xgzc: 'xg', xgjxj: 'xg', xgry: 'xg', xgkns: 'xg', xgqgzx: 'xg', xgdk: 'xg',
     focus: 'home', countdown: 'home', gpa: 'home', oracle: 'home',
     ykt: 'home', yktclass: 'ykt', yktcheckin: 'ykt', yktrefs: 'ykt', yktstatus: 'ykt'
   };
@@ -716,6 +730,12 @@
     if (tab === 'yktstatus' && window.YktUI) {
       action(right,'navYktStRefresh','重新测速',I.refresh,() => YktUI.renderStatus(ensurePage('yktstatus'), yktCtx()));
     }
+    if (tab === 'xg' && window.XgUI) {
+      action(right,'navXgSearch','搜索学工',I.search,() => XgUI.openSearchSheet(xgCtx()));
+      action(right,'navXgRefresh','刷新',I.refresh,() => XgUI.refresh('xg', ensurePage('xg'), xgCtx()));
+    } else if (/^xg(jj|tz|xx|qj|zs|zc|jxj|ry|kns|qgzx|dk)$/.test(tab) && window.XgUI) {
+      action(right,'navXgSubRefresh','刷新',I.refresh,() => XgUI.refresh(tab, ensurePage(tab), xgCtx()));
+    }
   }
 
   function switchTab(tab, force, back, fromBar = false) {
@@ -738,6 +758,10 @@
       else if (currentTab) trail.push({ tab:currentTab, top:pagesEl.scrollTop });
     }
     $('#screen').classList.toggle('going-back', !!back);
+    const isCodeTab = tab === 'paycode' || tab === 'authcode' || tab === 'offlinecode';
+    if (window.HXNative && HXNative.setScreenBrightness) {
+      try { HXNative.setScreenBrightness(isCodeTab); } catch (e) {}
+    }
     if (tab !== 'paycode' && tab !== 'authcode') {
       clearInterval(codeTimer); clearInterval(codeTick);   // 离开动态码页即停轮换
     }
@@ -792,7 +816,19 @@
       scan: renderScan, offlinecode: renderOfflineCode, codesort: renderCodeSort,
       devices: renderDevices, logs: renderLogs,
       portal: renderPortal, timetable: renderTimetable, grades: renderGrades,
-      exams: renderExams, lib: renderLib, xg: renderXg, xgjj: renderXgjj,
+      exams: renderExams, lib: renderLib,
+      xg: p2 => XgUI.renderHub(p2, xgCtx()),
+      xgjj: p2 => XgUI.renderJj(p2, xgCtx()),
+      xgtz: p2 => XgUI.renderTz(p2, xgCtx()),
+      xgxx: p2 => XgUI.renderXx(p2, xgCtx()),
+      xgqj: p2 => XgUI.renderQj(p2, xgCtx()),
+      xgzs: p2 => XgUI.renderZs(p2, xgCtx()),
+      xgzc: p2 => XgUI.renderZc(p2, xgCtx()),
+      xgjxj: p2 => XgUI.renderJxj(p2, xgCtx()),
+      xgry: p2 => XgUI.renderRy(p2, xgCtx()),
+      xgkns: p2 => XgUI.renderKns(p2, xgCtx()),
+      xgqgzx: p2 => XgUI.renderQgzx(p2, xgCtx()),
+      xgdk: p2 => XgUI.renderDk(p2, xgCtx()),
       focus: p2 => CampusTools.renderFocusPage(p2, {
         I, setupSeg, toast, todayCourses: scheduleDays(fmtDate(new Date()), 1)[0]?.courses || []
       }),
@@ -813,6 +849,10 @@
 
   function yktCtx() {
     return { I, openSheet, closeSheet, setupSeg, switchTab, toast, copyText, skeletonHtml, decodeQrImage };
+  }
+
+  function xgCtx() {
+    return { I, openSheet, closeSheet, confirmAction, setupSeg, switchTab, toast, skeletonHtml, fmtDate, openWebVpnPage };
   }
 
   /* =========================================================
@@ -862,9 +902,20 @@
     const manual = !isReal();
     const room = manual ? '手动抄表' : r.campus === 'xc' ? r.xcBuilding + ' 号楼 ' + r.xcRoom + ' 室' : r.hf.base + ' · ' + r.hf.roomName;
     const weekTotal = Store.rangeTotal(week);
-    const weekAvgYuan = (weekTotal.ac * s.settings.acPrice + weekTotal.light * s.settings.lightPrice) / 7;
-    const totalBalYuan = ms.reduce((sum, m) => sum + balYuan(m.key), 0);
-    const estDays = !manual && totalBalYuan > 0 && weekAvgYuan > 0.05 ? Math.max(1, Math.round(totalBalYuan / weekAvgYuan)) : null;
+    const firstDay = Store.dayList()[0]?.date || null;
+    const spanDays = firstDay && firstDay > week[0].date
+      ? Math.max(1, week.filter(d => d.date >= firstDay).length) : 7;
+    const estDaysOf = k => {
+      if (manual) return null;
+      const balY = balYuan(k);
+      const priceK = k === 'light' ? s.settings.lightPrice : s.settings.acPrice;
+      const avgYuan = ((weekTotal[k] || 0) * priceK) / spanDays;
+      return balY > 0 && avgYuan > 0.02 ? Math.max(1, Math.round(balY / avgYuan)) : null;
+    };
+    const meterEst = Object.fromEntries(ms.map(m => [m.key, estDaysOf(m.key)]));
+    const estEntries = ms.map(m => ({ key: m.key, short: m.key === 'light' ? '照明' : '空调', days: meterEst[m.key] }))
+      .filter(x => x.days != null).sort((a, b) => a.days - b.days);
+    const minEst = estEntries[0] || null;
     p.innerHTML = `
       <section class="power-summary">
         <div class="summary-head">${I.pin}<b>${escHtml(room)}</b>
@@ -881,11 +932,12 @@
           const bal = s.balances[m.key];
           const tv = t ? t[m.key] : null;
           const mVal = s.meters[m.key];
+          const mEst = meterEst[m.key];
           return `
           <button type="button" class="meter-card ${m.key === 'ac' ? 'ac' : (m.key === 'light' ? 'light' : 'roomcard')}" data-meter="${m.key}">
             <div class="mc-head">${m.icon}<span class="mc-name">${m.name}</span>${bal != null && s.settings.lowThreshold > 0 && balYuan(m.key) < s.settings.lowThreshold ? '<span class="mc-warn">偏低</span>' : ''}</div>
             <div class="mc-balance">${manual ? (mVal == null ? '—' : mVal + '<small> 度</small>') : balText(m.key)}</div>
-            <div class="mc-sub"><span>${manual ? '表读数' : '余额'} · 今日 ${tv != null ? tv + ' 度' : '—'}</span></div>
+            <div class="mc-sub"><span>${manual ? '表读数' : '余额'} · 今日 ${tv != null ? tv + ' 度' : '—'}</span>${mEst != null ? `<span class="mc-est${mEst <= 3 ? ' low' : ''}">约 ${mEst} 天</span>` : ''}</div>
           </button>`;
         }).join('')}
       </div>
@@ -893,7 +945,7 @@
       <div class="usage-strip">
         <span>今日 <b>${t ? (t.ac+t.light).toFixed(1) + ' 度' : '—'}</b></span>
         <span>本月 <b>${(month.ac+month.light).toFixed(1)} 度</b></span>
-        ${estDays != null ? `<span>约可用 <b>${estDays} 天</b></span>` : ''}
+        ${minEst ? `<span>${estEntries.length > 1 ? minEst.short + '约可用' : '约可用'} <b>${minEst.days} 天</b></span>` : ''}
       </div>
 
       <div class="card">
@@ -1599,6 +1651,7 @@
         const l = Number(sheet.querySelector('#inLPrice').value);
         if (!(ac > 0) || !(l > 0)) return toast('请输入有效电价', false);
         Store.updateSettings({ acPrice: ac, lightPrice: l });
+        if (HuiXin.updateSyncConfig) HuiXin.updateSyncConfig({ acPrice: ac, lightPrice: l, lowThreshold: st().settings.lowThreshold });
         closeSheet(); toast('电价已更新');
         render(currentTab);
       };
@@ -1606,15 +1659,28 @@
 
     openThresholdSheet() {
       const s = st().settings;
+      const hasNativeNotify = !!(window.HXNative && HXNative.hasNotificationPermission);
+      const granted = hasNativeNotify ? !!HXNative.hasNotificationPermission() : false;
       const sheet = openSheet(`
         <div class="sheet-title">低余额提醒（元）</div>
-        <input class="ios-input" id="inTh" type="number" min="0" step="1" placeholder="填 0 关闭" value="${s.lowThreshold}" style="margin-top:12px">
+        <div class="sheet-sub">任一电表低于阈值时首页标红${hasNativeNotify ? '，后台巡检自动推送系统通知' : ''}（填 0 关闭）</div>
+        <input class="ios-input" id="inTh" type="number" min="0" step="1" placeholder="填 0 关闭" value="${s.lowThreshold}" style="margin-top:8px">
+        ${hasNativeNotify && !granted ? `<div class="notify-tip" id="thNotifyTip"><span>尚未开启系统通知权限，后台低电费无法弹窗提醒</span><button type="button" class="text-link" id="thGrantNotify">开启通知</button></div>` : ''}
         <button class="btn primary" id="saveTh" style="margin-top:16px">保存</button>
       `);
+      const grantBtn = sheet.querySelector('#thGrantNotify');
+      if (grantBtn) grantBtn.onclick = async () => {
+        const ok = await ensureNativeNotifyPermission();
+        const tip = sheet.querySelector('#thNotifyTip');
+        if (ok && tip) tip.remove();
+        toast(ok ? '已开启系统通知' : '未获得通知权限，可在系统设置中开启', ok);
+      };
       sheet.querySelector('#saveTh').onclick = () => {
         const v = sheet.querySelector('#inTh').valueAsNumber;
         if (!(v >= 0)) return toast('请输入有效数值', false);
         Store.updateSettings({ lowThreshold: v });
+        if (HuiXin.updateSyncConfig) HuiXin.updateSyncConfig({ lowThreshold: v, acPrice: st().settings.acPrice, lightPrice: st().settings.lightPrice });
+        if (v > 0 && hasNativeNotify && !HXNative.hasNotificationPermission()) ensureNativeNotifyPermission();
         closeSheet(); toast('阈值已更新');
         render(currentTab);
       };
@@ -2324,12 +2390,17 @@
       items:g.items.filter(x => !pinned.includes(x) && !quick.includes(x.route))
     }))].filter(g => g.items.length);
     const price = k => r.units?.[k] === 'kwh' ? s.settings[k + 'Price'] : 1;
+    const acBalY = s.balances.ac == null ? null : s.balances.ac * price('ac');
+    const lightBalY = s.balances.light == null ? null : s.balances.light * price('light');
     const balances = {
-      elec: s.balances.ac == null || s.balances.light == null ? null :
-        s.balances.light * price('light') + s.balances.ac * price('ac'),
+      elec: acBalY == null || lightBalY == null ? null : lightBalY + acBalY,
       washer:r.washer?.yue, bath:r.bath?.yue
     };
-    const elecLow = bound && s.settings.lowThreshold > 0 && balances.elec != null && balances.elec < s.settings.lowThreshold;
+    const th = s.settings.lowThreshold;
+    const acLow = bound && th > 0 && acBalY != null && acBalY < th;
+    const lightLow = bound && th > 0 && lightBalY != null && lightBalY < th;
+    const elecLow = acLow || lightLow;
+    const elecLowSub = acLow && lightLow ? '双表余额偏低' : acLow ? '空调余额偏低' : lightLow ? '照明余额偏低' : '';
     const amount = v => hidden ? '••••' : v == null ? '—' : '¥' + money(v);
     const [day,tomorrow] = scheduleDays(today,2);
     const time = now.getHours() * 100 + now.getMinutes();
@@ -2343,11 +2414,19 @@
     const fc = CampusTools.focus.state;
     const ws = CampusTools.focus.weekStats();
     const cdTop = CampusTools.nearestCountdown(today);
+    const wash = Store.getWasherTimer();
+    const washLeftMs = wash ? wash.endAt - Date.now() : 0;
     const yktLiveList = window.YktUI ? YktUI.getLiveLessons() : [];
     const yktLive = yktLiveList[0] || null;
     let livePill;
     if (fc.running) {
       livePill = { live: true, label: `专注中 ${CampusTools.focus.fmtTimer(fc.leftSec)}`, right: fc.tag, action: 'focus' };
+    } else if (wash) {
+      livePill = {
+        live: true, washLive: true,
+        label: washLeftMs > 0 ? `洗衣中 · 剩 ${fmtWashShort(washLeftMs)}` : '洗衣已完成 · 记得取衣',
+        right: wash.label, action: 'washer'
+      };
     } else if (yktLive) {
       livePill = { live: true, label: `雨课堂 · ${yktLive.courseName || yktLive.title || '进行中'}`, right: '进入课堂', action: 'ykt' };
     } else if (showing === day && next && next.s <= time) {
@@ -2361,7 +2440,8 @@
     }
     const q = CampusTools.quote();
     const bentoMeta = it => {
-      if (it.act === 'elec' && bound && balances.elec != null) return { badge: amount(balances.elec), warn: elecLow, sub: elecLow ? '余额偏低' : it.sub };
+      if (it.act === 'elec' && bound && balances.elec != null) return { badge: amount(balances.elec), warn: elecLow, sub: elecLow ? elecLowSub : it.sub };
+      if (it.act === 'washer' && wash) return { badge: washLeftMs > 0 ? '剩 ' + fmtWashShort(washLeftMs) : '去取衣', warn: washLeftMs <= 0, sub: wash.label };
       if (it.act === 'washer' && bound && balances.washer != null) return { badge: amount(balances.washer), sub: it.sub };
       if (it.act === 'bath' && bound && balances.bath != null) return { badge: amount(balances.bath), sub: it.sub };
       if (it.act === 'focus') return { badge: fc.running ? CampusTools.focus.fmtTimer(fc.leftSec) : `${ws.doneDays}/7 天`, sub: it.sub };
@@ -2372,7 +2452,7 @@
       <div class="dash">
         <div class="day-column">
           <section class="campus-banner${bound?' has-account':''}">
-            <button class="hero-live-pill${livePill.live ? ' is-live' : ''}" id="heroLivePill">
+            <button class="hero-live-pill${livePill.live ? ' is-live' : ''}" id="heroLivePill"${livePill.washLive ? ' data-wash-live="1"' : ''}>
               <i class="live-dot"></i>
               <span class="hlp-text">${escHtml(livePill.label)}</span>
               <span class="hlp-right">${escHtml(livePill.right)} ${TT_CHEV_R}</span>
@@ -2445,10 +2525,12 @@
     });
     p.querySelector('#heroLivePill').onclick = () => {
       if (livePill.action === 'focus') switchTab('focus');
+      else if (livePill.action === 'washer') switchTab('washer');
       else if (livePill.action === 'ykt' && yktLive && window.YktUI) YktUI.enterLiveLesson(yktLive, yktCtx());
       else if (livePill.action === 'agenda') openAgenda(showing.date);
       else switchTab('timetable');
     };
+    if (wash) ensureWasherTicker();
     if (opts.auto !== false && window.YKT && window.YktUI && YKT.getSession() && !YKT.getSession().isExpired && Date.now() - (renderHome._yktAt || 0) > 30000) {
       renderHome._yktAt = Date.now();
       YKT.getOnLesson().then(async list => {
@@ -2589,6 +2671,255 @@
 
 
   /* =========================================================
+   * 系统通知权限 + 洗衣倒计时提醒 + 常用机位闲忙探测
+   * ========================================================= */
+  function ensureNativeNotifyPermission() {
+    if (!window.HXNative || !HXNative.ensureNotification) return Promise.resolve(false);
+    return new Promise(res => {
+      let done = false;
+      window.__notifyPerm = v => { if (!done) { done = true; res(v === true); } };
+      try { HXNative.ensureNotification('window.__notifyPerm'); }
+      catch { done = true; res(false); }
+      setTimeout(() => { if (!done) { done = true; res(false); } }, 15000);
+    });
+  }
+
+  function fmtWashClock(ts) {
+    const d = new Date(ts);
+    return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  }
+  function fmtWashShort(ms) {
+    if (ms <= 0) return '已完成';
+    if (ms >= 60000) return Math.ceil(ms / 60000) + 'm';
+    return Math.max(1, Math.ceil(ms / 1000)) + 's';
+  }
+  function fmtWashCountdown(ms) {
+    const s = Math.max(0, Math.ceil(ms / 1000));
+    return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+  }
+
+  let washTickTimer = null;
+  function syncWasherTick() {
+    const t = Store.getWasherTimer();
+    if (!t) {
+      clearInterval(washTickTimer);
+      washTickTimer = null;
+      return;
+    }
+    const left = t.endAt - Date.now();
+    if (left <= 0) {
+      clearInterval(washTickTimer);
+      washTickTimer = null;
+      if (!t.notified) {
+        Store.markWasherTimerNotified();
+        if (navigator.vibrate) navigator.vibrate([80, 50, 80]);
+        toast('洗衣已完成，记得去取衣', true, { label: '查看', fn: () => switchTab('washer') });
+      }
+      if (currentTab === 'washer') renderWasherExtras($('#page-washer'), false);
+      if (currentTab === 'home') renderHome($('#page-home'), { auto: false });
+      return;
+    }
+    const numEl = $('#washTimerNum');
+    if (numEl && currentTab === 'washer') {
+      numEl.textContent = fmtWashCountdown(left);
+      const bar = $('#washTimerBar');
+      if (bar) {
+        const total = Math.max(1000, t.endAt - t.startAt);
+        const pct = Math.max(2, Math.min(100, ((total - left) / total) * 100));
+        bar.style.width = pct.toFixed(1) + '%';
+      }
+    }
+    const pill = $('#heroLivePill[data-wash-live]');
+    if (pill && currentTab === 'home') {
+      const tx = pill.querySelector('.hlp-text');
+      if (tx) tx.textContent = `洗衣中 · 剩 ${fmtWashShort(left)}`;
+    }
+  }
+  function ensureWasherTicker() {
+    const t = Store.getWasherTimer();
+    if (!t) return;
+    if (t.endAt <= Date.now()) { syncWasherTick(); return; }
+    if (!washTickTimer) washTickTimer = setInterval(syncWasherTick, 1000);
+  }
+
+  const xlStatusCache = new Map();   // deviceNo -> { state, text, ts }
+  const XL_PROBE_TTL = 45000;
+
+  async function probeOneWasher(dev) {
+    try {
+      const res = await Xiaolian.deviceInfo(dev.deviceNo, dev.tag);
+      if (!res.ok) return { state: 'err', text: '查询失败', ts: Date.now() };
+      const d = res.data || {};
+      if (Number(d.openStatus) === 2) return { state: 'closed', text: '未开放', ts: Date.now() };
+      if (!Xiaolian.isOnline(d.netType) && d.netType != null) return { state: 'offline', text: '离线', ts: Date.now() };
+      if (!Xiaolian.auth() || !d.deviceId) return { state: 'online', text: '在线', ts: Date.now() };
+      try {
+        const m = await Xiaolian.useModes(d.deviceId);
+        if (m.hasOrder && m.orderId) return { state: 'busy', text: '使用中', ts: Date.now() };
+        return { state: 'idle', text: '空闲', ts: Date.now() };
+      } catch {
+        return { state: 'online', text: '在线', ts: Date.now() };
+      }
+    } catch {
+      return { state: 'err', text: '网络异常', ts: Date.now() };
+    }
+  }
+
+  function openWasherDeviceManageSheet(dev, onChanged) {
+    const sheet = openSheet(`
+      <div class="sheet-title">常用机位设置</div>
+      <div class="sheet-sub">${escHtml(dev.location || dev.name || dev.deviceNo)} · ${escHtml(dev.deviceNo)}</div>
+      <input class="ios-input" id="wdAlias" maxlength="20" placeholder="自定义备注（如 北三 1楼 左2）" value="${escHtml(dev.alias || '')}">
+      <button class="btn primary" id="wdSave" style="margin-top:14px">保存备注</button>
+      <button class="btn ghost" id="wdPin" style="margin-top:10px">${dev.pinned ? '取消置顶' : '置顶到最前'}</button>
+      <button class="btn destructive" id="wdDel" style="margin-top:10px">移除此机位</button>
+    `);
+    sheet.querySelector('#wdSave').onclick = () => {
+      Store.updateWasherDevice(dev.deviceNo, { alias: sheet.querySelector('#wdAlias').value });
+      closeSheet();
+      toast('机位备注已保存');
+      if (onChanged) onChanged('save');
+    };
+    sheet.querySelector('#wdPin').onclick = () => {
+      Store.updateWasherDevice(dev.deviceNo, { pinned: !dev.pinned });
+      closeSheet();
+      toast(dev.pinned ? '已取消置顶' : '已置顶机位');
+      if (onChanged) onChanged('pin');
+    };
+    sheet.querySelector('#wdDel').onclick = () => {
+      Store.removeWasherDevice(dev.deviceNo);
+      xlStatusCache.delete(dev.deviceNo);
+      closeSheet();
+      toast('已移除常用机位');
+      if (onChanged) onChanged('del');
+    };
+  }
+
+  function renderWasherExtras(p, autoProbe = true) {
+    if (!p || !p.isConnected) return;
+    let host = p.querySelector('#washerExtras');
+    if (!host) {
+      host = document.createElement('div');
+      host.id = 'washerExtras';
+      p.appendChild(host);
+    }
+    const timer = Store.getWasherTimer();
+    const devices = Store.washerDevices();
+    let html = '';
+
+    if (timer) {
+      const left = timer.endAt - Date.now();
+      const done = left <= 0;
+      const total = Math.max(1000, timer.endAt - timer.startAt);
+      const pct = done ? 100 : Math.max(2, Math.min(100, ((total - left) / total) * 100));
+      html += `
+        <section class="card wash-timer-card${done ? ' is-done' : ''}">
+          <div class="wt-head">
+            <span class="wt-title"><i class="wt-dot${done ? ' done' : ''}"></i>${done ? '洗衣已完成，记得去取衣' : '正在洗衣'}</span>
+            <strong class="wt-num" id="washTimerNum">${done ? '已完成' : fmtWashCountdown(left)}</strong>
+          </div>
+          <div class="wt-meta">${escHtml(timer.label)}${timer.modeName ? ' · ' + escHtml(timer.modeName) : ''} · 预计 ${fmtWashClock(timer.endAt)} 完成</div>
+          <div class="wt-track" aria-hidden="true"><i id="washTimerBar" style="width:${pct.toFixed(1)}%"></i></div>
+          <div class="wt-actions">
+            <span class="wt-hint">${window.HXNative ? '到期将推送系统通知' : '保持页面打开将震动提示'}</span>
+            <button type="button" class="text-link" id="washTimerDismiss">${done ? '已取衣' : '结束计时'}</button>
+          </div>
+        </section>`;
+      ensureWasherTicker();
+    }
+
+    if (devices.length) {
+      const authed = !!(window.Xiaolian && Xiaolian.auth());
+      html += `
+        <div class="wash-fav-head">
+          <span class="section-title" style="margin:0">常用机位</span>
+          <button type="button" class="text-link wash-probe-btn" id="washProbeBtn">${I.refresh} 刷新闲忙</button>
+        </div>
+        ${!authed ? '<div class="wash-fav-note">登录笑联账号后可查看空闲 / 使用中状态</div>' : ''}
+        <div class="group wash-fav-list">
+          ${devices.map(d => {
+            const stInfo = xlStatusCache.get(d.deviceNo);
+            const title = d.alias || d.location || d.name || d.deviceNo;
+            const tName = window.Xiaolian ? Xiaolian.deviceTypeName(d.deviceType) : '洗衣机';
+            const subParts = [d.alias && d.location ? d.location : '', tName, d.deviceNo].filter(Boolean);
+            const badgeCls = stInfo ? stInfo.state : 'idle-muted';
+            const badgeText = stInfo ? stInfo.text : '点按使用';
+            return `
+            <div class="group-row wash-dev-row" data-wd-no="${escHtml(d.deviceNo)}">
+              <button type="button" class="wash-dev-main" data-wd-open="${escHtml(d.deviceNo)}">
+                <span class="wash-dev-title">${d.pinned ? `<i class="wd-star" aria-label="已置顶">${I.star}</i>` : ''}${escHtml(title)}</span>
+                <span class="wash-dev-sub">${escHtml(subParts.join(' · '))}</span>
+              </button>
+              <span class="wash-status ${badgeCls}" data-wd-st="${escHtml(d.deviceNo)}">${escHtml(badgeText)}</span>
+              <button type="button" class="wash-dev-edit" data-wd-edit="${escHtml(d.deviceNo)}" aria-label="编辑机位">${I.edit}</button>
+            </div>`;
+          }).join('')}
+        </div>`;
+    } else {
+      html += '<p class="wash-fav-empty">扫码用过的洗衣机会自动记住，方便下次直接看闲忙与启动</p>';
+    }
+
+    host.innerHTML = html;
+
+    const dismiss = host.querySelector('#washTimerDismiss');
+    if (dismiss) dismiss.onclick = () => {
+      Store.clearWasherTimer();
+      renderWasherExtras(p, false);
+      toast('已结束洗衣计时');
+    };
+
+    host.querySelectorAll('[data-wd-open]').forEach(btn => {
+      btn.onclick = () => {
+        const no = btn.dataset.wdOpen;
+        const dev = devices.find(x => x.deviceNo === no);
+        if (!dev) return;
+        const tag = dev.tag || 'ad';
+        openWasherDeviceSheet({ qrText: `https://www.xiaolianhb.com/${tag}/${no}`, deviceNo: no, tag });
+      };
+    });
+    host.querySelectorAll('[data-wd-edit]').forEach(btn => {
+      btn.onclick = e => {
+        e.stopPropagation();
+        const dev = devices.find(x => x.deviceNo === btn.dataset.wdEdit);
+        if (dev) openWasherDeviceManageSheet(dev, () => renderWasherExtras(p, false));
+      };
+    });
+
+    const probeAll = async force => {
+      const btn = host.querySelector('#washProbeBtn');
+      if (!devices.length || !window.Xiaolian) return;
+      const now = Date.now();
+      const targets = force ? devices : devices.filter(d => {
+        const c = xlStatusCache.get(d.deviceNo);
+        return !c || now - c.ts > XL_PROBE_TTL;
+      });
+      if (!targets.length) return;
+      if (btn) btn.disabled = true;
+      targets.forEach(d => {
+        const el = host.querySelector(`[data-wd-st="${CSS.escape(d.deviceNo)}"]`);
+        if (el) { el.className = 'wash-status loading'; el.textContent = '查询中'; }
+      });
+      let idx = 0;
+      const worker = async () => {
+        while (idx < targets.length) {
+          const d = targets[idx++];
+          const res = await probeOneWasher(d);
+          xlStatusCache.set(d.deviceNo, res);
+          if (!host.isConnected) return;
+          const el = host.querySelector(`[data-wd-st="${CSS.escape(d.deviceNo)}"]`);
+          if (el) { el.className = 'wash-status ' + res.state; el.textContent = res.text; }
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(3, targets.length) }, worker));
+      if (btn && btn.isConnected) btn.disabled = false;
+    };
+
+    const probeBtn = host.querySelector('#washProbeBtn');
+    if (probeBtn) probeBtn.onclick = () => probeAll(true);
+    if (autoProbe && devices.length) probeAll(false);
+  }
+
+  /* =========================================================
    * 洗衣 / 浴室（共用：第三方缴费服务页）
    * ========================================================= */
   function renderFeeService(p, kind, opts) {
@@ -2610,9 +2941,12 @@
       const id = bind ? 'fsBind' : 'fsPhone';
       p.innerHTML = hero(`<div class="sh-balance">${cfg.provider}</div>`) + `
         <button class="btn primary" id="${id}">${bind ? '绑定校园账号' : '设置手机号'}</button>
-        ${kind === 'washer' ? `<button class="btn ghost scan-wash" id="fsScanUse">${I.scan} 扫码使用</button>` : ''}`;
+        ${kind === 'washer' ? `<button class="btn ghost scan-wash" id="fsScanUse">${I.scan} 扫码使用</button><div id="washerExtras"></div>` : ''}`;
       p.querySelector('#' + id).onclick = () => bind ? UI.openAccountSheet() : UI.openPhoneSheet(kind);
-      if (kind === 'washer') p.querySelector('#fsScanUse').onclick = openWasherScanSheet;
+      if (kind === 'washer') {
+        p.querySelector('#fsScanUse').onclick = openWasherScanSheet;
+        renderWasherExtras(p, opts?.auto !== false);
+      }
       return;
     }
 
@@ -2626,11 +2960,13 @@
           <button class="btn ghost" id="fsFixPhone" style="flex:1">修改手机号</button>
         </div>
         ${kind === 'washer' ? `
-        <button class="btn ghost" id="fsScanUse" style="margin-top:10px;width:100%">${I.scan.replace('<svg', '<svg width="18" height="18" style="vertical-align:-4px"')} 扫码使用</button>` : ''}`;
+        <button class="btn ghost" id="fsScanUse" style="margin-top:10px;width:100%">${I.scan.replace('<svg', '<svg width="18" height="18" style="vertical-align:-4px"')} 扫码使用</button>
+        <div id="washerExtras"></div>` : ''}`;
       p.querySelector('#fsRetry').onclick = () => refresh(true);
       p.querySelector('#fsFixPhone').onclick = () => UI.openPhoneSheet(kind);
       const scanErrBtn = p.querySelector('#fsScanUse');
       if (scanErrBtn) scanErrBtn.onclick = () => openWasherScanSheet();
+      if (kind === 'washer') renderWasherExtras(p, false);
       if (!opts || opts.auto !== false) refresh(false);
       return;
     }
@@ -2651,12 +2987,14 @@
       + (opts && opts.err ? `<div class="err-banner">${I.warn.replace('<svg', '<svg width="18" height="18"')}<span>${escHtml(opts.err)}</span></div>` : '')
       + `
       ${kind === 'washer' ? `
-      <button class="btn ghost scan-wash" id="fsScanUse">${I.scan} 扫码使用</button>` : ''}
+      <button class="btn ghost scan-wash" id="fsScanUse">${I.scan} 扫码使用</button>
+      <div id="washerExtras"></div>` : ''}
       ${amountPicker([10,50,100],'fsCustom')}`;
     wireAmounts(p,sel,amt=>UI.openFeePaySheet(kind,amt));
     p.querySelector('#fsRefresh').onclick = () => refresh(true);
     const scanUseBtn = p.querySelector('#fsScanUse');
     if (scanUseBtn) scanUseBtn.onclick = () => openWasherScanSheet();
+    if (kind === 'washer') renderWasherExtras(p, opts?.auto !== false);
     if (!opts || opts.auto !== false) refresh(false);
 
     async function refresh(loud) {
@@ -3340,6 +3678,11 @@
       /* 校区 → campusId（官方 school/name/list：417 翡翠湖 / 894 屯溪路一号北楼） */
       const campusId = /屯溪路/.test(String(d.campusName || '') + String(d.location || '')) ? 894 : 417;
       dev = { data: d, campusId };
+      Store.saveWasherDevice({
+        deviceNo, tag, name: d.name, location: d.location,
+        campusName: d.campusName, deviceType: d.deviceType
+      });
+      if (currentTab === 'washer') renderWasherExtras($('#page-washer'), false);
       renderDevice(d);
     }).catch(e => fail('网络错误', (e && e.message) || '无法连接智慧笑联服务器，请检查网络后重试', true));
 
@@ -3348,12 +3691,14 @@
       const auth = Xiaolian.auth();
       const tName = Xiaolian.deviceTypeName(d.deviceType);
       const isWash = [4, 6, 11].includes(Number(d.deviceType));   // 洗衣/干衣/洗鞋
+      const savedDev = Store.washerDevices().find(x => x.deviceNo === deviceNo);
+      const headTitle = savedDev?.alias || d.location || '位置待定';
       body.innerHTML = `
         <div class="svc-hero washer" style="margin-bottom:10px">
           <div class="sh-head">${I.washer}<span>${escHtml(d.name || tName)} · 智慧笑联</span></div>
           <div style="padding:4px 2px 2px">
-            <div style="font-size:1.3125rem;font-weight:800;letter-spacing:-.3px">${escHtml(d.location || '位置待定')}</div>
-            <div class="sh-sub" style="margin-top:4px">${escHtml(d.campusName || '')}${d.campusName ? ' · ' : ''}在线 · 设备号 ${escHtml(deviceNo)}</div>
+            <div style="font-size:1.3125rem;font-weight:800;letter-spacing:-.3px">${escHtml(headTitle)}</div>
+            <div class="sh-sub" style="margin-top:4px">${escHtml(savedDev?.alias && d.location ? d.location + ' · ' : '')}${escHtml(d.campusName || '')}${d.campusName ? ' · ' : ''}在线 · 设备号 ${escHtml(deviceNo)}</div>
           </div>
         </div>
         <div class="info-rows" style="margin-bottom:10px">
@@ -3372,7 +3717,11 @@
             </div>` : `
             <button class="btn primary" id="xlLogin">登录或注册笑联账号</button>`}
         </div>
-        <button class="text-link" id="xlCopyNo">${I.copy} 复制设备号</button>`;
+        <div class="xl-dev-actions">
+          <button type="button" class="text-link" id="xlPinDev">${I.star} ${savedDev?.pinned ? '已置顶' : '置顶机位'}</button>
+          <button type="button" class="text-link" id="xlRenameDev">${I.edit} 备注</button>
+          <button type="button" class="text-link" id="xlCopyNo">${I.copy} 复制设备号</button>
+        </div>`;
       const login = body.querySelector('#xlLogin');
       if (login) login.onclick = () => openXlLoginSheet(() => openWasherDeviceSheet({qrText,deviceNo,tag}));
       const logout = body.querySelector('#xlLogout');
@@ -3380,6 +3729,21 @@
         Xiaolian.clearAuth();
         toast('已退出笑联登录');
         openWasherDeviceSheet({ qrText, deviceNo, tag });
+      };
+      body.querySelector('#xlPinDev').onclick = () => {
+        const cur = Store.washerDevices().find(x => x.deviceNo === deviceNo);
+        const next = !(cur && cur.pinned);
+        Store.updateWasherDevice(deviceNo, { pinned: next });
+        body.querySelector('#xlPinDev').innerHTML = `${I.star} ${next ? '已置顶' : '置顶机位'}`;
+        if (currentTab === 'washer') renderWasherExtras($('#page-washer'), false);
+        toast(next ? '已置顶到常用机位' : '已取消置顶');
+      };
+      body.querySelector('#xlRenameDev').onclick = () => {
+        const cur = Store.washerDevices().find(x => x.deviceNo === deviceNo);
+        if (cur) openWasherDeviceManageSheet(cur, action => {
+          if (currentTab === 'washer') renderWasherExtras($('#page-washer'), false);
+          if (action !== 'del') openWasherDeviceSheet({ qrText, deviceNo, tag });
+        });
       };
       body.querySelector('#xlCopyNo').onclick = () => copyText(deviceNo);
       if (auth) {
@@ -3408,6 +3772,12 @@
         const m = await Xiaolian.useModes(dev.data.deviceId);
         if (!box.isConnected) return;
         const modes = (m.deviceModeList || []).slice().sort((a, b) => (a.sorted || 0) - (b.sorted || 0));
+        xlStatusCache.set(deviceNo, {
+          state: m.hasOrder && m.orderId ? 'busy' : 'idle',
+          text: m.hasOrder && m.orderId ? '使用中' : '空闲',
+          ts: Date.now()
+        });
+        if (currentTab === 'washer') renderWasherExtras($('#page-washer'), false);
         if (m.hasOrder && m.orderId) {
           box.innerHTML = `
             <div class="err-banner" style="margin:0 0 10px">${I.warn.replace('<svg', '<svg width="18" height="18"')}
@@ -3469,7 +3839,8 @@
       if (!btn || !dev || btn.disabled) return;
       btn.disabled = true;
       body.querySelectorAll('[data-mi],#xlLogout').forEach(b=>b.disabled=true);
-      const modeId = mode.modeId != null ? mode.modeId : mode.id;
+      const modeId = mode.washMode != null ? mode.washMode
+        : (mode.id != null ? mode.id : mode.modeId);
       const steps = ['正在下单…', '正在支付…', '正在启动设备…'];
       btn.innerHTML = '<span class="spin"></span> ' + steps[0];
       try {
@@ -3477,9 +3848,10 @@
         try {
           order = await Xiaolian.generateOrder(dev.data.deviceId, modeId, dev.campusId, mode.modeName);
         } catch (e) {
-          /* /w 下单的 washMode 可能是 modeId 或 id，模式校验失败时用另一个再试一次（失败不会生成订单） */
-          if (mode.id != null && mode.id !== modeId && /模式/.test(e.message || ''))
-            order = await Xiaolian.generateOrder(dev.data.deviceId, mode.id, dev.campusId, mode.modeName);
+          /* /w 下单的 washMode 取设备模式 id；仅在接口校验失败时回退到 modeId 再试一次（失败不会生成订单） */
+          const alt = mode.modeId != null && mode.modeId !== modeId ? mode.modeId : null;
+          if (alt != null && /模式|参数异常/.test(e.message || ''))
+            order = await Xiaolian.generateOrder(dev.data.deviceId, alt, dev.campusId, mode.modeName);
           else throw e;
         }
         btn.innerHTML = '<span class="spin"></span> ' + steps[1];
@@ -3506,16 +3878,48 @@
     }
 
     function renderSuccess(order, open, mode) {
+      const mins = Math.round(order.modeTime || mode.modeTime || 0);
+      let timer = null;
+      if (mins > 0) {
+        const savedNow = Store.washerDevices().find(x => x.deviceNo === deviceNo);
+        const label = savedNow?.alias || (dev?.data?.location) || (dev?.data?.name) || deviceNo;
+        const startAt = Date.now(), endAt = startAt + mins * 60 * 1000;
+        const modeName = order.modeName || mode.modeName || '洗衣';
+        timer = Store.setWasherTimer({
+          id: String(order.orderId || startAt),
+          deviceNo, label, modeName, orderId: String(order.orderId || ''),
+          startAt, endAt, mins
+        });
+        ensureWasherTicker();
+        if (window.HXNative && HXNative.scheduleWasherAlarm) {
+          try { HXNative.scheduleWasherAlarm(endAt, label, modeName, deviceNo); } catch (e) {}
+          if (HXNative.hasNotificationPermission && !HXNative.hasNotificationPermission()) {
+            ensureNativeNotifyPermission();
+          }
+        }
+      }
+      xlStatusCache.set(deviceNo, { state: 'busy', text: '使用中', ts: Date.now() });
       body.innerHTML = `
         <div class="pay-ok">
           <div class="ok-ring">${I.check}</div>
           <div class="ok-amount">¥${(+(((order.price != null ? order.price : order.consume) || 0) / 100)).toFixed(2)}</div>
           <h2>启动成功</h2>
-          <p>${escHtml(order.modeName || mode.modeName || '')} · 约 ${Math.round(order.modeTime || mode.modeTime || 0)} 分钟<br>订单号 ${escHtml(String(order.orderId || (open && open.orderId) || ''))}</p>
+          <p>${escHtml(order.modeName || mode.modeName || '')} · 约 ${mins} 分钟<br>订单号 ${escHtml(String(order.orderId || (open && open.orderId) || ''))}</p>
+          ${timer ? `<p class="ok-timer-tip" id="xlTimerTip">已开启取衣倒计时 · 预计 <b>${fmtWashClock(timer.endAt)}</b> 完成 <button type="button" class="text-link" id="xlCancelTimer">取消</button></p>` : ''}
           ${open && open.qrCodeData ? `<p style="margin-top:6px">辅码：<b>${escHtml(String(open.qrCodeData))}</b></p>` : ''}
           <button class="btn ghost" id="xlDone" style="margin-top:18px">完成</button>
         </div>`;
-      body.querySelector('#xlDone').onclick = () => closeSheet();
+      const cancelBtn = body.querySelector('#xlCancelTimer');
+      if (cancelBtn) cancelBtn.onclick = () => {
+        Store.clearWasherTimer();
+        const tip = body.querySelector('#xlTimerTip');
+        if (tip) tip.textContent = '已取消取衣提醒';
+      };
+      body.querySelector('#xlDone').onclick = () => {
+        closeSheet();
+        if (currentTab === 'washer') renderWasherExtras($('#page-washer'), false);
+        if (currentTab === 'home') renderHome($('#page-home'), { auto: false });
+      };
       if (navigator.vibrate) navigator.vibrate([60, 40, 60]);
       loadBalanceRefresh();
     }
@@ -4736,7 +5140,7 @@
    * 协议与降级策略见 js/webvpn.js 头注与 memory
    * ========================================================= */
   function openWebVpnPage(name, path) {
-    const url = 'https://webvpn.hfut.edu.cn' + path;
+    const url = /^https?:\/\//i.test(path) ? path : 'https://webvpn.hfut.edu.cn' + path;
     if (window.HXNative && HXNative.openWebVpnPage) {
       HXNative.openWebVpnPage(url);
     } else {
@@ -6650,266 +7054,7 @@
     p.querySelector('#libHome').onclick = () => openWebVpnPage('图书馆门户',WebVpn.LIB.home());
   }
 
-  /* ---------- 学工桌面（正方 xsfw，原生卡片） ----------
-   * 请求格式与路径 2026-09-30 从 xgjsutil.js/卡片 JS 源码实锤：
-   * 卡片用 data=<JSON> 表单字段（见 webvpn.js XG._post），各卡片独立降级 */
-  function xgOpenUrl(fwdz) {
-    if (!fwdz) { toast('该服务暂无法直接打开', false); return; }
-    if (/^https?:\/\//i.test(fwdz)) {
-      const m = fwdz.match(/^https?:\/\/webvpn\.hfut\.edu\.cn(\/.+)$/i);
-      openWebVpnPage('学工服务', m ? m[1] : fwdz);
-    } else if (fwdz.startsWith('/')) {
-      /* 站内路径：官方模板以 CONTENT_PATH(=/xsfw) 前缀拼链接，这里同样补齐 */
-      const p = fwdz.startsWith('/xsfw') ? fwdz : '/xsfw' + fwdz;
-      openWebVpnPage('学工服务', WebVpn.CIPHER.stu + p);
-    } else {
-      openWebVpnPage('学工服务', WebVpn.CIPHER.stu + '/xsfw/' + fwdz);
-    }
-  }
-
-  async function renderXg(p) {
-    p.innerHTML = `<div class="empty-hint" style="padding:30px 0 10px">正在读取学工信息…</div>`;
-    let user = null;
-    try { user = await WebVpn.XG.userInfo(); }
-    catch (e) {
-      p.innerHTML = `<div class="empty-hint">${I.warn}<br>${escHtml(e.message || '学工信息获取失败')}</div>
-        <button class="btn ghost" style="margin-top:10px" id="xgRetryTop">重试</button>`;
-      p.querySelector('#xgRetryTop').onclick = () => renderXg(p);
-      return;
-    }
-    const photo = await WebVpn.XG.photo(user.userId);
-    p.innerHTML = `
-      <div class="card" style="padding:16px 18px">
-        <div style="display:flex;align-items:center;gap:14px">
-          ${photo
-            ? `<img src="${photo}" style="width:52px;height:52px;border-radius:16px;object-fit:cover">`
-            : `<div style="width:52px;height:52px;border-radius:16px;background:linear-gradient(140deg,#0E9DB8,#2E6BE8);display:flex;align-items:center;justify-content:center">${I.user.replace('<svg', '<svg width="26" height="26" style="color:#fff"')}</div>`}
-          <div style="flex:1">
-            <div style="font-size:1.03125rem;font-weight:700">${escHtml(user.userName || '—')}</div>
-            <div style="font-size:0.78125rem;color:var(--ios-label3);margin-top:2px">学号 ${escHtml(user.userId || '')} </div>
-          </div>
-        </div>
-      </div>
-      <div class="group" style="margin-top:14px">
-        <div class="group-row clickable" id="xgJj">
-          <div class="row-icon" style="background:#FF9F0A">${I.calendar}</div>
-          <div class="row-main"><div class="row-title">节假日离返校</div></div>
-          <span class="chev"></span>
-        </div>
-      </div>
-      <div id="xgCards"><div class="empty-hint" style="padding:22px 0 8px">正在加载桌面卡片…</div></div>
-      <div class="section-title">更多</div>
-      <div class="group">
-        <div class="group-row clickable" id="xgOpen">
-          <div class="row-icon" style="background:#0E9DB8">${I.apps}</div>
-          <div class="row-main"><div class="row-title">学生工作桌面</div></div>
-          <span class="chev"></span>
-        </div>
-      </div>`;
-
-    p.querySelector('#xgOpen').onclick = () => openWebVpnPage('学工桌面',
-      WebVpn.CIPHER.stu + '/xsfw/sys/xggzptapp/*default/index.do');
-    const box = p.querySelector('#xgCards');
-    p.querySelector('#xgJj').onclick = () => switchTab('xgjj');
-    const results = await Promise.allSettled([
-      WebVpn.XG.notices(), WebVpn.XG.cyfw(), WebVpn.XG.apps('SCYY', 16, 1), WebVpn.XG.messages()
-    ]);
-    if (!box.isConnected) return;
-    const [notices, cyfw, apps, msgs] = results.map(r2 => (r2.status === 'fulfilled' ? r2.value : null));
-    const okAny = notices || cyfw || apps || msgs;
-    const f2 = v => Array.isArray(v) ? v : ((v && (v.records || v.list || v.rows)) || null);
-    const nList = f2(notices), cList = f2(cyfw), aList = f2(apps), mList = f2(msgs);
-    const pick = (o, keys) => { for (const k of keys) if (o && o[k] != null && o[k] !== '') return o[k]; return ''; };
-
-    let html = '';
-    /* 应用/服务的名称与链接字段经官方模板 yyCard.html/cyyy.html 实锤：
-     * 名称=YYMC、链接=FWDZ、图标=pubWork/appIcon.do?id=YYID；
-     * 通知=TITLE(WID/PCURL)、消息=XXZT(PCURL) */
-    const tile = (name, color) => `
-      <span class="svc-ico" style="background:${color}">
-        <span style="font-size:1rem;font-weight:700;color:#fff;line-height:1">${escHtml(String(name || '?').charAt(0).toUpperCase())}</span>
-      </span>`;
-    if (nList && nList.length) {
-      html += `
-        <div class="section-title">通知公告</div>
-        <div class="group">${nList.slice(0, 6).map(n => {
-          const title = String(pick(n, ['TITLE', 'TZBT', 'BT', 'title'])) || '通知';
-          const url = String(pick(n, ['PCURL', 'URL', 'url']));
-          return `
-          <div class="group-row clickable" data-xgurl="${url ? escHtml(url) : '__tzmore__'}" style="padding:12px 16px">
-            <div class="row-icon" style="background:#FF9F0A;width:34px;height:34px;border-radius:10px">${I.doc}</div>
-            <div class="row-main">
-              <div class="row-title" style="font-size:0.90625rem">${escHtml(title.slice(0, 40))}</div>
-              <div class="row-sub">${escHtml(String(pick(n, ['PUB_TIME', 'FBSJ'])).slice(0, 16))}</div>
-            </div>
-            <span class="chev"></span>
-          </div>`;
-        }).join('')}</div>`;
-    }
-    if (cList && cList.length) {
-      html += `
-        <div class="section-title">常用服务</div>
-        <div class="svc-grid">${cList.slice(0, 8).map((c, i) => {
-          const name = String(pick(c, ['YYMC', 'FWMC', 'MC', 'NAME', 'name']));
-          return `
-          <button class="svc-item" data-xgurl="${escHtml(pick(c, ['FWDZ', 'URL', 'url']))}">
-            ${tile(name, ['#0E9DB8', '#5856D6', '#1FA94D', '#FF9F0A'][i % 4])}
-            <span class="svc-name">${escHtml(name.slice(0, 6) || '服务')}</span>
-          </button>`;
-        }).join('')}</div>`;
-    }
-    if (aList && aList.length) {
-      html += `
-        <div class="section-title">全部应用</div>
-        <div class="svc-grid">${aList.slice(0, 16).map((c, i) => {
-          const name = String(pick(c, ['YYMC', 'FWMC', 'MC', 'NAME', 'name']));
-          return `
-          <button class="svc-item" data-xgurl="${escHtml(pick(c, ['FWDZ', 'URL', 'url']))}">
-            ${tile(name, ['#2E6BE8', '#AF52DE', '#F5527B', '#0E9DB8', '#FF9F0A', '#1FA94D'][i % 6])}
-            <span class="svc-name">${escHtml(name.slice(0, 6) || '应用')}</span>
-          </button>`;
-        }).join('')}</div>`;
-    }
-    if (mList && mList.length) {
-      html += `
-        <div class="section-title">我的消息</div>
-        <div class="group">${mList.slice(0, 6).map(m2 => {
-          const title = String(pick(m2, ['XXZT', 'XXBT', 'TITLE', 'title'])) || '消息';
-          const url = String(pick(m2, ['PCURL', 'URL', 'url']));
-          return `
-          <div class="group-row clickable" data-xgurl="${url ? escHtml(url) : '__xgmore__'}" style="padding:12px 16px">
-            <div class="row-icon" style="background:#5856D6;width:34px;height:34px;border-radius:10px">${I.message}</div>
-            <div class="row-main">
-              <div class="row-title" style="font-size:0.90625rem">${escHtml(title.slice(0, 40))}</div>
-              <div class="row-sub">${escHtml(String(pick(m2, ['FSRQ', 'XXFSSJ'])).slice(0, 16))}${pick(m2, ['FSRXM']) ? ' · ' + escHtml(String(pick(m2, ['FSRXM']))) : ''}</div>
-            </div>
-            <span class="chev"></span>
-          </div>`;
-        }).join('')}</div>`;
-    }
-    if (!okAny) {
-      html += `<div class="empty-hint" style="padding:18px 0">卡片暂不可用</div>`;
-    }
-    box.innerHTML = html || '';
-    box.querySelectorAll('[data-xgurl]').forEach(el => {
-      const v = el.dataset.xgurl;
-      el.onclick = () => {
-        if (v === '__tzmore__') return xgOpenUrl('/sys/tzggapp/*default/index.do#/ggll');
-        if (v === '__xgmore__') return xgOpenUrl('/sys/xggzptapp/*default/index.do');
-        xgOpenUrl(v);
-      };
-    });
-
-  }
-
-  /* ---------- 节假日离返校（jjrlfxapp 原生只读） ----------
-   * 协议 2026-09-30 真数据实锤：假期设置 T_JJR_SZ、历史 xsdjlsjlbg.do、
-   * 详情 getCurStuApply.do；SHZT 0=被退回(SFTH=1,THYJ 退回意见)/30=待院级审核/99=已通过。
-   * 登记提交表单（去向明细+校验）v1 不做原生，一键直达官方登记页 */
-  const JJ_SHZT = { '0': '被退回', '30': '待院级审核', '99': '已通过' };
-  function jjShzt(row) {
-    if (row.SHZT === '0' && row.SFTH === '1') return { t: '被退回', c: 'var(--danger)' };
-    const m = JJ_SHZT[String(row.SHZT)];
-    return { t: (row.SHZT_DISPLAY || m || ('状态 ' + row.SHZT)), c: 'var(--ios-label)' };
-  }
-
-  let state2Retried = false;
-  async function renderXgjj(p) {
-    p.innerHTML = `<div class="empty-hint" style="padding:30px 0 10px">正在获取节假日数据…</div>`;
-    let sz = [], rows = [];
-    const r = await Promise.allSettled([WebVpn.XG.jjSettings(), WebVpn.XG.jjHistory()]);
-    if (r[0].status === 'fulfilled') sz = r[0].value;
-    if (r[1].status === 'fulfilled') rows = r[1].value;
-    if (r[0].status === 'rejected' && r[1].status === 'rejected') {
-      /* 双双失败：启动首轮偶发时自动补试一次 */
-      if (!state2Retried) {
-        state2Retried = true;
-        setTimeout(() => renderXgjj(p), 800);
-        return;
-      }
-      const __why = String((r[0].reason && (r[0].reason.message || r[0].reason)) || 'none') + ' || ' + String((r[1].reason && (r[1].reason.message || r[1].reason)) || 'none');
-      try { localStorage.setItem('__jjwhy', __why); } catch (e) {}
-      p.innerHTML = `<div class="empty-hint">${I.warn}<br>${escHtml(__why)}</div>
-        <button class="btn ghost" style="margin-top:10px" id="jjRetryTop">重试</button>`;
-      p.querySelector('#jjRetryTop').onclick = () => renderXgjj(p);
-      return;
-    }
-    const cur = sz[0] || null;
-    const today = fmtDate(new Date()).replace(/-/g, '');
-    const open = cur && today >= String(cur.DJKSRQ).replace(/-/g, '') && today <= String(cur.DJJSRQ).replace(/-/g, '');
-
-    p.innerHTML = `
-      <div class="card" style="padding:16px 18px">
-        <div style="display:flex;align-items:center;gap:12px">
-          <div style="width:44px;height:44px;border-radius:13px;background:linear-gradient(140deg,#FF9F0A,#FF6B22);display:flex;align-items:center;justify-content:center">
-            ${I.calendar.replace('<svg', '<svg width="23" height="23" style="color:#fff"')}
-          </div>
-          <div style="flex:1">
-            <div style="font-size:1rem;font-weight:700">${cur ? escHtml(cur.JJRMC) : '当前无启用的节假日登记'}</div>
-            <div style="font-size:0.78125rem;color:var(--ios-label3);margin-top:2px">${cur ? `假期 ${cur.JJRKSRQ} ~ ${cur.JJRJSRQ}` : ''}</div>
-          </div>
-          ${cur ? `<span style="flex:none;padding:4px 10px;border-radius:999px;font-size:0.71875rem;font-weight:600;${open ? 'background:rgba(31,169,77,.14);color:var(--light-deep)' : 'background:var(--ios-fill);color:var(--ios-label3)'}">${open ? '登记开放中' : '未开放'}</span>` : ''}
-        </div>
-        ${cur ? `<div style="font-size:0.75rem;color:var(--ios-label3);margin-top:10px">登记窗口 ${cur.DJKSRQ} ~ ${cur.DJJSRQ}</div>` : ''}
-      </div>
-      <div class="section-title">我的登记记录（${rows.length}）</div>
-      <div id="jjBody"></div>
-      <button class="btn ghost" id="jjGo" style="margin-top:2px">前往官方页登记 ›</button>`;
-
-    const body = p.querySelector('#jjBody');
-    if (!rows.length) {
-      body.innerHTML = `<div class="empty-hint" style="padding:16px 0 6px">${I.doc}<br>还没有登记记录</div>`;
-    } else {
-      body.innerHTML = `<div class="group">${rows.map(x => {
-        const st = jjShzt(x);
-        return `
-        <div class="group-row clickable" data-wid="${escHtml(x.WID)}" style="padding:12px 16px">
-          <div class="row-icon" style="background:#5856D6;width:34px;height:34px;border-radius:10px">${I.calendar}</div>
-          <div class="row-main">
-            <div class="row-title" style="font-size:0.90625rem">${escHtml(x.JJRDM_DISPLAY || '节假日')}</div>
-            <div class="row-sub">登记于 ${escHtml(x.DJRQ || '—')}</div>
-          </div>
-          <div class="row-value strong" style="font-size:0.8125rem;color:${st.c}">${escHtml(st.t)}</div>
-        </div>`;
-      }).join('')}</div>`;
-      body.querySelectorAll('[data-wid]').forEach(el => el.onclick = () => showJjDetail(el.dataset.wid));
-    }
-    p.querySelector('#jjGo').onclick = () => openWebVpnPage('登记节假日离返校',
-      WebVpn.CIPHER.stu + '/xsfw/sys/jjrlfxapp/*default/index.do#/register');
-  }
-
-  async function showJjDetail(wid) {
-    let d;
-    openSheet(`<div class="sheet-title">加载中…</div>`);
-    try { d = await WebVpn.XG.jjDetail(wid); }
-    catch (e) { closeSheet(); toast(e.message || '详情获取失败', false); return; }
-    const D = d.DATA || {};
-    const mx = Array.isArray(d.MXDATA) ? d.MXDATA : [];
-    const st = jjShzt(D);
-    openSheet(`
-      <div class="sheet-title">${escHtml(D.JJRDM_DISPLAY || '节假日登记详情')}</div>
-      <div class="info-rows" style="margin-top:4px">
-        <div class="info-row"><span class="ik">状态</span><span class="iv" style="color:${st.c}">${escHtml(st.t)}</span></div>
-        <div class="info-row"><span class="ik">登记学年</span><span class="iv">${escHtml(D.DJXN_DISPLAY || D.DJXN || '—')}</span></div>
-        <div class="info-row"><span class="ik">离校日期</span><span class="iv">${escHtml(D.LXRQ || '—')}</span></div>
-        <div class="info-row"><span class="ik">预计返校</span><span class="iv">${escHtml(D.YJFXRQ || '—')}</span></div>
-        <div class="info-row"><span class="ik">紧急联系人</span><span class="iv">${escHtml(D.JJLXR || '—')}${D.JJLXRDH ? ' ' + escHtml(D.JJLXRDH) : ''}</span></div>
-      </div>
-      ${D.SFTH === '1' && D.THYJ ? `<div class="err-banner">${I.warn.replace('<svg', '<svg width="18" height="18"')}<span>退回意见：${escHtml(D.THYJ)}</span></div>` : ''}
-      ${mx.length ? `<div class="section-title">去向明细（${mx.length}）</div>
-      <div class="info-rows">${mx.map(m2 => `
-        <div class="info-row" style="align-items:flex-start">
-          <span class="ik">${escHtml(m2.JJRQXLX_DISPLAY || '去向')}</span>
-          <span class="iv" style="font-weight:500;text-align:right">${escHtml(
-            [m2.KSRQ && m2.JSRQ ? m2.KSRQ + ' ~ ' + m2.JSRQ : (m2.DZ_YJDDSJ || ''),
-             m2.QXDZ_DISPLAY || m2.QXDZ || m2.XXDZ || '',
-             m2.BY2 ? '备注:' + m2.BY2 : ''].filter(Boolean).join('<br>'))}</span>
-        </div>`).join('')}
-      </div>` : ''}
-      ${D.SHYJ ? `<div class="section-title">审核流水</div>
-      <div class="card" style="padding:12px 16px;font-size:0.78125rem;line-height:1.8;color:var(--ios-label2);white-space:pre-line">${escHtml(D.SHYJ)}</div>` : ''}
-      <button class="btn ghost" style="margin-top:14px" onclick="document.querySelector('.sheet-mask').click()">关闭</button>`);
-  }
+  /* ---------- 学工桌面及各内置子页已拆分至 js/xg.js 与 js/xg-ui.js ---------- */
 
   /* ---------- 安卓物理返回键 ----------
    * MainActivity.onBackPressed 调用本函数决定去向：
@@ -6960,9 +7105,10 @@
     mq.addEventListener ? mq.addEventListener('change', onSysTheme) : mq.addListener(onSysTheme);
   } catch (e) { /* 老内核无此 API */ }
 
-  // 跨分钟更新下一项，避免后台恢复后仍显示已结束的课程。
+  // 跨分钟更新下一项，避免后台恢复后仍显示已结束的课程；同步校验洗衣倒计时到期。
   let homeMinute = Math.floor(Date.now()/60000);
   function updateDay() {
+    if (!document.hidden) syncWasherTick();
     const now = Math.floor(Date.now()/60000);
     if (now === homeMinute || document.hidden || $('#sheetRoot .sheet')) return;
     const lastDate = fmtDate(new Date(homeMinute*60000));
@@ -6976,23 +7122,41 @@
   setInterval(updateDay,15000);
   document.addEventListener('visibilitychange',updateDay);
 
+  /* ---------- 统一深链分发（支持冷启动 hash 与 Android 热启动 onNewIntent） ---------- */
+  function openDeepLink(raw, cold = false) {
+    const link = String(raw || '').replace(/^#/, '').trim();
+    if (!cold && $('#sheetRoot .sheet:not([inert])')) closeSheet();
+    if (!link) { switchTab('home', !cold, false, true); return; }
+    if (link === 'washeruse') {
+      switchTab(cold ? 'home' : 'washer', !cold, false, true);
+      setTimeout(() => openWasherScanSheet(), cold ? 400 : 120);
+      return;
+    }
+    if (link.startsWith('washerdev=')) {
+      let no;
+      try { no = decodeURIComponent(link.slice(10)); } catch { toast('设备号无效', false); return; }
+      if (cold) switchTab('home');
+      if (no) setTimeout(() => openWasherDeviceSheet({
+        qrText: 'https://www.xiaolianhb.com/ad/' + no, deviceNo: no, tag: 'ad'
+      }), cold ? 400 : 120);
+      return;
+    }
+    if (link.startsWith('recharge:')) {
+      const mk = link.slice(9);
+      if (mk === 'ac' || mk === 'light') rechargeMeter = mk;
+      switchTab('recharge', true, false, true);
+      return;
+    }
+    switchTab(link, !cold && currentTab === link, false, true);
+  }
+  window.HXOpenTab = raw => openDeepLink(raw, false);
+
   /* ---------- 启动 ---------- */
   applyTheme();
   if (window.HXNative) document.body.classList.add('native');   // APK 内隐藏模拟状态栏
   renderTabbar();
-  /* 深链：#records / #washer 等直达子页（原先无路由，此处为新增能力） */
-  const deepLink = (location.hash || '').replace('#', '');
-  switchTab(deepLink || 'home');
-  /* 深链：#washeruse 直达洗衣机扫码使用（与 #washer 等并列的入口能力） */
-  if (deepLink === 'washeruse') setTimeout(() => openWasherScanSheet(), 400);
-  /* 深链：#washerdev=<设备号> 直接打开该设备的使用流程（等价于扫到该设备的机身码） */
-  if (deepLink.startsWith('washerdev=')) {
-    let no;
-    try { no = decodeURIComponent(deepLink.slice(10)); } catch { toast('设备号无效',false); }
-    if (no) setTimeout(() => openWasherDeviceSheet({
-      qrText: 'https://www.xiaolianhb.com/ad/' + no, deviceNo: no, tag: 'ad'
-    }), 400);
-  }
+  openDeepLink(location.hash || '', true);
+  ensureWasherTicker();
   /* 桌面小组件（仅 APK）：启动即用缓存课表刷新一帧，不进课表页也能更新 */
   ttWidgetPush();
   if (isReal()) {

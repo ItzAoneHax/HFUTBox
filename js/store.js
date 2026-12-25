@@ -66,7 +66,9 @@
         codeCache: {},                // 付款/认证码离线缓存 {paycode|authcode: {account,paytype,expires,barcode,time}}
         paySort: null                 // 付款码排序镜像 {status, list:[{myTitle,myID}]}（服务端 redis 为准）
       },
-      scans: []        // 扫一扫历史 [{ts, text}]（最多 40 条）
+      scans: [],       // 扫一扫历史 [{ts, text}]（最多 40 条）
+      washerDevices: [], // 常用洗衣机 [{deviceNo, tag, name, location, campusName, deviceType, alias, pinned, lastUsed}]
+      washerTimer: null  // 进行中洗衣倒计时 {id, deviceNo, label, modeName, orderId, startAt, endAt, mins, notified}
     };
   }
 
@@ -92,6 +94,8 @@
     if (!Array.isArray(saved.transactions)) saved.transactions = [];
     if (!Array.isArray(saved.real.snaps)) saved.real.snaps = [];
     if (!Array.isArray(saved.scans)) saved.scans = [];
+    if (!Array.isArray(saved.washerDevices)) saved.washerDevices = [];
+    if (saved.washerTimer && typeof saved.washerTimer !== 'object') saved.washerTimer = null;
     saved.days.forEach(d => { if (d.room == null) d.room = 0; });
     // 绑定不完整时回退未绑定状态
     if (saved.settings.mode === 'huixin') {
@@ -376,6 +380,95 @@
       save(state);
     },
 
+    /* ----- 常用洗衣机（自动记录扫过的设备，支持收藏置顶与改备注） ----- */
+    washerDevices() {
+      return (state.washerDevices || []).slice().sort((a, b) =>
+        (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || (b.lastUsed || 0) - (a.lastUsed || 0));
+    },
+    saveWasherDevice(info) {
+      const deviceNo = String(info?.deviceNo || '').trim();
+      if (!deviceNo) return null;
+      const list = Array.isArray(state.washerDevices) ? state.washerDevices : (state.washerDevices = []);
+      const idx = list.findIndex(x => x && x.deviceNo === deviceNo);
+      const old = idx >= 0 ? list[idx] : null;
+      const item = {
+        deviceNo,
+        tag: info.tag || old?.tag || 'ad',
+        name: info.name || old?.name || '',
+        location: info.location || old?.location || '',
+        campusName: info.campusName || old?.campusName || '',
+        deviceType: info.deviceType != null ? Number(info.deviceType) : (old?.deviceType ?? 4),
+        alias: old?.alias || '',
+        pinned: !!old?.pinned,
+        lastUsed: Date.now()
+      };
+      if (idx >= 0) list[idx] = item;
+      else list.unshift(item);
+      list.sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || (b.lastUsed || 0) - (a.lastUsed || 0));
+      if (list.length > 12) {
+        const pinned = list.filter(x => x.pinned);
+        const rest = list.filter(x => !x.pinned).slice(0, Math.max(0, 12 - pinned.length));
+        state.washerDevices = [...pinned, ...rest].slice(0, 12);
+      }
+      save(state);
+      return item;
+    },
+    updateWasherDevice(deviceNo, patch) {
+      const list = state.washerDevices || [];
+      const item = list.find(x => x && x.deviceNo === deviceNo);
+      if (!item || !patch) return null;
+      if ('alias' in patch) item.alias = String(patch.alias || '').trim().slice(0, 20);
+      if ('pinned' in patch) item.pinned = !!patch.pinned;
+      list.sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || (b.lastUsed || 0) - (a.lastUsed || 0));
+      save(state);
+      return item;
+    },
+    removeWasherDevice(deviceNo) {
+      state.washerDevices = (state.washerDevices || []).filter(x => x && x.deviceNo !== deviceNo);
+      save(state);
+    },
+
+    /* ----- 洗衣完成倒计时（结束后保留 30 分钟提示取衣，超时自动归零） ----- */
+    getWasherTimer() {
+      const t = state.washerTimer;
+      if (!t || !Number.isFinite(t.endAt)) return null;
+      if (Date.now() - t.endAt > 30 * 60 * 1000) {
+        state.washerTimer = null;
+        save(state);
+        return null;
+      }
+      return t;
+    },
+    setWasherTimer(timer) {
+      if (!timer || !(Number(timer.endAt) > Date.now())) return null;
+      const startAt = Number(timer.startAt) || Date.now();
+      const endAt = Number(timer.endAt);
+      const mins = Math.max(1, Math.round(Number(timer.mins) || (endAt - startAt) / 60000));
+      state.washerTimer = {
+        id: String(timer.id || startAt),
+        deviceNo: String(timer.deviceNo || ''),
+        label: String(timer.label || '洗衣机').trim() || '洗衣机',
+        modeName: String(timer.modeName || '').trim(),
+        orderId: String(timer.orderId || ''),
+        startAt, endAt, mins, notified: false
+      };
+      save(state);
+      return state.washerTimer;
+    },
+    markWasherTimerNotified() {
+      if (state.washerTimer && !state.washerTimer.notified) {
+        state.washerTimer.notified = true;
+        save(state);
+      }
+    },
+    clearWasherTimer() {
+      state.washerTimer = null;
+      save(state);
+      if (window.HXNative && HXNative.cancelWasherAlarm) {
+        try { HXNative.cancelWasherAlarm(); } catch (e) {}
+      }
+    },
+
     /* ----- 付款码排序（本地镜像；服务端 redis 为准，见 HuiXin.paySortGet/Set） ----- */
     setPaySort(cfg) {
       state.real.paySort = cfg;
@@ -404,6 +497,7 @@
       if (window.HuiXin) HuiXin.resetSnaps();
       if (window.HXNative && HXNative.clearPortal) HXNative.clearPortal();
       if (window.HXNative && HXNative.pushTimetable) HXNative.pushTimetable('{"days":[]}');
+      if (window.HXNative && HXNative.cancelWasherAlarm) HXNative.cancelWasherAlarm();
       if (window.YKT) YKT.clearAllData();
       if (window.AppUpdater) AppUpdater.clearCache();
       for (const k of Object.keys(localStorage)) {

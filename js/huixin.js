@@ -539,6 +539,11 @@
   async saveSchedule(info) {
     if (window.HXNative) { try { HXNative.saveAuth(JSON.stringify(info)); } catch (e) {} }
   },
+  updateSyncConfig(cfg) {
+    if (window.HXNative && HXNative.updateSyncConfig) {
+      try { HXNative.updateSyncConfig(JSON.stringify(cfg)); } catch (e) {}
+    }
+  },
   async pushSnap(snap) {
     if (window.HXNative) { try { HXNative.pushSnap(JSON.stringify(snap)); } catch (e) {} }
   },
@@ -867,10 +872,13 @@
 
     /* ---------- 使用链路（/w 洗衣服务） ----------
      * 生产实测：官方小程序/App 的洗衣机链路在 https://api.xiaolianhb.com/w：
-     *   模式：/w/stu/device/useModeList {id: deviceId} → washModes（含 price/modeTime/remark/openStatus）
-     *   下单：/w/stu/order/generateOrder {deviceId, washMode(=washModes[].modeId), washModeName, campusId...}
+     *   模式：/w/stu/device/useModeList {id: deviceId} → washModes
+     *         每项同时带 id（设备模式行 ID，下单用）与 modeId（校区模式配置 ID）
+     *   下单：/w/stu/order/generateOrder {deviceId, washMode(=washModes[].id), washModeName, campusId...}
      *   支付：/m/mp/user/order/balancePay {orderId, amountFen}
      *   启动：/w/stu/device/openDevice {orderId}
+     * 2026-12-25 按真实订单复核：成功订单的 workMode 等于模式 id（如 3 号机大物洗
+     * 1058299），传 modeId（291473）会被服务端判为「参数异常」。
      * 旧 /c 控制服务的 useModeList 对合工大固定 30148，已弃用。 */
     async useModes(deviceId) {
       const auth = this.auth();
@@ -880,12 +888,14 @@
       if (!d) throw new Error((r.data && r.data.msg) || '获取洗衣程序失败');
       const modes = (d.washModes || d.washModeList || []).map(m => ({
         ...m,
-        modeId: m.modeId != null ? m.modeId : m.id
+        modeId: m.modeId != null ? m.modeId : m.id,
+        washMode: m.id != null ? m.id : m.modeId
       }));
       if (!modes.length) throw new Error('该设备未配置洗衣程序');
       return { ...d, deviceModeList: modes };
     },
     /* 下单（/w 洗衣服务）：POST /w/stu/order/generateOrder
+     * washMode 取 useModeList 模式项的 id（设备模式 ID），不是 modeId；
      * → {orderId, authStatus, authConfig, iosPushBizId} */
     async generateOrder(deviceId, washMode, campusId, washModeName) {
       const auth = this.auth();

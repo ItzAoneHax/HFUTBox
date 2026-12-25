@@ -128,6 +128,7 @@ def link_resources(assets):
     vcode, vname = read_version()
     sync_manifest(vcode, vname)
     manifest = os.path.join(HERE, 'AndroidManifest.xml')
+    res_dir = os.path.join(HERE, 'res')
     if PREVIEW:
         with open(manifest, encoding='utf-8') as src:
             xml = src.read().replace('package="com.hfutbox.app"', 'package="com.hfutbox.app.preview"')
@@ -138,9 +139,20 @@ def link_resources(assets):
         manifest = os.path.join(BUILD, 'preview.xml')
         with open(manifest, 'w', encoding='utf-8') as dest:
             dest.write(xml)
+        # 预览版同步重写桌面快捷方式的 targetPackage（targetClass 保持原类路径）
+        res_dir = os.path.join(BUILD, 'res_preview')
+        if os.path.exists(res_dir):
+            shutil.rmtree(res_dir)
+        shutil.copytree(os.path.join(HERE, 'res'), res_dir)
+        sc_xml = os.path.join(res_dir, 'xml', 'shortcuts.xml')
+        if os.path.exists(sc_xml):
+            s = open(sc_xml, encoding='utf-8').read().replace(
+                'android:targetPackage="com.hfutbox.app"',
+                'android:targetPackage="com.hfutbox.app.preview"')
+            open(sc_xml, 'w', encoding='utf-8', newline='\n').write(s)
     res_zip = os.path.join(BUILD, 'res.zip')
     run([os.path.join(BT, 'aapt2.exe'), 'compile', '--dir',
-         os.path.join(HERE, 'res'), '-o', res_zip])
+         res_dir, '-o', res_zip])
     apk = os.path.join(BUILD, 'app.unsigned.apk')
     os.makedirs(GEN, exist_ok=True)
     run([os.path.join(BT, 'aapt2.exe'), 'link',

@@ -259,15 +259,86 @@ public class Bridge {
     }
   }
 
-  /** 每次同步成功后由网页推送 {studentId, password, campus, hf{...}, xc{...}}，供后台定时登录 */
+  /** 每次同步成功后由网页推送 {studentId, password, campus, hf{...}, xc{...}, lowThreshold, acPrice, lightPrice} */
   @JavascriptInterface
   public void saveAuth(String json) {
-    try {
-      JSONObject a = new JSONObject(json);
-      if (a.optString("studentId").isEmpty() || a.optString("password").isEmpty()) return;
-      Io.write(Io.file(ctx, "auth.json"), a.toString());
-    } catch (Exception ignored) {
+    synchronized (SyncTask.class) {
+      try {
+        JSONObject a = new JSONObject(json);
+        if (a.optString("studentId").isEmpty() || a.optString("password").isEmpty()) return;
+        Io.write(Io.file(ctx, "auth.json"), a.toString());
+      } catch (Exception ignored) {
+      }
     }
+  }
+
+  /** 仅同步阈值/电价等提醒参数，不改动已有登录凭据 */
+  @JavascriptInterface
+  public void updateSyncConfig(String json) {
+    synchronized (SyncTask.class) {
+      try {
+        JSONObject cur = Io.readObj(ctx, "auth.json");
+        if (cur == null || cur.optString("studentId").isEmpty()) return;
+        JSONObject patch = new JSONObject(json);
+        for (Iterator<String> it = patch.keys(); it.hasNext(); ) {
+          String k = it.next();
+          if ("lowThreshold".equals(k) || "acPrice".equals(k) || "lightPrice".equals(k)) {
+            cur.put(k, patch.opt(k));
+          }
+        }
+        Io.write(Io.file(ctx, "auth.json"), cur.toString());
+      } catch (Exception ignored) {
+      }
+    }
+  }
+
+  /* ---- 付款码/认证码页自动拉高亮度 ---- */
+  @JavascriptInterface
+  public void setScreenBrightness(final boolean high) {
+    if (!(ctx instanceof MainActivity)) return;
+    main.post(() -> ((MainActivity) ctx).setBrightnessBoost(high));
+  }
+
+  /* ---- 系统通知权限与洗衣倒计时闹钟 ---- */
+  static final int REQ_NOTIFY = 9003;
+  private String notifyCallback;
+
+  @JavascriptInterface
+  public boolean hasNotificationPermission() {
+    return Notifier.canNotify(ctx);
+  }
+
+  @JavascriptInterface
+  public synchronized void ensureNotification(final String jsCallback) {
+    if (android.os.Build.VERSION.SDK_INT < 33 || Notifier.canNotify(ctx)) {
+      final boolean ok = Notifier.canNotify(ctx);
+      main.post(() -> web.evaluateJavascript(jsCallback + "(" + ok + ")", null));
+      return;
+    }
+    notifyCallback = jsCallback;
+    if (ctx instanceof Activity) {
+      ((Activity) ctx).requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, REQ_NOTIFY);
+    } else {
+      main.post(() -> web.evaluateJavascript(jsCallback + "(false)", null));
+    }
+  }
+
+  synchronized void onNotifyResult(boolean granted) {
+    if (notifyCallback == null) return;
+    final String cb = notifyCallback;
+    notifyCallback = null;
+    final boolean ok = granted && Notifier.canNotify(ctx);
+    main.post(() -> web.evaluateJavascript(cb + "(" + ok + ")", null));
+  }
+
+  @JavascriptInterface
+  public void scheduleWasherAlarm(final long endAtMs, final String label, final String modeName, final String deviceNo) {
+    pool.execute(() -> Notifier.scheduleWasherAlarm(ctx, endAtMs, label, modeName, deviceNo));
+  }
+
+  @JavascriptInterface
+  public void cancelWasherAlarm() {
+    pool.execute(() -> Notifier.cancelWasherAlarm(ctx));
   }
 
   /* ---- 桌面小组件：网页把「自今天起 21 天」的课表快照（含考试/自定义日程

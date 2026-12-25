@@ -7,9 +7,10 @@ const localStorage = {
   getItem:k=>data.get(k) || null, setItem:(k,v)=>data.set(k,v), removeItem:k=>data.delete(k)
 };
 let cleared = 0;
+let alarmCancelled = 0;
 let server = [];
 const mock = {
-  HXNative:{clearAuth(){cleared++;}},
+  HXNative:{clearAuth(){cleared++;},cancelWasherAlarm(){alarmCancelled++;}},
   HuiXin:{fetchSnaps:async()=>server,resetSnaps(){server=[];},pushSnap(s){server.push(s);}}
 };
 function load(){
@@ -64,6 +65,37 @@ async function test(){
   assert.equal(store.today().ac,13);
   assert.equal(cleared,2);
   assert.equal(server.length,0);
+
+  // 常用洗衣机：去重保存、置顶排序、备注截断与移除
+  store.saveWasherDevice({deviceNo:'XL001',tag:'ad',name:'1号机',location:'北三1F',deviceType:4});
+  store.saveWasherDevice({deviceNo:'XL002',tag:'ad',name:'2号机',location:'北三2F',deviceType:6});
+  store.updateWasherDevice('XL001',{alias:'北三1楼左二',pinned:true});
+  store.saveWasherDevice({deviceNo:'XL001',tag:'ad',name:'1号机',location:'北三1F新',deviceType:4});
+  let devs = store.washerDevices();
+  assert.equal(devs[0].deviceNo,'XL001');
+  assert.equal(devs[0].alias,'北三1楼左二');
+  assert.equal(devs[0].pinned,true);
+  assert.equal(devs[0].location,'北三1F新');
+  for (let i=3;i<=15;i++) store.saveWasherDevice({deviceNo:'XL'+i,location:'测试'+i});
+  assert.equal(store.washerDevices().length,12);
+  assert.equal(store.washerDevices()[0].deviceNo,'XL001');
+  store.removeWasherDevice('XL001');
+  assert(!store.washerDevices().some(d=>d.deviceNo==='XL001'));
+
+  // 洗衣完成倒计时：创建、标记已提醒、清理与超时自动失效
+  const now = Date.now();
+  const t = store.setWasherTimer({deviceNo:'XL002',label:'北三2F',modeName:'标准洗',startAt:now,endAt:now+1800000,mins:30});
+  assert.equal(t.mins,30);
+  assert.equal(store.getWasherTimer().notified,false);
+  store.markWasherTimerNotified();
+  assert.equal(store.getWasherTimer().notified,true);
+  store.clearWasherTimer();
+  assert.equal(store.getWasherTimer(),null);
+  assert.equal(alarmCancelled,1);
+  // 过期超过 30 分钟自动清理
+  store.state.washerTimer = {id:'old',endAt:now-31*60*1000,startAt:now-61*60*1000,mins:30};
+  assert.equal(store.getWasherTimer(),null);
+
   console.log('Store regression passed');
 }
 test().catch(err=>{console.error(err);process.exitCode=1;});

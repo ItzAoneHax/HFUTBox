@@ -23,7 +23,7 @@ window.Campus = (() => {
       ['grades','成绩单','trend',1,'分数 绩点 学分 GPA','grades','绩点 · 排序'],
       ['exams','考试安排','doc',2,'考场','exams','考场倒计时'],
       ['lib','图书馆','book',0,'借阅 还书','lib','借阅检索'],
-      ['xg','学工桌面','apps',3,'学工系统','xg','通知服务'],
+      ['xg','学工桌面','apps',3,'学工系统 节假日 离返校 公告 请假 宿舍 综测 奖学金 荣誉 困难生 勤工 贷款','xg','通知服务'],
       ['portal','信息门户','portal',5,'统一认证 webvpn','portal','统一认证'],
       ['weather','天气','cloud',0,'天气预报','weather','实时天气'],
       ['schedule','校方日程','calendar',4,'官方日程','schedule','校历活动'],
@@ -54,7 +54,17 @@ window.Campus = (() => {
       ['codesort','付款码排序','apps',1],
       ['devices','设备管理','card',0,'登录设备'],
       ['logs','登录日志','doc',5],
-      ['xgjj','节假日离返校','calendar',1,'离校 返校']
+      ['xgjj','节假日离返校','calendar',1,'离校 返校 假期登记 延期返校'],
+      ['xgtz','学工公告','doc',0,'通知公告 信息公告 学工通知'],
+      ['xgxx','学工消息','message',5,'消息通知 未读消息 学工'],
+      ['xgqj','学生请假','clock',1,'请假 学风请假 销假 病假 事假'],
+      ['xgzs','宿舍住宿','home',5,'住宿 调宿 退宿 床位 宿舍申办'],
+      ['xgzc','综合测评','trend',3,'综测 测评公示 指标得分'],
+      ['xgjxj','奖学金','star',2,'评奖 奖学金申请 职能部门奖项'],
+      ['xgry','荣誉称号','flag',4,'个人荣誉 集体荣誉 评优'],
+      ['xgkns','困难生认定','users',1,'资助 贫困认定 困难生公示'],
+      ['xgqgzx','勤工助学','shop',0,'勤工 岗位 薪资 空余时间'],
+      ['xgdk','助学贷款','card',3,'生源地 校园地 贷款意向 还款']
     ]]
   ].map(([title,rows]) => ({ title, items:rows.map(([act,name,icon,i,keywords='',route=act,sub='']) =>
     ({act,name,icon,color:colors[i],keywords,route,sub})) }));
