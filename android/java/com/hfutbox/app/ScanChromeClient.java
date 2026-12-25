@@ -43,11 +43,24 @@ public class ScanChromeClient extends WebChromeClient {
                                    FileChooserParams params) {
     if (fileCallback != null) fileCallback.onReceiveValue(null);
     fileCallback = cb;
+    String[] accepts = params != null ? params.getAcceptTypes() : null;
+    boolean imageOnly = accepts != null && accepts.length > 0;
+    if (imageOnly) {
+      for (String a : accepts) {
+        if (a == null || a.trim().isEmpty() || !a.trim().startsWith("image/")) {
+          imageOnly = false;
+          break;
+        }
+      }
+    }
     Intent i = new Intent(Intent.ACTION_GET_CONTENT);
     i.addCategory(Intent.CATEGORY_OPENABLE);
-    i.setType("image/*");
+    i.setType(imageOnly ? "image/*" : "*/*");
+    if (params != null && params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) {
+      i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+    }
     try {
-      act.startActivityForResult(Intent.createChooser(i, "选择二维码图片"), REQ_FILE);
+      act.startActivityForResult(Intent.createChooser(i, imageOnly ? "选择图片" : "选择附件"), REQ_FILE);
     } catch (Exception e) {
       fileCallback = null;
       return false;
@@ -55,12 +68,18 @@ public class ScanChromeClient extends WebChromeClient {
     return true;
   }
 
-  /** MainActivity.onActivityResult 转发 */
+  /** MainActivity.onActivityResult 转发（兼容单选与多选 ClipData） */
   void onFileResult(int result, Intent data) {
     if (fileCallback == null) return;
     Uri[] out = null;
-    if (result == Activity.RESULT_OK && data != null && data.getData() != null) {
-      out = new Uri[]{ data.getData() };
+    if (result == Activity.RESULT_OK && data != null) {
+      if (data.getClipData() != null && data.getClipData().getItemCount() > 0) {
+        int n = data.getClipData().getItemCount();
+        out = new Uri[n];
+        for (int k = 0; k < n; k++) out[k] = data.getClipData().getItemAt(k).getUri();
+      } else if (data.getData() != null) {
+        out = new Uri[]{ data.getData() };
+      }
     }
     fileCallback.onReceiveValue(out);
     fileCallback = null;

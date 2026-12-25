@@ -556,7 +556,8 @@
     E5, XG, LIB,
     async logout() {
       Store.updateSettings({ webvpnPwd: '' });
-      /* webvpn 退出登录（清服务端 jar 需专用端点，v1 仅清本地密码） */
+      if (window.XgUI && XgUI.clearCache) XgUI.clearCache();
+      /* webvpn 退出登录（清服务端 jar 需专用端点，v1 仅清本地密码与学工桌面缓存） */
     }
   };
 })();

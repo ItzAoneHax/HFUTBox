@@ -6,8 +6,8 @@
   'use strict';
 
   /* 版本号唯一出处：改这里，build_apk.py 会解析后注入 APK 的 versionCode/Name */
-  const APP_VERSION = '3.7.0';
-  const APP_VERSION_CODE = 70;
+  const APP_VERSION = '3.7.1';
+  const APP_VERSION_CODE = 71;
 
   const $ = s => document.querySelector(s);
   const $$ = s => Array.from(document.querySelectorAll(s));
@@ -5248,6 +5248,7 @@
       status.textContent = '登录中…';
       try {
         await WebVpn.ensureLogin({credentials});
+        if (window.XgUI && XgUI.clearCache) XgUI.clearCache();
         if (currentTab === 'portal') renderPortal(p);
       } catch (e) {
         status.textContent = '未登录';

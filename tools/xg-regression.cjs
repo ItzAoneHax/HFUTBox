@@ -24,7 +24,9 @@ const errors = [];
         saved: [],
         delay: null,
         backed: false,
-        roleReady: false
+        roleReady: false,
+        uploads: [],
+        deletedUploads: []
       };
       window.__tzHandled = [];
       window.__msgRead = [];
@@ -38,7 +40,7 @@ const errors = [];
         const req = JSON.parse(opt.body);
         const path = req.path || '';
         const form = req.form || {};
-        window.__xgCalls.push({ path, form });
+        window.__xgCalls.push({ path, form, multipart: req.multipart || null });
 
         if (path === '/user/info') return ok({ success: true, username: '2025210001' });
 
@@ -71,6 +73,35 @@ const errors = [];
         }
         if (path.includes('getUploadedAttachment/TOK-1.do')) {
           return ok({ success: true, items: [{ id: 'f1', name: '元旦安全须知.pdf', fileUrl: '/xsfw/files/notice.pdf' }] });
+        }
+        if (path.includes('uploadTempFileAsAttachment.do')) {
+          const mp = req.multipart || {};
+          const id = 'UP-' + (window.__jjState.uploads.length + 1);
+          const rec = {
+            id,
+            token: mp.fields && mp.fields.fileToken,
+            name: mp.fileName,
+            fileField: mp.fileField,
+            fileB64: mp.fileB64,
+            fileUrl: '/xsfw/sys/emapcomponent/file/getAttachmentFile/' + id + '.do',
+            size: (mp.fileB64 || '').length
+          };
+          window.__jjState.uploads.push(rec);
+          return ok({ success: true, id, name: rec.name, size: rec.size, fileUrl: rec.fileUrl });
+        }
+        if (path.includes('deleteFileByWid/')) {
+          const m = path.match(/deleteFileByWid\/([^./]+)\.do/);
+          if (m) window.__jjState.deletedUploads.push(m[1]);
+          return ok({ success: true, count: 1 });
+        }
+        if (path.includes('saveAttachment/')) {
+          return ok({ success: true, content: '保存成功' });
+        }
+        if (path.includes('getUploadedAttachment/')) {
+          const m = path.match(/getUploadedAttachment\/([^./]+)\.do/);
+          const tk = m ? decodeURIComponent(m[1]) : '';
+          const items = window.__jjState.uploads.filter(x => x.token === tk && !window.__jjState.deletedUploads.includes(x.id));
+          return ok({ success: true, items });
         }
         if (path.includes('getCyfw.do')) {
           return ok({ code: '0', data: [
@@ -155,7 +186,12 @@ const errors = [];
         }
         if (path.includes('modules/register.do') && form['*json'] === '1') {
           return ok({ models: [
-            { name: 'xsdjjjrbddz', controls: [{ name: 'JJLXR', caption: '紧急联系人' }, { name: 'JJLXRDH', caption: '电话' }] },
+            { name: 'xsdjjjrbddz', controls: [
+              { name: 'JJLXR', caption: '紧急联系人', xtype: 'text', required: true },
+              { name: 'JJLXRDH', caption: '紧急联系人电话', xtype: 'text', required: true },
+              { name: 'FJ', caption: '上传附件', xtype: 'cache-upload', required: false },
+              { name: 'DZ_XCGZJJ', caption: '我已提前将行程告知家长', xtype: 'radiolist', required: true, url: '/xsfw/code/xcgzjj.do' }
+            ] },
             { name: 'xsdjqxmxbd', controls: [
               { name: 'BY1', url: '/xsfw/code/by1.do' },
               { name: 'LXYY', url: '/xsfw/code/lxyy.do' },
@@ -163,6 +199,7 @@ const errors = [];
             ] }
           ] });
         }
+        if (path.includes('/code/xcgzjj.do')) return ok({ datas: { code: { rows: [{ id: '1', name: '是' }] } } });
         if (path.includes('/code/by1.do')) return ok({ datas: { code: { rows: [{ id: '1', name: '高铁' }, { id: '2', name: '汽车' }] } } });
         if (path.includes('/code/lxyy.do')) return ok({ datas: { code: { rows: [{ id: '1', name: '学习备考' }, { id: '99', name: '其他' }] } } });
         if (path.includes('/code/qxdz.do')) return ok({ datas: { code: { rows: [{ id: '340100', name: '安徽省/合肥市' }, { id: '310100', name: '上海市/市辖区' }] } } });
@@ -288,11 +325,40 @@ const errors = [];
       await click(`#xgBuiltinGrid [data-xgtab="${tab}"]`);
     };
 
-    // 1. 从首页进入学工桌面 Hub + 内置入口 + 智能路由拦截 + 搜索
+    // 1. 从首页进入学工桌面 Hub + 内置服务图标样式校验 + 智能路由拦截 + 搜索
     await click('#page-home [data-act="xg"]');
-    await p.waitForSelector('#xgBuiltinGrid');
+    await p.waitForSelector('#xgAppGrid [data-xgurl]');
     assert.match(await p.innerText('#page-xg'), /测试同学/);
     assert.match(await p.innerText('#page-xg'), /关于元旦放假离返校登记的通知/);
+
+    // 校验内置服务图标：--ink 挂在 .svc-item 上，.svc-ico 无内联 style，图标前景色不为纯白
+    const iconCheck = await p.evaluate(() => {
+      const item = document.querySelector('#xgBuiltinGrid .svc-item');
+      const ico = item && item.querySelector('.svc-ico');
+      return {
+        itemStyle: item ? item.getAttribute('style') || '' : '',
+        icoStyle: ico ? ico.getAttribute('style') : 'missing',
+        icoColor: ico ? getComputedStyle(ico).color : ''
+      };
+    });
+    assert.match(iconCheck.itemStyle, /--ink:/);
+    assert.equal(iconCheck.icoStyle, null);
+    assert.notEqual(iconCheck.icoColor, 'rgb(255, 255, 255)');
+
+    // 切换学工应用目录分组并记录桌面接口调用次数，验证返回桌面直接命中缓存
+    await click('#xgAppGroups [data-fzdm="RCGL"]');
+    await p.waitForSelector('#xgAppGroups [data-fzdm="RCGL"].on');
+    await p.waitForSelector('#xgAppGrid [data-xgname="奖学金"]');
+    const countHubCalls = () => p.evaluate(() => ({
+      user: window.__xgCalls.filter(c => c.path.includes('getUserInfo.do')).length,
+      photo: window.__xgCalls.filter(c => c.path.includes('getUserPhoto.do')).length,
+      tz: window.__xgCalls.filter(c => c.path.includes('/modules/tz/getTz.do')).length,
+      cyfw: window.__xgCalls.filter(c => c.path.includes('getCyfw.do')).length,
+      apps: window.__xgCalls.filter(c => c.path.includes('getFxYy.do')).length
+    }));
+    const hubBeforeSub = await countHubCalls();
+    assert.equal(hubBeforeSub.user, 1);
+    assert.equal(hubBeforeSub.tz, 1);
 
     // 学工平台搜索弹层
     await click('#xgHubSearchBtn');
@@ -335,8 +401,22 @@ const errors = [];
     await p.waitForSelector('#qjBody .empty-hint');
     console.log('Hub, notice card XSS check, smart route interception, and student leave workflow passed');
 
-    // 3. 节假日离返校完整闭环：新增离校去向 -> 保存去向 -> 提交 -> 详情与审核流 -> 延期返校 -> 撤回
-    await goXgSub('xgjj');
+    // 3. 返回学工桌面校验缓存命中（零重复请求 + 保留上次选中的分组）与手动强制刷新
+    await click('#navBack');
+    await p.waitForSelector('#xgBuiltinGrid');
+    assert.equal(await p.locator('#xgAppGroups [data-fzdm="RCGL"].on').count(), 1);
+    const hubAfterBack = await countHubCalls();
+    assert.deepEqual(hubAfterBack, hubBeforeSub, 'returning to #xg should hit cache with zero extra requests');
+
+    await click('#navXgRefresh');
+    await p.waitForFunction(prev => window.__xgCalls.filter(c => c.path.includes('getUserInfo.do')).length > prev, hubBeforeSub.user);
+    const hubAfterForce = await countHubCalls();
+    assert.equal(hubAfterForce.user, hubBeforeSub.user + 1);
+    assert.equal(hubAfterForce.tz, hubBeforeSub.tz + 1);
+    console.log('Hub icon styling, back-navigation cache hit, and manual force refresh passed');
+
+    // 节假日离返校完整闭环：新增离校去向 -> 批量上传附件 -> 校验未勾选告知家长拦阻 -> 勾选提交 -> 详情附件与审核流 -> 延期返校 -> 撤回
+    await click('#xgBuiltinGrid [data-xgtab="xgjj"]');
     await p.waitForSelector('#jjApplyNow');
     await click('#jjApplyNow');
     await p.waitForSelector('#edSaveMx');
@@ -346,16 +426,39 @@ const errors = [];
     await click('#edSaveMx');
     await p.waitForSelector('#jjMxCards .xg-dir-card');
     assert.equal(await p.inputValue('#jjInLxr'), '张家长');
+
+    // 原生附件上传（上传 2 个文件并删除第 2 个，验证 multipart 字段与删除接口）
+    await p.setInputFiles('[data-up-input="FJ"]', [
+      { name: '家长知情书.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('fake-jpeg-bytes') },
+      { name: '临时草稿.txt', mimeType: 'text/plain', buffer: Buffer.from('temp-draft') }
+    ]);
+    await p.waitForSelector('[data-up-del="1"]');
+    assert.equal(await p.evaluate(() => window.__jjState.uploads.length), 2);
+    assert.equal(await p.evaluate(() => window.__jjState.uploads[0].fileField), 'files[]');
+    await click('[data-up-del="1"]');
+    await p.waitForTimeout(150);
+    assert.deepEqual(await p.evaluate(() => window.__jjState.deletedUploads), ['UP-2']);
+
+    // 未勾选“我已提前将行程告知家长”时阻止提交
+    await click('#jjFormSubmit');
+    await p.waitForTimeout(150);
+    assert.equal(await p.evaluate(() => window.__jjState.saved.length), 0);
+
+    // 勾选“我已提前将行程告知家长”后再提交
+    await click('[data-confirm-field="DZ_XCGZJJ"]');
     await click('#jjFormSubmit');
     await p.waitForSelector('#jjCurDetail');
     const savedJj = await p.evaluate(() => window.__jjState.saved[0]);
     assert.equal(savedJj.data.JJRDM, 'YD2027');
+    assert.equal(savedJj.data.DZ_XCGZJJ, '1');
+    assert.ok(savedJj.data.FJ && savedJj.data.FJ.length > 10);
     assert.equal(savedJj.mxData.length, 1);
     assert.equal(savedJj.mxData[0].BY2, 'G1234');
 
-    // 查看详情 + 审核流程 + 延期返校
+    // 查看详情 + 已上传附件 + 审核流程 + 延期返校
     await click('#jjCurDetail');
     await p.waitForSelector('#jjDetDelay');
+    assert.match(await p.innerText('.sheet'), /家长知情书\.jpg/);
     assert.match(await p.innerText('.sheet'), /辅导员审核/);
     await click('#jjDetDelay');
     await p.waitForSelector('#jjDelaySubmit');
@@ -400,7 +503,7 @@ const errors = [];
     assert.ok(await p.evaluate(() => window.__tzHandled.some(x => x.LX === '2' && x.BLSM === '已完成离返校登记')));
     console.log('Notice browse, detail, XSS sanitization, and mark-handled passed');
 
-    // 5. 学工消息：全部已读
+    // 5. 学工消息：全部已读 -> 返回学工桌面校验未读状态即时同步且不重复请求
     await goXgSub('xgxx');
     await p.waitForSelector('[data-xx-i="0"]');
     await click('#xxReadAll');
@@ -408,8 +511,15 @@ const errors = [];
     await p.waitForSelector('#xxBody .empty-hint');
     assert.ok(await p.evaluate(() => window.__msgRead.includes('ALL')));
 
+    const hubBeforeMsgBack = await countHubCalls();
+    await click('#navBack');
+    await p.waitForSelector('#xgBuiltinGrid');
+    assert.match(await p.innerText('#xgCards'), /暂无未读消息/);
+    assert.doesNotMatch(await p.innerText('#xgCards'), /未读 1/);
+    assert.deepEqual(await countHubCalls(), hubBeforeMsgBack, 'back from #xgxx should keep hub cached while reflecting read state');
+
     // 6. 其余 6 大内置子页渲染验证（宿舍、综测、奖学金、荣誉、困难生、勤工+薪资+空余时间、贷款）
-    await goXgSub('xgzs');
+    await click('#xgBuiltinGrid [data-xgtab="xgzs"]');
     await p.waitForSelector('#page-xgzs .xg-hero');
     assert.match(await p.innerText('#page-xgzs'), /8号楼北楼/);
 

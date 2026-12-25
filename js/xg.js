@@ -232,7 +232,30 @@
     }
   }
 
-  /* 6. EMAP 附件列表（token -> [{id, name, fileUrl, size}]） */
+  /* 6. EMAP 附件列表、上传、删除与提交（对应 emap-1.2.js cacheUpload / emapFileUpload） */
+  function newFileToken() {
+    let hex = '';
+    for (let i = 0; i < 32; i++) hex += Math.floor(Math.random() * 16).toString(16);
+    const scope = hex + String(Math.floor(Math.random() * 100));
+    return { scope, token: scope + '1' };
+  }
+  function scopeOfToken(token) {
+    const t = String(token || '').trim();
+    return t.length > 1 ? t.slice(0, -1) : t;
+  }
+  function fileToBase64(file) {
+    return new Promise((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => {
+        const res = String(fr.result || '');
+        const idx = res.indexOf(',');
+        resolve(idx >= 0 ? res.slice(idx + 1) : res);
+      };
+      fr.onerror = () => reject(new Error('文件读取失败'));
+      fr.readAsDataURL(file);
+    });
+  }
+
   async function attachments(token) {
     const tk = typeof token === 'object' && token ? (token.fileToken || token.token || '') : String(token || '').trim();
     if (!tk) return [];
@@ -246,7 +269,131 @@
     return [];
   }
 
+  async function uploadFile(file, opts = {}) {
+    if (!file) throw new Error('未选择文件');
+    const maxBytes = (opts.maxSizeKb && Number(opts.maxSizeKb) > 0)
+      ? Number(opts.maxSizeKb) * 1024 : 20 * 1024 * 1024;
+    if (file.size > maxBytes) {
+      throw new Error(`文件过大，上限 ${Math.round(maxBytes / 1024 / 1024 * 10) / 10} MB`);
+    }
+    const pair = opts.token
+      ? { token: String(opts.token), scope: opts.scope || scopeOfToken(opts.token) }
+      : newFileToken();
+    const storeId = opts.storeId || 'file';
+    const isSingle = opts.isSingle === '1' || opts.limit === 1 ? '1' : '0';
+    const fileB64 = await fileToBase64(file);
+    const fields = {
+      scope: pair.scope,
+      fileToken: pair.token,
+      size: String(opts.size || 0),
+      type: Array.isArray(opts.type) ? opts.type.join(',') : String(opts.type || ''),
+      storeId,
+      isSingle,
+      fileName: isSingle === '1' ? file.name : ''
+    };
+    if (isSingle === '1') fields.replaceMode = 'true';
+    const paramName = opts.paramName || 'files[]';
+    const mimeType = file.type || 'application/octet-stream';
+
+    const tryPost = async endpoint => {
+      const r = await WebVpn.req(stuPrefix() + '/xsfw/sys/emapcomponent/file/' + endpoint, {
+        method: 'POST',
+        multipart: { fields, fileField: paramName, fileName: file.name, mimeType, fileB64 },
+        maxHops: 8
+      });
+      return safeJson(r.body);
+    };
+
+    const autoSave = opts.autoSave !== false;
+    let j = autoSave ? await tryPost('uploadTempFileAsAttachment.do') : null;
+    let formal = !!(autoSave && j && j.success);
+    if (!j || !j.success) {
+      const j2 = await tryPost('uploadTempFile.do');
+      if (j2 && j2.success) { j = j2; formal = false; }
+      else throw new Error((j2 && (j2.msg || j2.message)) || (j && (j.msg || j.message)) || '附件上传失败');
+    }
+    const item = Array.isArray(j.items) && j.items[0] ? j.items[0] : j;
+    return {
+      id: String(item.id || item.wid || ''),
+      name: String(item.name || file.name),
+      size: Number(item.size != null ? item.size : file.size) || 0,
+      fileUrl: String(item.fileUrl || item.tempFileUrl || ''),
+      formal,
+      scope: pair.scope,
+      token: pair.token
+    };
+  }
+
+  async function deleteUploadedFile(id, opts = {}) {
+    if (!id) return true;
+    const formal = opts.formal !== false;
+    if (formal) {
+      const r = await WebVpn.req(
+        stuPrefix() + '/xsfw/sys/emapcomponent/file/deleteFileByWid/' + encodeURIComponent(id) + '.do',
+        { method: 'POST', form: {}, maxHops: 8 }
+      );
+      const j = safeJson(r.body);
+      if (j && j.success) return true;
+    }
+    if (opts.token) {
+      const scope = opts.scope || scopeOfToken(opts.token);
+      const r = await WebVpn.req(stuPrefix() + '/xsfw/sys/emapcomponent/file/deleteTempFile.do', {
+        method: 'POST',
+        form: {
+          scope,
+          fileToken: opts.token,
+          fileWid: id,
+          attachmentParam: JSON.stringify({
+            storeId: opts.storeId || 'file',
+            items: [{ id, status: 'Delete' }]
+          })
+        },
+        maxHops: 8
+      });
+      const j = safeJson(r.body);
+      if (j && j.success) return true;
+    }
+    return false;
+  }
+
+  async function saveAttachments(token, opts = {}) {
+    const tk = String(token || '').trim();
+    if (!tk) return '';
+    const scope = opts.scope || scopeOfToken(tk);
+    const form = {
+      scope,
+      fileToken: tk,
+      attachmentParam: JSON.stringify({
+        storeId: opts.storeId || 'file',
+        orderMap: opts.orderMap || {}
+      })
+    };
+    if (Array.isArray(opts.deleteIds) && opts.deleteIds.length) {
+      const wids = [];
+      opts.deleteIds.forEach(x => {
+        const base = String(x).replace(/_[12]$/, '');
+        wids.push(base, base + '_1', base + '_2');
+      });
+      form.widsOfAttsToDelete = wids.join(',');
+    }
+    const r = await WebVpn.req(
+      stuPrefix() + '/xsfw/sys/emapcomponent/file/saveAttachment/' +
+        encodeURIComponent(scope) + '/' + encodeURIComponent(tk) + '.do',
+      { method: 'POST', form, maxHops: 8 }
+    );
+    const j = safeJson(r.body);
+    if (j && j.success === false) throw new Error(j.msg || '附件保存失败');
+    return tk;
+  }
+
   /* 7. 当前学工用户缓存（供需要 XSBH 的子系统复用） */
+  function seedUser(u) {
+    if (u && u.userId) userCache = u;
+  }
+  function clearUser() {
+    userCache = null;
+    for (const k of Object.keys(rolePromises)) delete rolePromises[k];
+  }
   async function currentUser(force) {
     if (!force && userCache) return userCache;
     try {
@@ -332,7 +479,14 @@
     pageMeta,
     findModelControls,
     codeDict,
+    newFileToken,
+    scopeOfToken,
     attachments,
+    uploadFile,
+    deleteUploadedFile,
+    saveAttachments,
+    seedUser,
+    clearUser,
     currentUser,
     currentXsbh,
     resolveRoute,

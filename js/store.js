@@ -499,10 +499,11 @@
       if (window.HXNative && HXNative.pushTimetable) HXNative.pushTimetable('{"days":[]}');
       if (window.HXNative && HXNative.cancelWasherAlarm) HXNative.cancelWasherAlarm();
       if (window.YKT) YKT.clearAllData();
+      if (window.XgUI && XgUI.clearCache) XgUI.clearCache();
       if (window.AppUpdater) AppUpdater.clearCache();
       for (const k of Object.keys(localStorage)) {
         if (k === KEY || k === LEGACY_KEY || ['campus.tasks.v1','campus.focus.v1','campus.countdown.v1','campus.gpa.v1','campus.meals.v1','searchHist','hfutbox-xl-auth','hfutbox-xl-reg','huixin-xl-auth','huixin-xl-reg','__jjwhy'].includes(k) ||
-            /^portal\.(e5\.|tt\.|holidays\.)/.test(k) || /^ykt\./.test(k)) localStorage.removeItem(k);
+            /^portal\.(e5\.|tt\.|holidays\.|xg\.)/.test(k) || /^ykt\./.test(k)) localStorage.removeItem(k);
       }
       location.reload();
     }

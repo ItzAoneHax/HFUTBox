@@ -141,13 +141,34 @@ class WebVpnSession:
         return status, url, headers, body
 
     def request(self, path, method='GET', form=None, body=None, headers=None,
-                binary=False, max_hops=10):
+                binary=False, max_hops=10, multipart=None):
         """通用请求（POST 首跳后仍逐跳跟随）。返回客户端响应 dict"""
         if method != 'GET':
             self._maybe_reload()
         data = None
         h = dict(headers or {})
-        if form is not None:
+        if multipart is not None:
+            boundary = '----HFUTBoxBoundary' + secrets.token_hex(12)
+            parts = []
+            for k, v in (multipart.get('fields') or {}).items():
+                parts.append((
+                    f'--{boundary}\r\n'
+                    f'Content-Disposition: form-data; name="{k}"\r\n\r\n'
+                    f'{v}\r\n'
+                ).encode('utf-8'))
+            file_field = str(multipart.get('fileField') or 'files[]')
+            file_name = str(multipart.get('fileName') or 'upload.bin').replace('"', '_').replace('\r', '').replace('\n', '')
+            mime_type = str(multipart.get('mimeType') or 'application/octet-stream').replace('\r', '').replace('\n', '')
+            file_bytes = base64.b64decode(multipart.get('fileB64') or '')
+            parts.append((
+                f'--{boundary}\r\n'
+                f'Content-Disposition: form-data; name="{file_field}"; filename="{file_name}"\r\n'
+                f'Content-Type: {mime_type}\r\n\r\n'
+            ).encode('utf-8') + file_bytes + b'\r\n')
+            parts.append(f'--{boundary}--\r\n'.encode('utf-8'))
+            data = b''.join(parts)
+            h['Content-Type'] = f'multipart/form-data; boundary={boundary}'
+        elif form is not None:
             data = '&'.join(f'{k}={urllib.parse.quote(str(v), safe="")}'
                             for k, v in form.items()).encode()
             h.setdefault('Content-Type', 'application/x-www-form-urlencoded')
@@ -307,7 +328,8 @@ def _webvpn_handler(self):
                                   form=p.get('form'), body=p.get('body'),
                                   headers=p.get('headers') or {},
                                   binary=bool(p.get('binary')),
-                                  max_hops=int(p.get('maxHops') or 10))
+                                  max_hops=int(p.get('maxHops') or 10),
+                                  multipart=p.get('multipart'))
         else:
             out = {'error': 'unknown action'}
     except Exception as e:

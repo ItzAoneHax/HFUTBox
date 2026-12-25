@@ -277,6 +277,74 @@
 .xg-sec-head .section-title { margin: 0; }
 .xg-sec-head .text-link { min-height: 28px; font-size: 0.8125rem; }
 
+/* ---------- 原生附件批量上传组件与单选确认项 ---------- */
+.xg-upload-box {
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 11px 12px; border-radius: 13px;
+  background: var(--ios-fill); border: 1px dashed var(--ios-sep);
+}
+.xg-upload-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+}
+.xg-upload-trigger {
+  position: relative; display: inline-flex; align-items: center; gap: 6px;
+  padding: 7px 14px; border-radius: 10px; cursor: pointer;
+  background: var(--ios-card); color: var(--ios-blue);
+  border: 1px solid var(--ios-sep); box-shadow: 0 1px 3px rgba(0,0,0,.06);
+  font-size: 0.84375rem; font-weight: 650; user-select: none;
+}
+.xg-upload-trigger svg { width: 16px; height: 16px; flex: none; }
+.xg-upload-trigger input[type="file"] {
+  position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: pointer;
+}
+.xg-upload-hint { font-size: 0.75rem; color: var(--ios-label3); }
+.xg-upload-list { display: flex; flex-direction: column; gap: 6px; }
+.xg-upload-item {
+  display: flex; align-items: center; gap: 8px; padding: 8px 10px;
+  border-radius: 10px; background: var(--ios-card); border: 1px solid var(--ios-sep);
+  min-width: 0;
+}
+.xg-upload-meta { flex: 1 1 auto; min-width: 0; }
+.xg-upload-name {
+  font-size: 0.8125rem; font-weight: 600; color: var(--ios-label);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.xg-upload-sub { font-size: 0.71875rem; color: var(--ios-label3); margin-top: 1px; }
+.xg-upload-sub.err { color: var(--danger-soft-text); }
+.xg-upload-del {
+  flex: none; padding: 4px 8px; border-radius: 8px; font-size: 0.75rem; font-weight: 600;
+  color: var(--danger); background: var(--danger-soft-bg);
+}
+
+.xg-confirm-row {
+  width: 100%; text-align: left; display: flex; align-items: center; gap: 10px;
+  padding: 11px 13px; border-radius: 13px;
+  background: var(--ios-fill); border: 1px solid var(--ios-sep);
+  transition: background-color .15s, border-color .15s;
+}
+.xg-confirm-row.on {
+  background: color-mix(in srgb, var(--ios-blue) 9%, var(--ios-card));
+  border-color: color-mix(in srgb, var(--ios-blue) 45%, transparent);
+}
+.xg-radio-dot {
+  width: 20px; height: 20px; border-radius: 50%; flex: none;
+  border: 2px solid var(--ios-label3); display: grid; place-items: center;
+  transition: border-color .15s, background-color .15s;
+}
+.xg-confirm-row.on .xg-radio-dot {
+  border-color: var(--ios-blue); background: var(--ios-blue);
+}
+.xg-confirm-row.on .xg-radio-dot::after {
+  content: ""; width: 8px; height: 8px; border-radius: 50%; background: #fff;
+}
+.xg-confirm-text {
+  font-size: 0.875rem; font-weight: 600; color: var(--ios-label); line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.xg-confirm-text em { color: var(--danger); font-style: normal; margin-right: 3px; }
+.xg-opt-row { display: flex; flex-wrap: wrap; gap: 7px; }
+#navXgRefresh:disabled svg, #navXgSubRefresh:disabled svg { animation: rot .9s linear infinite; }
+
 @media (max-width: 360px) {
   .xg-field-row { grid-template-columns: minmax(0, 1fr); }
   .xg-stat-cell strong { font-size: 1rem; }

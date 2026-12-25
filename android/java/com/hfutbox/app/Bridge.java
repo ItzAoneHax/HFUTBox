@@ -99,6 +99,35 @@ public class Bridge {
             ct = "application/x-www-form-urlencoded";
           }
           byte[] data = body == null ? null : body.getBytes(StandardCharsets.UTF_8);
+          JSONObject mp = p.optJSONObject("multipart");
+          if (mp != null) {
+            String boundary = "----HFUTBoxBoundary" + System.currentTimeMillis();
+            java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
+            JSONObject fields = mp.optJSONObject("fields");
+            if (fields != null) {
+              for (Iterator<String> it = fields.keys(); it.hasNext(); ) {
+                String k = it.next();
+                String part = "--" + boundary + "\r\n"
+                    + "Content-Disposition: form-data; name=\"" + k + "\"\r\n\r\n"
+                    + fields.optString(k, "") + "\r\n";
+                baos.write(part.getBytes(StandardCharsets.UTF_8));
+              }
+            }
+            String fileField = mp.optString("fileField", "files[]");
+            String fileName = mp.optString("fileName", "upload.bin")
+                .replace("\"", "_").replace("\r", "").replace("\n", "");
+            String mimeType = mp.optString("mimeType", "application/octet-stream")
+                .replace("\r", "").replace("\n", "");
+            byte[] fileBytes = android.util.Base64.decode(mp.optString("fileB64", ""), android.util.Base64.DEFAULT);
+            String fileHead = "--" + boundary + "\r\n"
+                + "Content-Disposition: form-data; name=\"" + fileField + "\"; filename=\"" + fileName + "\"\r\n"
+                + "Content-Type: " + mimeType + "\r\n\r\n";
+            baos.write(fileHead.getBytes(StandardCharsets.UTF_8));
+            baos.write(fileBytes);
+            baos.write(("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
+            data = baos.toByteArray();
+            ct = "multipart/form-data; boundary=" + boundary;
+          }
           o = WebVpn.request(path, method, data, ct,
               p.optBoolean("binary"), p.optInt("maxHops", 10));
         }

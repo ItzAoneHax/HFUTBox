@@ -31,6 +31,87 @@ window.XgUI = (() => {
   let pendingNotice = null;
   let lastCtx = null;
 
+  /* 学工桌面缓存（内存 + localStorage 双层，按账号隔离；5 分钟内切回零请求秒开，超时后台静默更新） */
+  const HUB_CACHE_KEY = 'portal.xg.hub.v1';
+  const HUB_CACHE_TTL = 5 * 60 * 1000;
+  let hubCache = null;
+  let hubRenderGen = 0;
+  let hubInflight = null;
+
+  function currentAccountKey() {
+    try {
+      const s = window.Store && Store.state;
+      return String((s && s.settings && s.settings.webvpnUser) || (s && s.real && s.real.studentId) || '');
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function readHubCache() {
+    const acc = currentAccountKey();
+    if (hubCache) {
+      if (acc && hubCache.uid && hubCache.uid !== acc) {
+        clearHubCache();
+        return null;
+      }
+      return hubCache;
+    }
+    try {
+      const raw = localStorage.getItem(HUB_CACHE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || !parsed.user) return null;
+      if (acc && parsed.uid && parsed.uid !== acc) {
+        localStorage.removeItem(HUB_CACHE_KEY);
+        return null;
+      }
+      if (!parsed.appsByGroup || typeof parsed.appsByGroup !== 'object') parsed.appsByGroup = {};
+      if (!parsed.activeGroup) parsed.activeGroup = 'SCYY';
+      hubCache = parsed;
+      return hubCache;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function writeHubCache(data) {
+    hubCache = data;
+    if (data && data.user && window.XG && XG.seedUser) XG.seedUser(data.user);
+    try {
+      const slim = Object.assign({}, data);
+      /* 避免超大 Base64 头像占用过多 localStorage 配额（内存中仍完整保留） */
+      if (typeof slim.photo === 'string' && slim.photo.length > 80000) {
+        slim.photo = '';
+        slim.photoSkipped = true;
+      } else {
+        delete slim.photoSkipped;
+      }
+      localStorage.setItem(HUB_CACHE_KEY, JSON.stringify(slim));
+    } catch (_) { /* 内存缓存仍生效 */ }
+  }
+
+  function clearHubCache() {
+    hubCache = null;
+    hubInflight = null;
+    if (window.XG && XG.clearUser) XG.clearUser();
+    try { localStorage.removeItem(HUB_CACHE_KEY); } catch (_) {}
+  }
+
+  function syncHubUnread(wid) {
+    const c = readHubCache();
+    if (!c) return;
+    if (wid == null) {
+      c.messages = [];
+      c.unread = 0;
+    } else {
+      const prevLen = (c.messages || []).length;
+      c.messages = (c.messages || []).filter(m => String(pick(m, ['WID', 'ID'])) !== String(wid));
+      if (c.unread > 0) c.unread = Math.max(0, c.unread - 1);
+      else if (prevLen !== c.messages.length) c.unread = c.messages.length;
+    }
+    writeHubCache(c);
+  }
+
   /* 节假日默认字典兜底（实时 EMAP 字典拉取失败时自动启用） */
   const JJ_FALLBACK = {
     QXLX: [{ id: '1', name: '离校' }, { id: '2', name: '留校' }],
@@ -263,26 +344,201 @@ window.XgUI = (() => {
 
   function normYmd(s) { return String(s || '').slice(0, 10); }
 
-  /* =========================================================
-   * 1. 学工桌面 (#xg)
-   * ========================================================= */
-  async function renderHub(p, ctx) {
-    lastCtx = ctx;
-    p.innerHTML = loadingHtml('正在读取学工信息…', ctx);
-    let user = null;
-    try {
-      user = await WebVpn.XG.userInfo();
-    } catch (e) {
-      if (!p.isConnected) return;
-      p.innerHTML = errorHtml(e.message || '学工信息获取失败', 'xgRetryTop', 'xggzptapp', '', ctx);
-      p.querySelector('#xgRetryTop').onclick = () => renderHub(p, ctx);
-      wireOfficialLinks(p, ctx);
-      return;
-    }
-    if (!p.isConnected) return;
-    const photo = await WebVpn.XG.photo(user.userId);
-    if (!p.isConnected) return;
+  function fmtBytes(n) {
+    const v = Number(n) || 0;
+    if (v <= 0) return '';
+    if (v < 1024) return v + ' B';
+    if (v < 1024 * 1024) return (v / 1024).toFixed(1) + ' KB';
+    return (v / 1024 / 1024).toFixed(2) + ' MB';
+  }
 
+  function parseCtrlParam(ctrl) {
+    const raw = ctrl && (ctrl.JSONParam || ctrl.jsonParam || ctrl.params);
+    if (!raw) return {};
+    if (typeof raw === 'object') return raw;
+    try {
+      const s = decodeURIComponent(String(raw)).replace(/'/g, '"');
+      return JSON.parse(s);
+    } catch (_) { return {}; }
+  }
+
+  function isUploadCtrl(c) {
+    if (!c) return false;
+    return /upload/i.test(c.xtype || '') || /^(FJ|SCFJ|DZ_FJ|ZMCL)$/i.test(c.name || '') || /附件/.test(c.caption || '');
+  }
+
+  /* 通用 EMAP 原生附件上传状态与渲染器（用于节假日附件 & 请假证明材料） */
+  function createUploadState(ctrl, initToken, extraOpts = {}) {
+    const jp = parseCtrlParam(ctrl);
+    const tk = String(initToken || '').trim();
+    const isImg = /image|photo/i.test(ctrl.xtype || '') || jp.storeId === 'image';
+    const limit = jp.limit != null ? Number(jp.limit) : (extraOpts.limit || 0);
+    return {
+      name: ctrl.name || 'FJ',
+      caption: ctrl.caption || '上传附件',
+      required: !!ctrl.required,
+      token: tk,
+      scope: tk ? XG.scopeOfToken(tk) : '',
+      storeId: jp.storeId || extraOpts.storeId || (isImg ? 'image' : 'file'),
+      limit: Number.isFinite(limit) ? limit : 0,
+      size: Number(jp.size) || 0,
+      type: jp.type || '',
+      accept: isImg ? 'image/*' : (Array.isArray(jp.type) && jp.type.length ? jp.type.map(t => '.' + String(t).replace(/^\./, '')).join(',') : ''),
+      paramName: extraOpts.paramName || (ctrl.xtype === 'uploadfile' ? 'bhFile' : 'files[]'),
+      autoSave: extraOpts.autoSave !== undefined ? !!extraOpts.autoSave : (ctrl.xtype !== 'uploadfile'),
+      items: [],
+      deletedIds: [],
+      needsCommit: false,
+      loaded: !tk
+    };
+  }
+
+  function renderUploaderInto(container, u, ctx) {
+    if (!container) return;
+    const draw = () => {
+      if (!container.isConnected) return;
+      const multi = u.limit !== 1;
+      const hintParts = [];
+      if (u.limit > 0) hintParts.push(`最多 ${u.limit} 个`);
+      else hintParts.push('支持图片、PDF、文档等');
+      if (u.size > 0) hintParts.push(`单文件不超过 ${u.size} KB`);
+      container.innerHTML = `
+        <div class="xg-upload-box">
+          <div class="xg-upload-head">
+            <label class="xg-upload-trigger">
+              ${ctx.I.export}
+              <span>${multi ? '批量上传' : '上传文件'}</span>
+              <input type="file" data-up-input="${esc(u.name)}" ${multi ? 'multiple' : ''}${u.accept ? ` accept="${esc(u.accept)}"` : ''}>
+            </label>
+            <span class="xg-upload-hint">${esc(hintParts.join(' · '))}</span>
+          </div>
+          ${u.items.length ? `<div class="xg-upload-list">${u.items.map((f, idx) => `
+            <div class="xg-upload-item">
+              <div class="xg-upload-meta">
+                <div class="xg-upload-name" title="${esc(f.name)}">${esc(f.name)}</div>
+                <div class="xg-upload-sub${f.err ? ' err' : ''}">${
+                  f.uploading ? '正在上传…'
+                  : f.err ? esc(f.err)
+                  : esc([fmtBytes(f.size), f.formal ? '已上传' : '待随表单保存'].filter(Boolean).join(' · '))
+                }</div>
+              </div>
+              ${!f.uploading && f.fileUrl ? `<button type="button" class="text-link" data-up-view="${idx}" style="margin:0;min-height:28px;font-size:0.75rem">查看</button>` : ''}
+              ${!f.uploading ? `<button type="button" class="xg-upload-del" data-up-del="${idx}">删除</button>` : ''}
+            </div>`).join('')}</div>` : ''}
+        </div>`;
+
+      const inp = container.querySelector('[data-up-input]');
+      if (inp) {
+        inp.onchange = async () => {
+          const picked = Array.from(inp.files || []);
+          inp.value = '';
+          if (!picked.length) return;
+          if (!u.token) {
+            const pair = XG.newFileToken();
+            u.scope = pair.scope;
+            u.token = pair.token;
+          }
+          for (const file of picked) {
+            if (u.limit > 0 && u.items.filter(x => !x.err).length >= u.limit) {
+              if (u.limit === 1) {
+                u.items = [];
+              } else {
+                ctx.toast(`最多只能上传 ${u.limit} 个附件`, false);
+                break;
+              }
+            }
+            const rec = { id: '', name: file.name, size: file.size, fileUrl: '', formal: false, uploading: true, err: '' };
+            u.items.push(rec);
+            draw();
+            try {
+              const res = await XG.uploadFile(file, {
+                scope: u.scope, token: u.token, storeId: u.storeId,
+                isSingle: u.limit === 1 ? '1' : '0',
+                autoSave: u.autoSave, paramName: u.paramName,
+                size: u.size, maxSizeKb: u.size, type: u.type
+              });
+              rec.id = res.id;
+              rec.name = res.name || file.name;
+              rec.size = res.size || file.size;
+              rec.fileUrl = res.fileUrl || '';
+              rec.formal = !!res.formal;
+              rec.uploading = false;
+              if (!rec.formal) u.needsCommit = true;
+            } catch (e) {
+              rec.uploading = false;
+              rec.err = e.message || '上传失败';
+              ctx.toast(rec.err, false);
+            }
+            draw();
+          }
+        };
+      }
+
+      container.querySelectorAll('[data-up-view]').forEach(btn => {
+        btn.onclick = () => {
+          const f = u.items[+btn.dataset.upView];
+          if (f && f.fileUrl) ctx.openWebVpnPage(f.name || '查看附件', XG.toWebVpnPath(f.fileUrl));
+        };
+      });
+
+      container.querySelectorAll('[data-up-del]').forEach(btn => {
+        btn.onclick = async () => {
+          const idx = +btn.dataset.upDel;
+          const f = u.items[idx];
+          if (!f) return;
+          u.items.splice(idx, 1);
+          draw();
+          if (f.id && !f.err) {
+            try {
+              await XG.deleteUploadedFile(f.id, {
+                scope: u.scope, token: u.token, storeId: u.storeId, formal: f.formal
+              });
+            } catch (_) {
+              if (f.formal) u.deletedIds.push(f.id);
+            }
+          }
+        };
+      });
+    };
+
+    if (!u.loaded && u.token) {
+      u.loaded = true;
+      XG.attachments(u.token).then(list => {
+        if (!u.items.length && list.length) {
+          u.items = list.map(f => ({
+            id: String(f.id || f.wid || ''),
+            name: String(f.name || f.fileName || '附件'),
+            size: Number(f.size) || 0,
+            fileUrl: String(f.fileUrl || ''),
+            formal: true, uploading: false, err: ''
+          }));
+          draw();
+        }
+      }).catch(() => {});
+    }
+    draw();
+  }
+
+  async function commitUploadState(u) {
+    if (!u) return '';
+    if (u.items.some(x => x.uploading)) throw new Error(`「${u.caption}」正在上传中，请稍候`);
+    const valid = u.items.filter(x => !x.err);
+    if (u.token && (u.needsCommit || u.deletedIds.length)) {
+      const orderMap = {};
+      valid.forEach((f, i) => { if (f.id) orderMap[f.id] = i + 1; });
+      await XG.saveAttachments(u.token, {
+        scope: u.scope, storeId: u.storeId, orderMap, deleteIds: u.deletedIds
+      });
+      u.needsCommit = false;
+      u.deletedIds = [];
+    }
+    return valid.length ? u.token : '';
+  }
+
+  /* =========================================================
+   * 1. 学工桌面 (#xg) — 含本地双层缓存，切入子页返回零重复加载
+   * ========================================================= */
+  function paintHubShell(p, ctx, user, photo, loadingCards) {
     p.innerHTML = `
       <div class="card xg-hero">
         <div class="xg-hero-top">
@@ -290,19 +546,19 @@ window.XgUI = (() => {
             ? `<img src="${photo}" alt="" style="width:50px;height:50px;border-radius:15px;object-fit:cover;flex:none">`
             : `<div class="xg-hero-ico" style="width:50px;height:50px;background:linear-gradient(140deg,#0E9DB8,#2E6BE8)">${ctx.I.user}</div>`}
           <div class="xg-hero-meta">
-            <div class="xg-hero-title">${esc(user.userName || '—')}</div>
-            <div class="xg-hero-sub">学号 ${esc(user.userId || '—')} · 学工内置桌面</div>
+            <div class="xg-hero-title">${esc((user && user.userName) || '—')}</div>
+            <div class="xg-hero-sub">学号 ${esc((user && user.userId) || '—')} · 学工内置桌面</div>
           </div>
           <button class="btn ghost" id="xgHubSearchBtn" style="width:auto;flex:none;min-height:36px;padding:6px 12px;font-size:0.8125rem">搜索</button>
         </div>
       </div>
       <div class="section-title">内置服务</div>
       <div class="svc-grid" id="xgBuiltinGrid">${BUILTIN_APPS.map(a => `
-        <button class="svc-item" data-xgtab="${a.tab}">
-          <span class="svc-ico" style="--ink:${a.color}">${ctx.I[a.icon] || ctx.I.apps}</span>
+        <button class="svc-item" data-xgtab="${a.tab}" style="--ink:${a.color}">
+          <span class="svc-ico">${ctx.I[a.icon] || ctx.I.apps}</span>
           <span class="svc-name">${esc(a.name)}</span>
         </button>`).join('')}</div>
-      <div id="xgCards">${loadingHtml('正在加载桌面动态…', ctx)}</div>
+      <div id="xgCards">${loadingCards ? loadingHtml('正在加载桌面动态…', ctx) : ''}</div>
       ${officialFooter('xggzptapp', '', '在官方学工桌面中打开 ›')}`;
 
     p.querySelector('#xgHubSearchBtn').onclick = () => openSearchSheet(ctx);
@@ -310,24 +566,24 @@ window.XgUI = (() => {
       el.onclick = () => ctx.switchTab(el.dataset.xgtab);
     });
     wireOfficialLinks(p, ctx);
+  }
 
+  function paintHubCards(p, ctx, data) {
     const box = p.querySelector('#xgCards');
-    const [nRes, mRes, uRes, cRes, gRes, aRes] = await Promise.allSettled([
-      WebVpn.XG.notices(),
-      WebVpn.XG.messages(),
-      XG.unreadMsgNum(),
-      WebVpn.XG.cyfw(),
-      WebVpn.XG.groups(),
-      WebVpn.XG.apps('SCYY', 20, 1)
-    ]);
-    if (!box.isConnected) return;
+    if (!box || !box.isConnected) return;
 
-    const nList = nRes.status === 'fulfilled' ? asList(nRes.value) : [];
-    const mList = mRes.status === 'fulfilled' ? asList(mRes.value) : [];
-    const unread = uRes.status === 'fulfilled' ? +(uRes.value || 0) : 0;
-    const cList = cRes.status === 'fulfilled' ? asList(cRes.value) : [];
-    const gList = gRes.status === 'fulfilled' ? asList(gRes.value) : [];
-    let aList = aRes.status === 'fulfilled' ? asList(aRes.value) : [];
+    const nList = Array.isArray(data.notices) ? data.notices : [];
+    const mList = Array.isArray(data.messages) ? data.messages : [];
+    const unread = +(data.unread || 0);
+    const cList = Array.isArray(data.cyfw) ? data.cyfw : [];
+    const gList = Array.isArray(data.groups) ? data.groups : [];
+    const appsByGroup = data.appsByGroup || (data.appsByGroup = {});
+    const fzAll = [{ FZDM: 'SCYY', FZMC: '全部应用' }].concat(
+      gList.filter(g => g && g.FZDM && g.FZDM !== 'SCYY').map(g => ({ FZDM: g.FZDM, FZMC: g.FZMC || g.MC || g.FZDM }))
+    );
+    const validGroup = fzAll.some(g => g.FZDM === data.activeGroup) ? data.activeGroup : 'SCYY';
+    data.activeGroup = validGroup;
+    const aList = Array.isArray(appsByGroup[validGroup]) ? appsByGroup[validGroup] : (appsByGroup.SCYY || []);
 
     const tile = (name, color) => `
       <span class="svc-ico" style="background:${color}">
@@ -387,13 +643,10 @@ window.XgUI = (() => {
     }
 
     if (aList.length || gList.length) {
-      const fzAll = [{ FZDM: 'SCYY', FZMC: '全部应用' }].concat(
-        gList.filter(g => g && g.FZDM && g.FZDM !== 'SCYY').map(g => ({ FZDM: g.FZDM, FZMC: g.FZMC || g.MC || g.FZDM }))
-      );
       html += `
         <div class="section-title">学工应用目录</div>
-        ${fzAll.length > 1 ? `<div class="xg-chips" id="xgAppGroups">${fzAll.map((g, i) =>
-          `<button class="xg-chip${i === 0 ? ' on' : ''}" data-fzdm="${esc(g.FZDM)}">${esc(g.FZMC)}</button>`
+        ${fzAll.length > 1 ? `<div class="xg-chips" id="xgAppGroups">${fzAll.map(g =>
+          `<button class="xg-chip${g.FZDM === validGroup ? ' on' : ''}" data-fzdm="${esc(g.FZDM)}">${esc(g.FZMC)}</button>`
         ).join('')}</div>` : ''}
         <div class="svc-grid" id="xgAppGrid"></div>`;
     }
@@ -420,7 +673,7 @@ window.XgUI = (() => {
     box.querySelectorAll('[data-msg-idx]').forEach(el => {
       el.onclick = () => {
         const m = mList[+el.dataset.msgIdx];
-        if (m) openMessageDetail(m, false, ctx, () => renderHub(p, ctx));
+        if (m) openMessageDetail(m, false, ctx, () => paintHubCards(p, ctx, readHubCache() || data));
       };
     });
 
@@ -454,19 +707,157 @@ window.XgUI = (() => {
     if (grpBar) {
       grpBar.querySelectorAll('[data-fzdm]').forEach(btn => {
         btn.onclick = async () => {
+          const fzdm = btn.dataset.fzdm;
           grpBar.querySelectorAll('.xg-chip').forEach(x => x.classList.remove('on'));
           btn.classList.add('on');
+          data.activeGroup = fzdm;
+          writeHubCache(data);
+          if (Array.isArray(appsByGroup[fzdm])) {
+            paintApps(appsByGroup[fzdm]);
+            return;
+          }
           const g = box.querySelector('#xgAppGrid');
           if (g) g.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--ios-label3);font-size:0.8125rem;padding:10px 0">正在切换分组…</div>`;
           try {
-            aList = asList(await WebVpn.XG.apps(btn.dataset.fzdm, 24, 1));
-            if (box.isConnected) paintApps(aList);
+            const list = asList(await WebVpn.XG.apps(fzdm, 24, 1));
+            appsByGroup[fzdm] = list;
+            writeHubCache(data);
+            if (box.isConnected && data.activeGroup === fzdm) paintApps(list);
           } catch (e) {
-            if (box.isConnected && g) g.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--ios-label3);font-size:0.8125rem;padding:10px 0">${esc(e.message)}</div>`;
+            if (box.isConnected && g && data.activeGroup === fzdm) {
+              g.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--ios-label3);font-size:0.8125rem;padding:10px 0">${esc(e.message)}</div>`;
+            }
           }
         };
       });
     }
+  }
+
+  async function fetchHubCardsOnly(user, photo, prev) {
+    const activeGroup = (prev && prev.activeGroup) || 'SCYY';
+    const [nRes, mRes, uRes, cRes, gRes, aRes] = await Promise.allSettled([
+      WebVpn.XG.notices(),
+      WebVpn.XG.messages(),
+      XG.unreadMsgNum(),
+      WebVpn.XG.cyfw(),
+      WebVpn.XG.groups(),
+      WebVpn.XG.apps(activeGroup, 20, 1)
+    ]);
+    const gList = gRes.status === 'fulfilled' ? asList(gRes.value) : (prev ? prev.groups || [] : []);
+    const validGroup = (activeGroup === 'SCYY' || gList.some(g => g && g.FZDM === activeGroup)) ? activeGroup : 'SCYY';
+    const appsByGroup = {};
+    if (aRes.status === 'fulfilled' && validGroup === activeGroup) {
+      appsByGroup[validGroup] = asList(aRes.value);
+    } else if (prev && prev.appsByGroup && prev.appsByGroup[validGroup]) {
+      appsByGroup[validGroup] = prev.appsByGroup[validGroup];
+    }
+    return {
+      uid: currentAccountKey() || String((user && user.userId) || ''),
+      ts: Date.now(),
+      user,
+      photo: photo || '',
+      notices: nRes.status === 'fulfilled' ? asList(nRes.value) : (prev ? prev.notices || [] : []),
+      messages: mRes.status === 'fulfilled' ? asList(mRes.value) : (prev ? prev.messages || [] : []),
+      unread: uRes.status === 'fulfilled' ? +(uRes.value || 0) : (prev ? +(prev.unread || 0) : 0),
+      cyfw: cRes.status === 'fulfilled' ? asList(cRes.value) : (prev ? prev.cyfw || [] : []),
+      groups: gList,
+      appsByGroup,
+      activeGroup: validGroup
+    };
+  }
+
+  function loadHubFresh(prev, opts = {}) {
+    if (hubInflight && !opts.force) return hubInflight;
+    const task = (async () => {
+      const user = await WebVpn.XG.userInfo();
+      const photo = await WebVpn.XG.photo(user.userId).catch(() => (prev && prev.photo) || '');
+      const fresh = await fetchHubCardsOnly(user, photo, prev);
+      writeHubCache(fresh);
+      return fresh;
+    })();
+    hubInflight = task;
+    task.finally(() => { if (hubInflight === task) hubInflight = null; });
+    return task;
+  }
+
+  async function renderHub(p, ctx, opts = {}) {
+    lastCtx = ctx;
+    const gen = ++hubRenderGen;
+    const cached = readHubCache();
+    const force = !!opts.force;
+    const navBtn = document.getElementById('navXgRefresh');
+    const setSpin = on => { if (navBtn && navBtn.isConnected) navBtn.disabled = !!on; };
+
+    /* 1. 命中缓存且非手动强制刷新：立即同步渲染（从子页返回零闪屏、零重复请求） */
+    if (cached && !force) {
+      if (cached.user && window.XG && XG.seedUser) XG.seedUser(cached.user);
+      paintHubShell(p, ctx, cached.user, cached.photo, false);
+      paintHubCards(p, ctx, cached);
+      const stale = !cached.ts || (Date.now() - cached.ts >= HUB_CACHE_TTL);
+      if (stale) {
+        loadHubFresh(cached, { silent: true }).then(fresh => {
+          if (!fresh || !p.isConnected || gen !== hubRenderGen) return;
+          paintHubShell(p, ctx, fresh.user, fresh.photo, false);
+          paintHubCards(p, ctx, fresh);
+        }).catch(() => {});
+      } else if (cached.photoSkipped && !cached.photo && cached.user && cached.user.userId) {
+        WebVpn.XG.photo(cached.user.userId).then(ph => {
+          delete cached.photoSkipped;
+          if (!ph) return;
+          cached.photo = ph;
+          writeHubCache(cached);
+          if (p.isConnected && gen === hubRenderGen) {
+            paintHubShell(p, ctx, cached.user, ph, false);
+            paintHubCards(p, ctx, cached);
+          }
+        }).catch(() => {});
+      }
+      return;
+    }
+
+    /* 2. 手动强制刷新且已有缓存：保持现有界面不清空，刷新按钮旋转，完成后平滑替换 */
+    if (cached && force) {
+      if (!p.querySelector('#xgBuiltinGrid')) {
+        paintHubShell(p, ctx, cached.user, cached.photo, false);
+        paintHubCards(p, ctx, cached);
+      }
+      setSpin(true);
+      try {
+        const fresh = await loadHubFresh(cached, { force: true });
+        if (p.isConnected && gen === hubRenderGen && fresh) {
+          paintHubShell(p, ctx, fresh.user, fresh.photo, false);
+          paintHubCards(p, ctx, fresh);
+        }
+        if (opts.loud) ctx.toast('已刷新学工桌面');
+      } catch (e) {
+        if (p.isConnected && gen === hubRenderGen) ctx.toast(e.message || '刷新失败', false);
+      } finally {
+        setSpin(false);
+      }
+      return;
+    }
+
+    /* 3. 首次冷加载（无缓存）：先出头部与内置服务，再填动态并落盘缓存（中途离开仍保留缓存） */
+    p.innerHTML = loadingHtml('正在读取学工信息…', ctx);
+    let user = null;
+    try {
+      user = await WebVpn.XG.userInfo();
+      if (user && window.XG && XG.seedUser) XG.seedUser(user);
+    } catch (e) {
+      if (!p.isConnected || gen !== hubRenderGen) return;
+      p.innerHTML = errorHtml(e.message || '学工信息获取失败', 'xgRetryTop', 'xggzptapp', '', ctx);
+      p.querySelector('#xgRetryTop').onclick = () => renderHub(p, ctx, { force: true });
+      wireOfficialLinks(p, ctx);
+      return;
+    }
+    const photo = await WebVpn.XG.photo(user.userId).catch(() => '');
+    if (p.isConnected && gen === hubRenderGen) {
+      paintHubShell(p, ctx, user, photo, true);
+    }
+    const fresh = await fetchHubCardsOnly(user, photo, null);
+    writeHubCache(fresh);
+    if (!p.isConnected || gen !== hubRenderGen) return;
+    paintHubCards(p, ctx, fresh);
   }
 
   /* 学工平台全局搜索弹层 */
@@ -704,12 +1095,15 @@ window.XgUI = (() => {
     const mx = asList(d.MXDATA);
     const st = statusJj(D);
     const xsbh = (await XG.currentUser()).userId || D.XSBH || '';
-    const [auR, dlR] = await Promise.allSettled([
+    const fjToken = D.FJ || D.SCFJ || D.DZ_FJ || '';
+    const [auR, dlR, fjR] = await Promise.allSettled([
       XG.jjAuditLog(wid),
-      xsbh && D.DJXN && D.JJRDM ? XG.jjQueryDelay({ xsbh, djxn: D.DJXN, jjrdm: D.JJRDM }) : Promise.resolve(null)
+      xsbh && D.DJXN && D.JJRDM ? XG.jjQueryDelay({ xsbh, djxn: D.DJXN, jjrdm: D.JJRDM }) : Promise.resolve(null),
+      fjToken ? XG.attachments(fjToken) : Promise.resolve([])
     ]);
     if (auR.status === 'fulfilled') audit = asList(auR.value);
     if (dlR.status === 'fulfilled' && dlR.value && (dlR.value.FXRQ || dlR.value.FXYQYY)) delay = dlR.value;
+    const fjList = fjR.status === 'fulfilled' ? asList(fjR.value) : [];
 
     const sheet = ctx.openSheet(`
       <div class="sheet-title">${esc(D.JJRDM_DISPLAY || '节假日登记详情')}</div>
@@ -741,6 +1135,12 @@ window.XgUI = (() => {
             ${m.BZ ? `<div class="xg-dir-line">备注：${esc(m.BZ)}</div>` : ''}
           </div>`;
         }).join('')}</div>` : ''}
+      ${fjList.length ? `<div class="section-title">已上传附件（${fjList.length}）</div>
+        <div>${fjList.map((f, i) => `
+          <div class="xg-attach-item">
+            <span class="xg-attach-name">${esc(f.name || f.fileName || ('附件 ' + (i + 1)))}</span>
+            <button type="button" class="text-link" data-jj-fj="${i}" style="margin:0;min-height:30px">查看</button>
+          </div>`).join('')}</div>` : ''}
       ${audit.length ? `<div class="section-title">审核流程</div>${renderAuditFlow(audit, D.SHZT)}` :
         (D.SHYJ ? `<div class="section-title">审核流水</div><div class="card" style="padding:12px 14px;font-size:0.78125rem;line-height:1.75;color:var(--ios-label2);white-space:pre-line">${esc(D.SHYJ)}</div>` : '')}
       <div class="xg-hero-actions" style="margin-top:14px">
@@ -751,6 +1151,12 @@ window.XgUI = (() => {
       <button class="btn ghost" id="jjDetClose" style="margin-top:10px">关闭</button>`);
 
     sheet.querySelector('#jjDetClose').onclick = ctx.closeSheet;
+    sheet.querySelectorAll('[data-jj-fj]').forEach(btn => {
+      btn.onclick = () => {
+        const f = fjList[+btn.dataset.jjFj];
+        if (f && f.fileUrl) ctx.openWebVpnPage(f.name || '附件', XG.toWebVpnPath(f.fileUrl));
+      };
+    });
     const eBtn = sheet.querySelector('#jjDetEdit');
     if (eBtn) eBtn.onclick = () => openJjFormSheet(ctx, { sz: d.SZOBJ || null, existing: d, onDone: onChanged });
     const bBtn = sheet.querySelector('#jjDetBack');
@@ -845,13 +1251,31 @@ window.XgUI = (() => {
     const jbxx = jbxxR.status === 'fulfilled' ? jbxxR.value : null;
     const homeAddr = (jbxx && (jbxx.JTDZ || jbxx.SYDDM_DISPLAY || jbxx.JGDM_DISPLAY)) || '';
 
-    /* 识别主表可能存在的额外自定义必填项（除常见已知字段外） */
-    const knownMain = new Set(['WID', 'JJRDM', 'DJXN', 'DJRQ', 'LXRQ', 'YJFXRQ', 'JJLXR', 'JJLXRDH', 'SHZT', 'FXYQYY', 'FXRQ', 'DZ_XCGZJJ', 'XSBH', 'DJBH', 'SFTH', 'THYJ', 'SHYJ']);
-    const extraCtrls = mainCtrls.filter(c => c && !knownMain.has(c.name) && !c.hidden && c.xtype !== 'static');
-    if (isEdit) {
-      const xc = findCtrl(mainCtrls, 'DZ_XCGZJJ');
-      if (xc) extraCtrls.push(xc);
+    /* 识别主表附件控件及其他动态表单项（含 * 我已提前将行程告知家长 DZ_XCGZJJ） */
+    const knownMain = new Set(['WID', 'JJRDM', 'DJXN', 'DJRQ', 'LXRQ', 'YJFXRQ', 'JJLXR', 'JJLXRDH', 'SHZT', 'FXYQYY', 'FXRQ', 'XSBH', 'DJBH', 'SFTH', 'THYJ', 'SHYJ']);
+    const visibleExtras = mainCtrls.filter(c => c && !knownMain.has(c.name) && !c.hidden && c.xtype !== 'static');
+    const uploadCtrls = visibleExtras.filter(isUploadCtrl);
+    if (!uploadCtrls.length) {
+      uploadCtrls.push({ name: 'FJ', caption: '上传附件', xtype: 'cache-upload', required: false });
     }
+    const extraCtrls = visibleExtras.filter(c => !isUploadCtrl(c));
+    if (!extraCtrls.some(c => c.name === 'DZ_XCGZJJ')) {
+      const xc = findCtrl(mainCtrls, 'DZ_XCGZJJ');
+      extraCtrls.push(xc
+        ? Object.assign({}, xc, { hidden: false })
+        : { name: 'DZ_XCGZJJ', caption: '我已提前将行程告知家长', xtype: 'radiolist', required: true });
+    }
+
+    /* 为扩展项拉取选项字典（如 DZ_XCGZJJ 单选值、其他下拉项） */
+    const extraDicts = {};
+    await Promise.all(extraCtrls.map(async c => {
+      if (c.url) extraDicts[c.name] = await XG.codeDict(c.url);
+    }));
+
+    const uploaders = {};
+    uploadCtrls.forEach(c => {
+      uploaders[c.name] = createUploadState(c, D0[c.name] || '');
+    });
 
     const state = {
       mxList: isEdit ? asList(existing.MXDATA).map(m => Object.assign({}, m)) : [],
@@ -1010,15 +1434,96 @@ window.XgUI = (() => {
               <input class="ios-input" id="jjInDh" type="tel" placeholder="11 位手机号" value="${esc(state.main.JJLXRDH || '')}">
             </div>
           </div>
-          ${extraCtrls.map(c => `
+          ${uploadCtrls.map(c => `
+            <div class="xg-field">
+              <label class="xg-label">${esc(c.caption || '上传附件')}${c.required ? '<em>*</em>' : ''}</label>
+              <div data-jj-upload="${esc(c.name)}"></div>
+            </div>`).join('')}
+          ${extraCtrls.map(c => {
+            const opts = extraDicts[c.name] || [];
+            const curVal = String(state.main[c.name] ?? '');
+            const xt = String(c.xtype || '').toLowerCase();
+            if (xt === 'radiolist' || xt === 'checkboxlist' || xt === 'switcher' || c.name === 'DZ_XCGZJJ') {
+              if (opts.length <= 1) {
+                const onVal = (opts[0] && opts[0].id) || '1';
+                const checked = curVal !== '' && curVal !== '0';
+                return `
+                <button type="button" class="xg-confirm-row${checked ? ' on' : ''}" role="checkbox" aria-checked="${checked}"
+                  data-confirm-field="${esc(c.name)}" data-confirm-val="${esc(onVal)}">
+                  <span class="xg-radio-dot"></span>
+                  <span class="xg-confirm-text">${c.required ? '<em>*</em>' : ''}${esc(c.caption || c.name)}</span>
+                </button>`;
+              }
+              const selSet = new Set(xt === 'checkboxlist' ? curVal.split(',').filter(Boolean) : [curVal]);
+              return `
+              <div class="xg-field">
+                <label class="xg-label">${esc(c.caption || c.name)}${c.required ? '<em>*</em>' : ''}</label>
+                <div class="xg-opt-row">${opts.map(o => `
+                  <button type="button" class="xg-chip${selSet.has(String(o.id)) ? ' on' : ''}"
+                    data-opt-field="${esc(c.name)}" data-opt-multi="${xt === 'checkboxlist' ? '1' : '0'}" data-opt-val="${esc(o.id)}">${esc(o.name)}</button>`).join('')}
+                </div>
+              </div>`;
+            }
+            if (xt === 'select' && opts.length) {
+              return `
+              <div class="xg-field">
+                <label class="xg-label">${esc(c.caption || c.name)}${c.required ? '<em>*</em>' : ''}</label>
+                <select class="xg-select" data-extra-field="${esc(c.name)}">
+                  <option value="">请选择</option>
+                  ${opts.map(o => `<option value="${esc(o.id)}"${curVal === String(o.id) ? ' selected' : ''}>${esc(o.name)}</option>`).join('')}
+                </select>
+              </div>`;
+            }
+            if (xt === 'textarea') {
+              return `
+              <div class="xg-field">
+                <label class="xg-label">${esc(c.caption || c.name)}${c.required ? '<em>*</em>' : ''}</label>
+                <textarea class="xg-textarea" data-extra-field="${esc(c.name)}" placeholder="请输入${esc(c.caption || c.name)}">${esc(curVal)}</textarea>
+              </div>`;
+            }
+            return `
             <div class="xg-field">
               <label class="xg-label">${esc(c.caption || c.name)}${c.required ? '<em>*</em>' : ''}</label>
-              <input class="ios-input" data-extra-field="${esc(c.name)}" placeholder="请输入${esc(c.caption || c.name)}" value="${esc(state.main[c.name] || '')}">
-            </div>`).join('')}
+              <input class="ios-input" data-extra-field="${esc(c.name)}" placeholder="请输入${esc(c.caption || c.name)}" value="${esc(curVal)}">
+            </div>`;
+          }).join('')}
         </div>
 
         <button type="button" class="btn primary" id="jjFormSubmit" style="margin-top:16px">提交登记</button>
         <button type="button" class="btn ghost" id="jjFormCancel" style="margin-top:8px">取消</button>`;
+
+      /* 挂载原生批量上传组件（跨重绘保留已传文件） */
+      host.querySelectorAll('[data-jj-upload]').forEach(el => {
+        const u = uploaders[el.dataset.jjUpload];
+        if (u) renderUploaderInto(el, u, ctx);
+      });
+
+      /* 绑定单选确认项与多选/单选胶囊 */
+      host.querySelectorAll('[data-confirm-field]').forEach(btn => {
+        btn.onclick = () => {
+          const name = btn.dataset.confirmField;
+          const val = btn.dataset.confirmVal || '1';
+          const next = btn.classList.toggle('on');
+          btn.setAttribute('aria-checked', String(next));
+          state.main[name] = next ? val : '';
+        };
+      });
+      host.querySelectorAll('[data-opt-field]').forEach(btn => {
+        btn.onclick = () => {
+          const name = btn.dataset.optField;
+          const multi = btn.dataset.optMulti === '1';
+          const val = btn.dataset.optVal;
+          if (multi) {
+            btn.classList.toggle('on');
+            const vals = Array.from(host.querySelectorAll(`[data-opt-field="${CSS.escape(name)}"].on`)).map(x => x.dataset.optVal);
+            state.main[name] = vals.join(',');
+          } else {
+            host.querySelectorAll(`[data-opt-field="${CSS.escape(name)}"]`).forEach(x => x.classList.remove('on'));
+            btn.classList.add('on');
+            state.main[name] = val;
+          }
+        };
+      });
 
       /* 同步主表单输入回 state.main */
       const syncMain = () => {
@@ -1207,7 +1712,10 @@ window.XgUI = (() => {
         if (!state.mxList.length) return ctx.toast('请至少添加一个节假日去向', false);
         if (!state.main.JJLXR || !state.main.JJLXRDH) return ctx.toast('请填写紧急联系人及电话', false);
         for (const c of extraCtrls) {
-          if (c.required && !state.main[c.name]) return ctx.toast('请填写' + (c.caption || c.name), false);
+          if (c.required && !state.main[c.name]) {
+            const isCheck = /radio|check|switch/i.test(c.xtype || '') || c.name === 'DZ_XCGZJJ';
+            return ctx.toast((isCheck ? '请勾选确认「' : '请填写「') + (c.caption || c.name) + '」', false);
+          }
         }
         /* 官方顺序校验：多条离校去向日期不可重叠 */
         if (state.mxList.length > 1) {
@@ -1217,23 +1725,29 @@ window.XgUI = (() => {
             }
           }
         }
-        const value = Object.assign({}, state.main, {
-          JJRDM: szObj.JJRDM || D0.JJRDM || '',
-          DJXN: szObj.XN || D0.DJXN || '',
-          LXRQ: state.mxList[0].KSRQ || '',
-          YJFXRQ: state.mxList[state.mxList.length - 1].JSRQ || ''
-        });
-        if (isEdit && D0.WID) value.WID = D0.WID;
-        const mxPayload = state.mxList.map(m => ({
-          KSRQ: m.KSRQ || '', JSRQ: m.JSRQ || '',
-          JJRQXLX: m.JJRQXLX || '', JJRQX: m.JJRQX || '', QTQX: m.QTQX || '',
-          QXDZ: m.QXDZ || '', XXDZ: m.XXDZ || '',
-          LXYY: m.LXYY || '', BZ: m.BZ || '',
-          BY1: m.BY1 || '', BY2: m.BY2 || '', DZ_YJDDSJ: m.DZ_YJDDSJ || ''
-        }));
-
         subBtn.disabled = true;
         try {
+          for (const c of uploadCtrls) {
+            const u = uploaders[c.name];
+            const tk = await commitUploadState(u);
+            if (c.required && !tk) throw new Error('请上传' + (c.caption || '附件'));
+            state.main[c.name] = tk;
+          }
+          const value = Object.assign({}, state.main, {
+            JJRDM: szObj.JJRDM || D0.JJRDM || '',
+            DJXN: szObj.XN || D0.DJXN || '',
+            LXRQ: state.mxList[0].KSRQ || '',
+            YJFXRQ: state.mxList[state.mxList.length - 1].JSRQ || ''
+          });
+          if (isEdit && D0.WID) value.WID = D0.WID;
+          const mxPayload = state.mxList.map(m => ({
+            KSRQ: m.KSRQ || '', JSRQ: m.JSRQ || '',
+            JJRQXLX: m.JJRQXLX || '', JJRQX: m.JJRQX || '', QTQX: m.QTQX || '',
+            QXDZ: m.QXDZ || '', XXDZ: m.XXDZ || '',
+            LXYY: m.LXYY || '', BZ: m.BZ || '',
+            BY1: m.BY1 || '', BY2: m.BY2 || '', DZ_YJDDSJ: m.DZ_YJDDSJ || ''
+          }));
+
           await XG.jjSaveRegister(value, mxPayload);
           ctx.closeSheet();
           ctx.toast(isEdit ? '离返校登记已更新' : '离返校登记提交成功');
@@ -1604,6 +2118,7 @@ window.XgUI = (() => {
           ctx.confirmAction('全部设为已读', '将当前全部未读学工消息标记为已读？', async () => {
             try {
               await XG.readMsg(null);
+              syncHubUnread(null);
               ctx.toast('已全部设为已读');
               load(1, false);
             } catch (e) {
@@ -1707,6 +2222,7 @@ window.XgUI = (() => {
         markBtn.disabled = true;
         try {
           await XG.readMsg(wid);
+          syncHubUnread(wid);
           ctx.closeSheet();
           ctx.toast('已设为已读');
           if (onRefresh) onRefresh();
@@ -1719,7 +2235,10 @@ window.XgUI = (() => {
     const goBtn = sheet.querySelector('#xxGoBtn');
     if (goBtn) {
       goBtn.onclick = () => {
-        if (!isRead && wid) XG.readMsg(wid).catch(() => {});
+        if (!isRead && wid) {
+          syncHubUnread(wid);
+          XG.readMsg(wid).catch(() => {});
+        }
         ctx.closeSheet();
         routeOrOpen(pcurl, title, ctx);
       };
@@ -1944,6 +2463,10 @@ window.XgUI = (() => {
           <label class="xg-label">请假事由<em>*</em></label>
           <textarea class="xg-textarea" id="qjReason" placeholder="请详细说明请假原因">${esc((existing && (existing.QJSY || existing.QJYY)) || '')}</textarea>
         </div>
+        <div class="xg-field" id="qjAttachWrap" style="display:none">
+          <label class="xg-label">证明材料附件</label>
+          <div id="qjAttachMount"></div>
+        </div>
       </div>
       <button class="btn primary" id="qjSubmit" style="margin-top:14px">提交请假</button>
       <button class="btn ghost" id="qjCancel" style="margin-top:8px">取消</button>`);
@@ -1955,6 +2478,14 @@ window.XgUI = (() => {
     const dOut = sheet.querySelector('#qjDaysOut');
     const outSel = sheet.querySelector('#qjOut');
     const ccWrap = sheet.querySelector('#qjCcWrap');
+    const attachWrap = sheet.querySelector('#qjAttachWrap');
+    const attachMount = sheet.querySelector('#qjAttachMount');
+    const qjUploader = createUploadState(
+      { name: 'ZMCL', caption: '证明材料', xtype: 'uploadfile', required: false },
+      (existing && existing.ZMCL) || '',
+      { paramName: 'bhFile', autoSave: false }
+    );
+    renderUploaderInto(attachMount, qjUploader, ctx);
 
     let curTypeObj = types.find(t => String(t.LXDM) === String(typeSel.value)) || types[0];
     let occupyDays = true;
@@ -1963,12 +2494,8 @@ window.XgUI = (() => {
       curTypeObj = types.find(t => String(t.LXDM) === String(typeSel.value)) || types[0];
       let h = '';
       if (curTypeObj.SQSM) h += `<div class="xg-hint-box">${esc(curTypeObj.SQSM)}</div>`;
-      if (String(curTypeObj.SFSCCL) === '1') {
-        h += `<div class="err-banner" style="margin-top:6px">${ctx.I.warn}<span>该类型需要上传证明材料。若需附件请<button type="button" class="text-link" id="qjGoAttach" style="display:inline;min-height:auto;padding:0 4px">前往官方页上传</button>。</span></div>`;
-      }
       hintBox.innerHTML = h;
-      const gBtn = hintBox.querySelector('#qjGoAttach');
-      if (gBtn) gBtn.onclick = () => { ctx.closeSheet(); ctx.openWebVpnPage('学生请假', XG.officialPath('xsqjapp', '/' + kind)); };
+      attachWrap.style.display = String(curTypeObj.SFSCCL) === '1' ? '' : 'none';
       try {
         const info = await XG.qjTypeInfo(curTypeObj.LXDM, kind);
         occupyDays = !(info && String(info.DZ_SFZY) === '0');
@@ -2008,6 +2535,8 @@ window.XgUI = (() => {
         }, kind);
         if (!flow) throw new Error('该请假天数未匹配到审核流程，请调整天数或联系辅导员');
 
+        const zmclToken = String(curTypeObj.SFSCCL) === '1'
+          ? await commitUploadState(qjUploader) : ((existing && existing.ZMCL) || '');
         const payload = Object.assign(isEdit ? { SQBH: existing.SQBH } : {}, {
           XSBH: xsbh,
           QJLX: curTypeObj.LXDM,
@@ -2017,7 +2546,7 @@ window.XgUI = (() => {
           QJRQ: ds.join(','),
           BEGINDATE: ds[0],
           QJSY: reason,
-          ZMCL: (existing && existing.ZMCL) || ''
+          ZMCL: zmclToken
         });
         if (isPostgrad) {
           payload.DZ_QWDZ = sheet.querySelector('#qjPgAddr').value.trim();
@@ -2989,13 +3518,16 @@ window.XgUI = (() => {
     openJjFormSheet,
     routeOrOpen,
     sanitizeHtml,
-    refresh(tab, p, ctx) {
+    clearCache: clearHubCache,
+    refresh(tab, p, ctx, opts) {
+      const c = ctx || lastCtx;
+      if (tab === 'xg') return renderHub(p, c, Object.assign({ force: true, loud: true }, opts));
       const map = {
-        xg: renderHub, xgjj: renderJj, xgtz: renderTz, xgxx: renderXx,
+        xgjj: renderJj, xgtz: renderTz, xgxx: renderXx,
         xgqj: renderQj, xgzs: renderZs, xgzc: renderZc, xgjxj: renderJxj,
         xgry: renderRy, xgkns: renderKns, xgqgzx: renderQgzx, xgdk: renderDk
       };
-      if (map[tab]) map[tab](p, ctx || lastCtx);
+      if (map[tab]) map[tab](p, c);
     }
   };
 })();
