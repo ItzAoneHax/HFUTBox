@@ -158,10 +158,12 @@ public class Bridge {
         }
         r = Http.postForm(path, form, headers);
       }
-      return new JSONObject()
+      JSONObject out = new JSONObject()
           .put("status", r.status)
-          .put("body", r.body)
-          .toString();
+          .put("body", r.body);
+      if (r.accessToken != null) out.put("accessToken", r.accessToken);
+      if (r.refreshToken != null) out.put("refreshToken", r.refreshToken);
+      return out.toString();
     } catch (Exception e) {
       try {
         return new JSONObject().put("status", 0).put("error", String.valueOf(e)).toString();

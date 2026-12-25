@@ -950,6 +950,7 @@ html[data-theme="dark"] .seg-thumb {
 #hmRefresh { position:absolute; top:12px; right:12px; background:#163d943d; }
 #hmRefresh:disabled svg { animation:rot .9s linear infinite; }
 .campus-money { display:flex; gap:4px; align-items:center; font-size:1.8125rem; font-weight:750; }
+.campus-pending { display:block; margin-top:1px; font-size:0.8125rem; font-weight:600; color:inherit; opacity:.9; font-variant-numeric:tabular-nums; }
 .balance-strip { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); padding:26px 4px 12px; background:var(--ios-card); margin-top:-16px; border-radius:0 0 20px 20px; text-align:center; }
 .balance-strip .bal-cell { padding:4px 2px 6px; border-radius:12px; text-align:center; min-width:0; transition:background-color .15s,transform .12s var(--ease-out); }
 .balance-strip .bal-cell + .bal-cell { position:relative; }

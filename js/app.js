@@ -6,8 +6,8 @@
   'use strict';
 
   /* 版本号唯一出处：改这里，build_apk.py 会解析后注入 APK 的 versionCode/Name */
-  const APP_VERSION = '3.6.2';
-  const APP_VERSION_CODE = 66;
+  const APP_VERSION = '3.6.3';
+  const APP_VERSION_CODE = 67;
 
   const $ = s => document.querySelector(s);
   const $$ = s => Array.from(document.querySelectorAll(s));
@@ -423,8 +423,18 @@
           const cardArr = (info && info.data && Array.isArray(info.data.card) && info.data.card)
             || (Array.isArray(info && info.data) ? info.data : null);
           const c = cardArr && cardArr[0];
-          const raw = c ? (c.dbBalance ?? c.db_balance) : null;
-          if (raw != null && Number.isFinite(Number(raw)) && r === st().real) Store.bindReal({ cardUpdated:true, cardYue: +(Number(raw) / 100).toFixed(2) });
+          if (c && r === st().real) {
+            const raw = c.dbBalance ?? c.db_balance;
+            const pendingRaw = c.unsettle_amount ?? c.unsettleAmount;
+            const patch = {};
+            if (raw != null && Number.isFinite(Number(raw))) {
+              patch.cardYue = +(Number(raw) / 100).toFixed(2);
+              patch.cardUpdated = true;
+            }
+            patch.cardPending = pendingRaw != null && Number.isFinite(Number(pendingRaw))
+              ? +(Number(pendingRaw) / 100).toFixed(2) : null;
+            Store.bindReal(patch);
+          }
         }
         catch (e) { if (r === st().real) this.problem = e; }
         if (r !== st().real) return false;
@@ -1698,7 +1708,13 @@
         </div>
         <div class="pay-summary" style="margin-bottom:14px">
           <span class="ps-l">支付方式</span>
-          <span class="ps-r" style="font-size:1.0625rem;color:var(--ios-label)">校园卡${r.cardYue != null && !st().settings.hideBalances ? `（余额 ¥${money(r.cardYue)}）` : ''}</span>
+          <span class="ps-r" style="font-size:1.0625rem;color:var(--ios-label)">校园卡${(() => {
+            if (st().settings.hideBalances) return '';
+            const parts = [];
+            if (r.cardYue != null) parts.push(`余额 ¥${money(r.cardYue)}`);
+            if (r.cardPending != null) parts.push(`待圈存 ¥${money(r.cardPending)}`);
+            return parts.length ? `（${parts.join(' · ')}）` : '';
+          })()}</span>
         </div>
         <input class="ios-input psk-input" id="${record?'payPsk':'feePsk'}" type="password" maxlength="6" inputmode="numeric" aria-label="支付密码" placeholder="6 位支付密码" style="margin-bottom:14px">
         <button class="btn primary" id="${action}">${I[icon]} 支付 ${price}</button>
@@ -1759,6 +1775,7 @@
           <div style="font-size:2.75rem;font-weight:800;letter-spacing:-1px;font-variant-numeric:tabular-nums">
             <small style="font-size:1.125rem;font-weight:600;color:var(--ios-label3)">¥</small>${r.cardYue != null ? money(r.cardYue) : '—'}
           </div>
+          ${r.cardPending != null ? `<div style="font-size:0.9375rem;font-weight:600;color:var(--ios-label2);margin-top:2px;font-variant-numeric:tabular-nums">待圈存 ¥${money(r.cardPending)}</div>` : ''}
           <div style="font-size:0.78125rem;color:var(--ios-label3);margin-top:4px">学号 ${escHtml(r.studentId)}</div>
         </div>
         <button class="btn ghost" id="cardRefresh" style="margin-top:10px">刷新余额</button>
@@ -2364,6 +2381,7 @@
             ${bound ? `
               <div class="balance-heading">校园卡余额 <button id="maskBalance" aria-label="${hidden?'显示':'隐藏'}余额">${hidden ? I.hidden : I.eye}</button></div>
               <button class="campus-money" data-act="cardyue">${amount(r.cardYue)} ${TT_CHEV_R}</button>
+              ${r.cardPending != null ? `<button class="campus-pending" data-act="cardyue">待圈存 ${amount(r.cardPending)}</button>` : ''}
               <button id="hmRefresh" aria-label="刷新余额">${I.refresh}</button>` : `
               <h2>合肥工业大学</h2>
               <div class="hero-quote-row">
@@ -2853,7 +2871,9 @@
         if (!live()) return;
         const card = cards && cards[0];
         if (card) {
-          p.querySelector('#codeYue').textContent = st().settings.hideBalances ? '••••' : '¥' + (card.balance != null ? money(card.balance) : '—');
+          p.querySelector('#codeYue').textContent = st().settings.hideBalances ? '••••'
+            : '¥' + (card.balance != null ? money(card.balance) : '—') +
+              (card.unsettle != null ? `（待圈存 ¥${money(card.unsettle)}）` : '');
           const data = await Real.submit(a => HuiXin.barcodes(a, card.account, cfg.paytype));
           if (!live()) return;
           if (data && data.retcode === '0' && Array.isArray(data.barcode) && data.barcode.length) {
@@ -3453,11 +3473,23 @@
       const steps = ['正在下单…', '正在支付…', '正在启动设备…'];
       btn.innerHTML = '<span class="spin"></span> ' + steps[0];
       try {
-        const order = await Xiaolian.generateOrder(dev.data.deviceId, modeId, dev.campusId);
+        let order;
+        try {
+          order = await Xiaolian.generateOrder(dev.data.deviceId, modeId, dev.campusId, mode.modeName);
+        } catch (e) {
+          /* /w 下单的 washMode 可能是 modeId 或 id，模式校验失败时用另一个再试一次（失败不会生成订单） */
+          if (mode.id != null && mode.id !== modeId && /模式/.test(e.message || ''))
+            order = await Xiaolian.generateOrder(dev.data.deviceId, mode.id, dev.campusId, mode.modeName);
+          else throw e;
+        }
         btn.innerHTML = '<span class="spin"></span> ' + steps[1];
-        await Xiaolian.balancePay(order.orderId, order.price != null ? order.price : order.consume);
+        const amount = order.price != null ? order.price : (order.consume != null ? order.consume : (mode.price || 0));
+        await Xiaolian.balancePay(order.orderId, amount);
         btn.innerHTML = '<span class="spin"></span> ' + steps[2];
-        const open = await Xiaolian.openDevice(dev.data.deviceId, order.orderId);
+        const open = await Xiaolian.openDevice(order.orderId);
+        if (order.price == null) order.price = amount;
+        if (order.modeName == null) order.modeName = mode.modeName;
+        if (order.modeTime == null) order.modeTime = mode.modeTime;
         renderSuccess(order, open, mode);
       } catch (e) {
         // 支付或启动结果未知时仅重新查询，不能直接重复下单。
@@ -3493,8 +3525,9 @@
   /* =========================================================
    * 笑联账号登录 / 注册 / 找回
    * 密码登录：/mp/h5/login；短信 tab 智能路由：
-   *   未注册 → /mp/register（注册即登录）；
-   *   已注册 → /mp/password/reset（验证码重置，官方 H5 忘记密码页同参）
+   *   未注册 → /mp/h5/register（注册即登录，官方 H5 注册页同源）；
+   *   已注册 → /mp/password/reset（带 miniSource/system/appVersion，
+   *            服务端才会进入短信校验；缺字段会报 10042「验证码错误」）
    *            → /mp/h5/login 换取登录态。
    * 生产实测：register 与 reset 均先验码后查号，register 报「已注册」时
    * 验证码已被消耗，故首次需重发一次；号码记住后直走重置（regHint）。
@@ -3516,6 +3549,7 @@
           <button class="btn ghost small" id="xlSend" style="flex:none;padding:0 14px">发送验证码</button>
         </div>
         <input class="ios-input" id="xlNewPwd" type="password" maxlength="20" placeholder="新密码（8-20 位含大小写与数字）" style="margin-top:10px">
+        <div style="margin-top:8px;text-align:right"><button class="text-link" id="xlResetHint">已注册过笑联？直接重置密码</button></div>
       </div>
       <button class="btn primary" id="xlDoLogin" style="margin-top:14px">登录</button>
       <button class="btn ghost" style="margin-top:10px" onclick="document.querySelector('.sheet-mask').click()">取消</button>`);
@@ -3523,7 +3557,11 @@
     const mobInput = () => sheet.querySelector('#xlMobile').value.trim();
     const submitLabel = () => mode === 'pwd' ? '登录'
       : (Xiaolian.regHint.get(mobInput()) ? '重置密码并登录' : '注册并登录');
-    const refreshBtn = () => { sheet.querySelector('#xlDoLogin').textContent = submitLabel(); };
+    const refreshHint = () => {
+      const hint = sheet.querySelector('#xlResetHint');
+      if (hint) hint.textContent = Xiaolian.regHint.get(mobInput()) ? '不是已注册？改为注册并设置新密码' : '已注册过笑联？直接重置密码';
+    };
+    const refreshBtn = () => { sheet.querySelector('#xlDoLogin').textContent = submitLabel(); refreshHint(); };
     const applyMode = v => {
       mode = v;
       sheet.querySelector('#xlSmsBox').style.display = v === 'sms' ? '' : 'none';
@@ -3532,6 +3570,13 @@
     };
     setupSeg(sheet, applyMode);   /* 带滑块的分段控件（与全站一致） */
     sheet.querySelector('#xlMobile').addEventListener('input', refreshBtn);
+    sheet.querySelector('#xlResetHint').onclick = () => {
+      const mob = mobInput();
+      if (!/^1\d{10}$/.test(mob)) return toast('请输入 11 位手机号', false);
+      if (Xiaolian.regHint.get(mob)) Xiaolian.regHint.clear(mob);
+      else Xiaolian.regHint.set(mob);
+      refreshBtn();
+    };
     let smsCd = 0;
     sheet.querySelector('#xlSend').onclick = async () => {
       const mob = sheet.querySelector('#xlMobile').value.trim();
@@ -3581,7 +3626,7 @@
               auth = await Xiaolian.register(mob, code, npwd);
               Xiaolian.regHint.clear(mob);
             } catch (err) {
-              if (!/已注册|已存在/.test(err.message || '')) throw err;
+              if (!/已.{0,3}注册|注册过|已存在/.test(err.message || '')) throw err;
               /* register 验码通过后才报已注册 → 该验证码已被消耗；
                * 先试一次重置（万一服务端未消耗），不成则引导重发，下次直走重置 */
               Xiaolian.regHint.set(mob);
@@ -3592,7 +3637,7 @@
                 resetDone = true;
               } catch (e2) {
                 if (!/验证码/.test(e2.message || '')) throw e2;
-                throw new Error('该手机号已注册，这条验证码已被注册流程校验——请重新发送验证码并再次提交，将直接为您重置密码并登录');
+                throw new Error('该手机号已注册，刚才这条验证码已被注册流程消费——请重新点击「发送验证码」获取新验证码后再提交，之后会直接重置密码并登录');
               }
             }
           }
@@ -3728,6 +3773,7 @@
         items.push({
           myTitle: c.cardname || '校园卡', myID: String(c.account),
           sub: `卡账户 · ${c.balance != null ? '¥' + money(c.balance) : '余额—'}` +
+            (c.unsettle != null ? ` · 待圈存 ¥${money(c.unsettle)}` : '') +
             (c.lostflag === 1 ? ' · 已挂失' : '')
         });
         const accs = (c.accinfo || []).slice().sort((a, b) => (a.type > b.type ? 1 : -1));
@@ -4004,7 +4050,7 @@
           <button id="cbBills">${I.records}消费账单</button>
           <button id="cbLost">${I.lock}${lost?'解除挂失':'挂失管理'}</button>
         </div><div class="info-rows">
-          ${c.unsettle!=null?`<div class="info-row"><span class="ik">待结算</span><span class="iv">${amount(c.unsettle)}</span></div>`:''}
+          ${c.unsettle!=null?`<div class="info-row"><span class="ik">待圈存</span><span class="iv">${amount(c.unsettle)}</span></div>`:''}
           <div class="info-row"><span class="ik">有效期至</span><span class="iv">${escHtml(expiry)}</span></div>
         </div>`}`;
       cardSwitcher(p,cards,c,draw);

@@ -15,16 +15,25 @@ import java.util.Map;
 public class Http {
 
   static final String UPSTREAM = "http://121.251.19.62/";
-  /** 智慧笑联（洗衣机运营方）设备查询：JS 侧以 "xl:" 前缀路由到此 HTTPS 上游 */
+  /** 智慧笑联（洗衣机运营方）：JS 侧以 "xl:"（mapi）/"xla:"（api 控制服务）前缀路由 */
   static final String XL_UPSTREAM = "https://mapi.xiaolianhb.com";
+  static final String XL_API_UPSTREAM = "https://api.xiaolianhb.com";
 
   static class Result {
     final int status;
     final String body;
+    final String accessToken;
+    final String refreshToken;
 
     Result(int status, String body) {
+      this(status, body, null, null);
+    }
+
+    Result(int status, String body, String accessToken, String refreshToken) {
       this.status = status;
       this.body = body;
+      this.accessToken = accessToken;
+      this.refreshToken = refreshToken;
     }
   }
 
@@ -55,6 +64,8 @@ public class Http {
     String url;
     if (path.startsWith("xl:")) {
       url = XL_UPSTREAM + path.substring(3);
+    } else if (path.startsWith("xla:")) {
+      url = XL_API_UPSTREAM + path.substring(4);
     } else {
       url = UPSTREAM + path;
     }
@@ -77,13 +88,15 @@ public class Http {
       }
     }
     int status = c.getResponseCode();
+    String accessToken = c.getHeaderField("accessToken");
+    String refreshToken = c.getHeaderField("refreshToken");
     InputStream in = status >= 400 ? c.getErrorStream() : c.getInputStream();
     ByteArrayOutputStream buf = new ByteArrayOutputStream();
     byte[] b = new byte[8192];
     int n;
     while (in != null && (n = in.read(b)) > 0) buf.write(b, 0, n);
     if (in != null) try { in.close(); } catch (IOException ignored) { }
-    return new Result(status, decode(buf.toByteArray()));
+    return new Result(status, decode(buf.toByteArray()), accessToken, refreshToken);
   }
 
   /** 学校响应 utf-8 / gbk 混用：先严格 utf-8，失败回退 gbk */

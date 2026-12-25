@@ -58,6 +58,7 @@
         xcRoom: '',                   // 3 位寝室号
         ends: { light: null, ac: null },  // 宣城表尾号（11/21 照明, 12/22 空调）
         cardYue: null,                // 校园卡余额
+        cardPending: null,            // 校园卡待圈存（getCampusCards.unsettle_amount）
         snaps: [],                    // 电表余额快照 [{date, light, ac, room}]
         payloads: {},                 // 充值下单用的查询数据 {meter: dataObject}
         washer: null,                 // 洗衣账户最近查询 {yue, show, data, ts}

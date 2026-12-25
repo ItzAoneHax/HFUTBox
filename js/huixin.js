@@ -2,7 +2,7 @@
  * 慧新易校接口层（合肥工业大学）
  *  - 经本地 server.py 的 /hx_proxy 转发到学校服务器
  *  - 登录：berserker-auth（snoNew + 安全键盘加密）；收费：charge / blade-pay
- *    （小写 bearer + charge 客户端 Basic 凭据）
+ *    （小写 bearer + charge 客户端 Basic；blade-pay 请求体还需 SHA256 签名）
  * ========================================================= */
 (function () {
   'use strict';
@@ -122,6 +122,87 @@
       }
     }
     return out + '$1$' + kb.uuid;
+  }
+
+  /* ---- blade-pay 请求体签名 ----
+   * 2026-12-25 按官方 charge-app（tools/_charge_new/app.js）还原：
+   * 把 APP_ID/TIMESTAMP/SIGN_TYPE/NONCE 合并进表单参数，字段名排序后拼成
+   *   k1=v1&k2=v2&...&SECRET_KEY=<secret>
+   * 取 SHA-256 十六进制大写写入 SIGN；SECRET_KEY 只参与拼接，不随请求发送。 */
+  const PAY_APP_ID = '56321';
+  const PAY_SECRET = '0osTIhce7uPvDKHz6aa67bhCukaKoYl4';
+  const SHA256_K = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+  ];
+  function sha256Hex(str) {
+    const bytes = (() => {
+      if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(str);
+      const s = unescape(encodeURIComponent(str));
+      const out = new Uint8Array(s.length);
+      for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+      return out;
+    })();
+    const len = bytes.length;
+    const total = ((len + 9 + 63) >> 6) << 6;
+    const buf = new Uint8Array(total);
+    buf.set(bytes);
+    buf[len] = 0x80;
+    const bits = len * 8;
+    buf[total - 4] = (bits >>> 24) & 0xff;
+    buf[total - 3] = (bits >>> 16) & 0xff;
+    buf[total - 2] = (bits >>> 8) & 0xff;
+    buf[total - 1] = bits & 0xff;
+    let h0 = 0x6a09e667, h1 = 0xbb67ae85, h2 = 0x3c6ef372, h3 = 0xa54ff53a,
+      h4 = 0x510e527f, h5 = 0x9b05688c, h6 = 0x1f83d9ab, h7 = 0x5be0cd19;
+    const rotr = (x, n) => (x >>> n) | (x << (32 - n));
+    const w = new Uint32Array(64);
+    for (let off = 0; off < total; off += 64) {
+      for (let i = 0; i < 16; i++) {
+        const j = off + i * 4;
+        w[i] = ((buf[j] << 24) | (buf[j + 1] << 16) | (buf[j + 2] << 8) | buf[j + 3]) >>> 0;
+      }
+      for (let i = 16; i < 64; i++) {
+        const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+        const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+        w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+      }
+      let a = h0, b = h1, c = h2, d = h3, e = h4, f = h5, g = h6, h = h7;
+      for (let i = 0; i < 64; i++) {
+        const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+        const ch = (e & f) ^ (~e & g);
+        const t1 = (h + S1 + ch + SHA256_K[i] + w[i]) >>> 0;
+        const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+        const maj = (a & b) ^ (a & c) ^ (b & c);
+        const t2 = (S0 + maj) >>> 0;
+        h = g; g = f; f = e; e = (d + t1) >>> 0;
+        d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+      }
+      h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0;
+      h4 = (h4 + e) >>> 0; h5 = (h5 + f) >>> 0; h6 = (h6 + g) >>> 0; h7 = (h7 + h) >>> 0;
+    }
+    return [h0, h1, h2, h3, h4, h5, h6, h7]
+      .map(v => (v >>> 0).toString(16).padStart(8, '0')).join('');
+  }
+  function payTimestamp() {
+    const d = new Date(), p = n => (n < 10 ? '0' : '') + n;
+    return d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) +
+      p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
+  }
+  function payNonce() {
+    try {
+      const a = new Uint32Array(1);
+      crypto.getRandomValues(a);
+      const s = (a[0] / 4294967296).toString(36).substring(2);
+      if (s) return s;
+    } catch (e) { }
+    return Math.random().toString(36).substring(2);
   }
 
   const HuiXin = {
@@ -471,19 +552,38 @@
 
   /* ---- 充值三步支付（校园卡支付密码 = 身份证后六位） ----
    * 协议（2026-09-26 核对；2026-12-24 按官方 charge-app 复核：
-   * blade-pay 需 charge 客户端 Basic + 小写 bearer，请求体表单编码）：
-   *  step1 {feeitemid,tranamt,flag:'choose',paystep:0,third_party} -> data.orderid(全小写) + data.payList
+   * blade-pay 需 charge 客户端 Basic + 小写 bearer，请求体表单编码；
+   * 2026-12-25 补：官方 12 月起对所有 blade-pay/pay 请求体签名，缺 SIGN
+   * 会被网关直接拒绝「签名验证失败！」，参数见 signPay）：
+   *  step1 {feeitemid,tranamt,flag:'choose',source:'app',paystep:0,abstracts,third_party}
+   *        -> data.orderid + data.payList
    *  step2 {paystep:2,orderid,paytype:'CARDTSM',paytypeid} -> data.passwordMap {uuid: 乱序表}
    *  step3 {paystep:2,orderid,paytype,paytypeid,password,uuid,isWX:0}
    *  paytypeid 必须取 payList 中 CARDTSM 的 id（写死 101 会报"支付方式不存在"）
    *  password = 支付密码各位在乱序表中的下标直接拼接（官方安全键盘 value=下标） */
+    signPay(data) {
+      const out = Object.assign({}, data, {
+        APP_ID: PAY_APP_ID, TIMESTAMP: payTimestamp(),
+        SIGN_TYPE: 'SHA256', NONCE: payNonce()
+      });
+      let raw = '';
+      Object.keys(out).sort().forEach(k => {
+        if (k === 'SIGN' || k === 'SECRET_KEY') return;
+        const v = out[k];
+        if (v || v === 0) raw += k + '=' + v + '&';
+      });
+      raw += 'SECRET_KEY=' + PAY_SECRET;
+      out.SIGN = sha256Hex(raw).toUpperCase();
+      return out;
+    },
+
     async payStep1(auth, { feeitemid, tranamt, thirdParty }) {
       const r = await call('blade-pay/pay', {
         method: 'POST',
-        body: {
-          feeitemid, tranamt, flag: 'choose', paystep: 0,
-          'third_party': thirdParty
-        },
+        body: this.signPay({
+          feeitemid, tranamt, flag: 'choose', source: 'app', paystep: 0,
+          abstracts: '', 'third_party': thirdParty
+        }),
         headers: this.chargeHeaders(auth)
       });
       const d = r.data?.data;
@@ -498,10 +598,10 @@
     async payStep2(auth, orderId, payTypeId) {
       const r = await call('blade-pay/pay', {
         method: 'POST',
-        body: {
+        body: this.signPay({
           paystep: 2, orderid: orderId,
           paytype: 'CARDTSM', paytypeid: payTypeId
-        },
+        }),
         headers: this.chargeHeaders(auth)
       });
       const map = r.data?.data?.passwordMap;
@@ -520,10 +620,10 @@
       }
       const r = await call('blade-pay/pay', {
         method: 'POST',
-        body: {
+        body: this.signPay({
           paystep: 2, orderid: orderId, paytype: 'CARDTSM',
           paytypeid: payTypeId, password: pwd, uuid, isWX: 0
-        },
+        }),
         headers: this.chargeHeaders(auth)
       });
       // 服务端以 success 布尔判定，不能用字符串匹配（键名恒为 "success"）
@@ -543,9 +643,10 @@
    *  A. 官方 H5 h5.xiaolianhb.com bundle（tools/_xl_main 留档）：
    *     机身二维码解析规则 / 免登录设备查询 / HTTP 头协议（accessToken）
    *  B. QA 环境 swagger（qatapi.xiaoliancloud.com，网关误开放）：
-   *     /m/ 服务（tools/_xl_swagger_API.json）与 /c/ 控制服务
-   *     （tools/_xl_swagger_c.json）的完整接口文档——使用链路
-   *     useModeList → generateOrder → balancePay → openDevice 即出自 /c/ 文档
+   *     /m/ 管理服务、/c/ 旧控制服务、/w/ 洗衣服务（2026-12 补：
+   *     官方小程序洗衣机链路在 /w：/w/stu/device/useModeList、
+   *     /w/stu/order/generateOrder、/w/stu/device/openDevice；
+   *     旧 /c 的 useModeList 对合工大固定 30148，不再使用）
    *  C. 生产实测：设备查询（免登录）、学校清单（合工大 schoolId=332
    *     campusId=417 翡翠湖 / 894 屯溪路）、登录契约（错误码 30004）
    *  真实机身码样例：https://www.xiaolianhb.com/ad/XLH002441（含微信
@@ -606,26 +707,49 @@
     /* 官方判定：netType 1/10 为联网正常（scan-code 页 able2Download 取反逻辑） */
     isOnline(netType) { const n = Number(netType); return n === 1 || n === 10; },
 
-    /* ---------- 底层 HTTP（APK 走原生 xl: 桥，PC 走 /xl_proxy） ---------- */
-    async rawCall(path, body, token) {
+    /* 服务端可能在响应头下发续期后的 accessToken/refreshToken（官方 H5 同款做法）；
+     * 原生桥与 /xl_proxy 会把这两个响应头一并带回，这里同步回 localStorage。 */
+    _applyTokens(out) {
+      if (!out || !out.accessToken || !out.refreshToken) return;
+      try {
+        const a = JSON.parse(localStorage.getItem('hfutbox-xl-auth') || 'null');
+        if (!a || !a.token) return;
+        if (a.token === out.accessToken && a.refresh === out.refreshToken) return;
+        a.token = out.accessToken; a.refresh = out.refreshToken; a.ts = Date.now();
+        this.saveAuth(a);
+      } catch (e) { }
+    },
+
+    /* ---------- 底层 HTTP（APK 走原生桥，PC 走 /xl_proxy） ----------
+     * auth 可传 {token, refresh}（推荐）或单个 token 字符串。accessToken 与
+     * refreshToken 必须分别透传：服务端按 refreshToken 校验当前登录设备，
+     * 两者填成同一个值会触发「您的账号在另一台设备登录」。
+     * base 默认 mapi（/m 管理服务），传 'api' 走 api.xiaolianhb.com（/c 旧控制、/w 洗衣服务）。 */
+    async rawCall(path, body, auth, base) {
       const bodyStr = body == null ? null : (typeof body === 'string' ? body : JSON.stringify(body));
       const headers = { 'Content-Type': 'application/json', 'Accept': 'application/json' };
-      if (token) { headers.accessToken = token; headers.refreshToken = token; }
+      const token = auth ? (typeof auth === 'string' ? auth : (auth.token || '')) : '';
+      const refresh = auth && typeof auth === 'object' ? (auth.refresh || '') : '';
+      if (token) headers.accessToken = token;
+      if (refresh) headers.refreshToken = refresh;
+      const isApi = base === 'api';
+      const nativePath = (isApi ? 'xla:' : 'xl:') + path;
       let out;
       if (window.HXNative && HXNative.requestAsync) {
-        out = await nativeRequest(JSON.stringify({ path: 'xl:' + path, method: 'POST', body: bodyStr, headers }));
+        out = await nativeRequest(JSON.stringify({ path: nativePath, method: 'POST', body: bodyStr, headers }));
         if (typeof out === 'string') out = JSON.parse(out);
       } else if (window.HXNative) {
-        out = JSON.parse(HXNative.request(JSON.stringify({ path: 'xl:' + path, method: 'POST', body: bodyStr, headers })));
+        out = JSON.parse(HXNative.request(JSON.stringify({ path: nativePath, method: 'POST', body: bodyStr, headers })));
       } else {
         const res = await fetch('/xl_proxy', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ path, body: body == null ? {} : body, token })
+          body: JSON.stringify({ path, body: body == null ? {} : body, token, refresh, base: isApi ? 'api' : 'mapi' })
         });
         out = await res.json();
       }
       if (out.error) throw new Error('网络错误：' + out.error);
+      this._applyTokens(out);
       let data = null;
       try { data = JSON.parse(out.body); } catch (e) { data = { raw: out.body }; }
       return { status: out.status, data };
@@ -680,34 +804,40 @@
       throw new Error((d && d.msg) || ((d && d.data && d.data.failReason)) || '验证码发送失败');
     },
 
-    /* 注册（验证码 + 设置密码）→ 直接返回登录态 */
+    /* 注册（验证码 + 设置密码）→ 直接返回登录态。
+     * 必须走 H5 端点 /mp/h5/register（官方 H5 注册页同源）：
+     * App 端点 /mp/register 会按 system/platform 分流，system=4 时落入
+     * 旧/滑块校验分支，固定报 10042「验证码错误」，永远到不了短信校验。 */
     async register(mobile, code, password) {
       const body = {
         mobile, code, password, schoolId: 332, campusId: 417,
-        product: 1, system: 4, platform: 3,
         brand: window.HXNative ? 'android' : 'web',
         model: navigator.userAgent.slice(0, 32),
-        appVersion: '1.0.0', uniqueId: 'hfutbox'
+        system: 4, appVersion: '1.0.0', uniqueId: 'hfutbox'
       };
-      const r = await this.rawCall('/mp/register', body);
+      const r = await this.rawCall('/mp/h5/register', body);
       const d = r.data;
       if (d && d.result === true && d.data && d.data.accessToken) {
         const auth = { token: d.data.accessToken, refresh: d.data.refreshToken, ts: Date.now(), mobile, name: ((d.data.user || {}).nickName) || '' };
         this.saveAuth(auth);
         return auth;
       }
-      throw new Error((d && d.msg) || '注册失败');
+      throw new Error(((d && d.msg) || '注册失败') + (d && d.code && d.code !== '00000' ? '（' + d.code + '）' : ''));
     },
 
-    /* 找回密码（短信验证码重置）——官方 H5 忘记密码页同参 {mobile,code,password}。
-     * 生产实测：reset 与 register 均先验码后查号（错码 30003「短信验证码错误」），
-     * 已注册号 register 验码通过后才报「该手机号已注册」，此时验证码已被消耗，
+    /* 找回密码（短信验证码重置）。
+     * 必须带 miniSource + system + appVersion：线上与 QA 实测（2026-12）
+     * 只发 {mobile,code,password} 时服务端走旧/滑块校验分支，固定返回
+     * 10042「验证码错误」；带 miniSource:2 + appVersion 才进入短信校验
+     * （错码 30003「短信验证码错误」、过期 30153、正确则重置成功）。
+     * 已注册号 register 验码通过后才报「已注册」，此时验证码已被消耗，
      * 需重发验证码再走一次 reset */
     async resetPassword(mobile, code, password) {
-      const r = await this.rawCall('/mp/password/reset', { mobile, code, password });
+      const r = await this.rawCall('/mp/password/reset',
+        { mobile, code, password, miniSource: 2, system: 4, appVersion: '1.0.0' });
       const d = r.data;
       if (d && d.result === true) return true;
-      throw new Error((d && d.msg) || '密码重置失败');
+      throw new Error(((d && d.msg) || '密码重置失败') + (d && d.code && d.code !== '00000' ? '（' + d.code + '）' : ''));
     },
 
     /* 已注册手机号提示（短信提交路由用）：register 报「已注册」后记住，
@@ -735,48 +865,35 @@
       }
     },
 
-    /* ---------- 控制服务路由自适应 ----------
-     * /c/ 控制服务（useModeList/generateOrder/openDevice）在生产网关上的
-     * 前缀无法匿名判别（全 401），按 QA 结构列出候选，首次鉴权调用时
-     * 依真实响应选定并缓存（404/502/HTML 视为不通，401+业务码视为命中） */
-    ctrlPrefix: null,
-    CTRL_CANDIDATES: ['/c', ''],
-    async ctrlCall(path, body) {
+    /* ---------- 使用链路（/w 洗衣服务） ----------
+     * 生产实测：官方小程序/App 的洗衣机链路在 https://api.xiaolianhb.com/w：
+     *   模式：/w/stu/device/useModeList {id: deviceId} → washModes（含 price/modeTime/remark/openStatus）
+     *   下单：/w/stu/order/generateOrder {deviceId, washMode(=washModes[].modeId), washModeName, campusId...}
+     *   支付：/m/mp/user/order/balancePay {orderId, amountFen}
+     *   启动：/w/stu/device/openDevice {orderId}
+     * 旧 /c 控制服务的 useModeList 对合工大固定 30148，已弃用。 */
+    async useModes(deviceId) {
       const auth = this.auth();
       if (!auth) throw new Error('请先登录智慧笑联账号');
-      if (!this.ctrlPrefix) {
-        let last = null;
-        for (const pre of this.CTRL_CANDIDATES) {
-          try {
-            const r = await this.rawCall(pre + path, body, auth.token);
-            /* code 10001=未登录：token 无效时所有候选都回它，不能当命中 */
-            const d = r.data || {};
-            const notAuth = String(d.code) !== '10001';
-            const okShape = d.result === true || (d.result === false && d.code && notAuth);
-            if (okShape) { this.ctrlPrefix = pre; return r; }
-            last = r;
-          } catch (e) { last = e; }
-        }
-        throw new Error('设备控制接口不可达（' + ((last && last.message) || (last && last.data && last.data.msg) || '所有候选路由失败') + '）');
-      }
-      return this.rawCall(this.ctrlPrefix + path, body, auth.token);
+      const r = await this.rawCall('/w/stu/device/useModeList', { id: deviceId }, auth, 'api');
+      const d = (r.data && r.data.result === true && r.data.data) || null;
+      if (!d) throw new Error((r.data && r.data.msg) || '获取洗衣程序失败');
+      const modes = (d.washModes || d.washModeList || []).map(m => ({
+        ...m,
+        modeId: m.modeId != null ? m.modeId : m.id
+      }));
+      if (!modes.length) throw new Error('该设备未配置洗衣程序');
+      return { ...d, deviceModeList: modes };
     },
-
-    /* ---------- 使用链路（协议出自 /c/ 服务 swagger） ---------- */
-    /* 程序列表：POST /stu/device/common/useModeList {id: deviceId}
-     * → deviceModeList:[{modeId,modeName,price(分),modeTime(分),isDefault...}],
-     *   hasOrder/orderId（已有未完成订单时） */
-    async useModes(deviceId) {
-      const r = await this.ctrlCall('/stu/device/common/useModeList', { id: deviceId, port: 1 });
-      if (r.data && r.data.result === true) return r.data.data || {};
-      throw new Error((r.data && r.data.msg) || '获取洗衣程序失败');
-    },
-    /* 下单：POST /stu/device/common/generateOrder
-     * {deviceId, deviceModeId, campusId, miniSource:2, port:1, reservation:0(扫码)}
-     * → {orderId, price(分), consume, modeName, modeTime(分)...} */
-    async generateOrder(deviceId, deviceModeId, campusId) {
-      const r = await this.ctrlCall('/stu/device/common/generateOrder',
-        { deviceId, deviceModeId, campusId: campusId || 417, appId: '', miniSource: 2, port: 1, reservation: 0 });
+    /* 下单（/w 洗衣服务）：POST /w/stu/order/generateOrder
+     * → {orderId, authStatus, authConfig, iosPushBizId} */
+    async generateOrder(deviceId, washMode, campusId, washModeName) {
+      const auth = this.auth();
+      if (!auth) throw new Error('请先登录智慧笑联账号');
+      const r = await this.rawCall('/w/stu/order/generateOrder', {
+        deviceId, washMode, washModeName: washModeName || '', campusId: campusId || 417,
+        miniSource: 2, system: 4, reservation: 0
+      }, auth, 'api');
       if (r.data && r.data.result === true && r.data.data && r.data.data.orderId) return r.data.data;
       throw new Error((r.data && r.data.msg) || '下单失败');
     },
@@ -784,21 +901,26 @@
     async balancePay(orderId, amountFen) {
       const auth = this.auth();
       if (!auth) throw new Error('请先登录智慧笑联账号');
-      const r = await this.rawCall('/mp/user/order/balancePay', { orderId, amountFen }, auth.token);
+      const r = await this.rawCall('/mp/user/order/balancePay', { orderId, amountFen }, auth);
       if (r.data && r.data.result === true) return r.data.data || {};
       throw new Error((r.data && r.data.msg) || '余额支付失败');
     },
-    /* 启动：POST /stu/device/common/openDevice {deviceId, orderId, miniSource, port, reservation:0}
-     * → {result, orderId, qrCodeData(博兰奇六位码)} */
-    async openDevice(deviceId, orderId) {
-      const r = await this.ctrlCall('/stu/device/common/openDevice',
-        { deviceId, orderId, miniSource: 2, port: 1, reservation: 0 });
-      if (r.data && r.data.result === true) return r.data.data || {};
-      throw new Error((r.data && r.data.msg) || '启动失败');
+    /* 启动（/w 洗衣服务）：POST /w/stu/device/openDevice {orderId}
+     * → Result<BooleanRespDTO>（外层 result=true，内层 data.result 表示启动是否成功） */
+    async openDevice(orderId) {
+      const auth = this.auth();
+      if (!auth) throw new Error('请先登录智慧笑联账号');
+      const r = await this.rawCall('/w/stu/device/openDevice', { orderId }, auth, 'api');
+      const d = r.data;
+      if (!d || d.result !== true) throw new Error((d && d.msg) || '启动失败');
+      if (d.data && d.data.result === false) throw new Error(d.data.failReason || '启动失败');
+      return d.data || {};
     },
-    /* 进行中订单：POST /net/stu/order/get/using {id: deviceId} */
+    /* 进行中订单：POST /w/net/stu/order/get/using {id: deviceId, port: 1} */
     async usingOrder(deviceId) {
-      const r = await this.ctrlCall('/net/stu/order/get/using', { id: deviceId, port: 1 });
+      const auth = this.auth();
+      if (!auth) throw new Error('请先登录智慧笑联账号');
+      const r = await this.rawCall('/w/net/stu/order/get/using', { id: deviceId, port: 1 }, auth, 'api');
       if (r.data && r.data.result === true) return r.data.data || null;
       throw new Error((r.data && r.data.msg) || '查询进行中订单失败');
     },
@@ -806,7 +928,7 @@
     async balance() {
       const auth = this.auth();
       if (!auth) throw new Error('请先登录智慧笑联账号');
-      const r = await this.rawCall('/mp/user/account/statement/balance', { platform: 3, product: 1, system: 4 }, auth.token);
+      const r = await this.rawCall('/mp/user/account/statement/balance', { platform: 3, product: 1, system: 4 }, auth);
       if (r.data && r.data.result === true) return r.data.data;
       throw new Error((r.data && r.data.msg) || '余额查询失败');
     },

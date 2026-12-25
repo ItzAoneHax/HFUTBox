@@ -23,7 +23,8 @@ UPSTREAM = 'http://121.251.19.62/'
 ALLOWED_PREFIXES = ('berserker-', 'charge/', 'blade-pay/')
 # 智慧笑联（洗衣机运营方）API 转发：HTTPS + JSON + accessToken 头
 XL_UPSTREAM = 'https://mapi.xiaolianhb.com'
-XL_ALLOWED_PREFIXES = ('/mp/', '/stu/', '/net/', '/c/')
+XL_API_UPSTREAM = 'https://api.xiaolianhb.com'
+XL_ALLOWED_PREFIXES = ('/mp/', '/stu/', '/net/', '/c/', '/w/')
 # 雨课堂官方节点及附件上传白名单
 YKT_SERVERS = {
     'yuketang': 'www.yuketang.cn',
@@ -377,8 +378,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self._json(200, {'status': 0, 'error': str(e)})
 
     def _xl_proxy(self):
-        """POST /xl_proxy {path, body, token} -> mapi.xiaolianhb.com（JSON）
-        免登录端点与 accessToken 鉴权端点统一走此通道（协议见 js/huixin.js）"""
+        """POST /xl_proxy {path, body, token, refresh, base} -> 笑联（JSON）
+        base='mapi'（默认，/m 管理服务）或 'api'（/c 控制服务）。
+        免登录端点与 accessToken/refreshToken 鉴权端点统一走此通道（协议见 js/huixin.js）"""
         if os.environ.get('HFUTBOX_OFFLINE'):
             self._json(503, {'error': 'offline (HFUTBOX_OFFLINE)'})
             return
@@ -393,22 +395,49 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if not path.startswith(XL_ALLOWED_PREFIXES):
             self._json(403, {'error': 'path not allowed'})
             return
+        base = str(payload.get('base') or 'mapi')
+        if base not in ('mapi', 'api'):
+            self._json(403, {'error': 'base not allowed'})
+            return
+        if base == 'api' and not (path.startswith('/c/') or path.startswith('/w/')):
+            self._json(403, {'error': 'path not allowed for api base'})
+            return
+        upstream = XL_API_UPSTREAM if base == 'api' else XL_UPSTREAM
         body = payload.get('body')
         data = json.dumps(body).encode() if body is not None else None
         headers = {'Content-Type': 'application/json', 'Accept': 'application/json',
                    'User-Agent': 'Mozilla/5.0 (Linux; U; Android 13)'}
         token = payload.get('token')
+        refresh = payload.get('refresh')
         if token:
             headers['accessToken'] = str(token)
-            headers['refreshToken'] = str(token)
+        if refresh:
+            headers['refreshToken'] = str(refresh)
         req = urllib.request.Request(
-            XL_UPSTREAM + path, data=data, method='POST', headers=headers)
+            upstream + path, data=data, method='POST', headers=headers)
+        def xl_json(resp):
+            out = {'status': resp.status, 'body': self._decode(resp)}
+            h_at = resp.headers.get('accessToken')
+            h_rt = resp.headers.get('refreshToken')
+            if h_at:
+                out['accessToken'] = h_at
+            if h_rt:
+                out['refreshToken'] = h_rt
+            return out
+
         try:
             with urllib.request.urlopen(req, timeout=25,
                                         context=ssl._create_unverified_context()) as resp:
-                self._json(200, {'status': resp.status, 'body': self._decode(resp)})
+                self._json(200, xl_json(resp))
         except urllib.error.HTTPError as e:
-            self._json(200, {'status': e.code, 'body': self._decode(e)})
+            out = {'status': e.code, 'body': self._decode(e)}
+            h_at = e.headers.get('accessToken') if e.headers else None
+            h_rt = e.headers.get('refreshToken') if e.headers else None
+            if h_at:
+                out['accessToken'] = h_at
+            if h_rt:
+                out['refreshToken'] = h_rt
+            self._json(200, out)
         except Exception as e:
             self._json(200, {'status': 0, 'error': str(e)})
 
