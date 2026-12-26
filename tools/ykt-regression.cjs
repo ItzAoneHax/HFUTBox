@@ -61,7 +61,7 @@ const SLIDES_FIXTURE = [
     };
 
     // 1. Entry points: Home tile, Search, Me row, About Credits
-    await p.goto(url);
+    await p.goto(url + '#home');
     assert.equal(await p.locator('#page-home [data-act=ykt]').count(), 1);
     await p.click('#navSearch');
     await p.fill('#srInput', '雨课堂');

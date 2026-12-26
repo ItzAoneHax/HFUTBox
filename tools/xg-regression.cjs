@@ -14,7 +14,7 @@ const errors = [];
     p.setDefaultTimeout(5000);
     p.on('pageerror', e => errors.push(e.stack));
     await p.route(/^https?:/, r => r.abort());
-    await p.goto(url);
+    await p.goto(url + '#home');
 
     // Install comprehensive local mock for /webvpn_proxy covering all 11 Student Affairs apps + 403 role auto-recovery.
     await p.evaluate(() => {

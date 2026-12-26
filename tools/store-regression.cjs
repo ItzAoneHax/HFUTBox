@@ -96,6 +96,23 @@ async function test(){
   store.state.washerTimer = {id:'old',endAt:now-31*60*1000,startAt:now-61*60*1000,mins:30};
   assert.equal(store.getWasherTimer(),null);
 
+  // 新用户引导状态：全新安装默认为 false，老版本迁移或已有本机业务数据默认 true
+  data.clear();
+  let fresh = load();
+  assert.equal(fresh.state.settings.onboardingDone, false);
+  fresh.updateSettings({onboardingDone: true});
+  assert.equal(load().state.settings.onboardingDone, true);
+
+  // 旧版存档无 onboardingDone 字段时自动置 true（不打扰升级老用户）
+  data.clear();
+  data.set('hfutbox-v1', JSON.stringify({ version: 2, settings: { mode: 'demo', theme: 'dark' } }));
+  assert.equal(load().state.settings.onboardingDone, true);
+
+  // 已有课表等业务缓存但尚无 hfutbox-v1 时同样视作已有数据
+  data.clear();
+  data.set('portal.e5.meta', JSON.stringify({ studentId: 1 }));
+  assert.equal(load().state.settings.onboardingDone, true);
+
   console.log('Store regression passed');
 }
 test().catch(err=>{console.error(err);process.exitCode=1;});

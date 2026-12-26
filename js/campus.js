@@ -46,6 +46,7 @@ window.Campus = (() => {
       ['agenda','日程','records',3,'今日安排 日历 计划'],
       ['appearance','外观','tune',3,'深色 浅色 模式 主题 颜色 配色 图标 字体 字号 间距 动画 动效 封面'],
       ['settings','设置','settings',5,'电价 预算 提醒 余额 快捷栏'],
+      ['onboarding','新手引导','spark',0,'新用户 引导 向导 账号配置 初始化 绑号 登录'],
       ['me','我的','user',0,'账号 登录 绑定 宿舍 手机号'],
       ['records','用电记录','records',1,'电费流水 抄表 导出 CSV'],
       ['trend','用电趋势','trend',2,'统计'],

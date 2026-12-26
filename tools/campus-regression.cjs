@@ -42,7 +42,7 @@ const errors = [];
       await p.close();
     }
     const p = await page(390,844);
-    await p.goto(url);
+    await p.goto(url + '#home');
     const click = sel => p.locator(sel).first().click();
     const fill = (sel,v) => p.fill(sel,v);
     const home = () => click('[data-tab=home]');
@@ -172,7 +172,7 @@ const errors = [];
     await tt.close();
     // Simulate server responses only. Exercise failed binding before a successful one.
     const bound = await page(360,780);
-    await bound.goto(url);
+    await bound.goto(url + '#home');
     await bound.evaluate(() => {
       window.calls = {login:0,pay:0};
       HuiXin.login = async () => { calls.login++; return 'fixture'; };

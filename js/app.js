@@ -6,8 +6,8 @@
   'use strict';
 
   /* 版本号唯一出处：改这里，build_apk.py 会解析后注入 APK 的 versionCode/Name */
-  const APP_VERSION = '3.7.1';
-  const APP_VERSION_CODE = 71;
+  const APP_VERSION = '3.8.0';
+  const APP_VERSION_CODE = 72;
 
   const $ = s => document.querySelector(s);
   const $$ = s => Array.from(document.querySelectorAll(s));
@@ -576,7 +576,13 @@
     yktclass: { title: '课堂', large: '课堂' },
     yktcheckin: { title: '签到记录', large: '签到记录' },
     yktrefs: { title: '题库重温', large: '题库重温' },
-    yktstatus: { title: '节点测速', large: '节点测速' }
+    yktstatus: { title: '节点测速', large: '节点测速' },
+    onboarding: { title: '新用户引导', large: '新用户引导' },
+    obhuixin: { title: '慧新易校', large: '慧新易校' },
+    obportal: { title: '统一认证', large: '统一认证' },
+    obykt: { title: '雨课堂', large: '雨课堂' },
+    oblife: { title: '生活服务', large: '生活服务' },
+    obdone: { title: '配置完成', large: '配置完成' }
   };
   /* ============ 快捷栏（tabbar）：首页 / 课程表 / 我的 固定，中间最多 3 个自选 ============ */
   const QUICK_APPS = [
@@ -603,6 +609,7 @@
   ];
   const QUICK_MAX = 3;
   const quickbar = () => (st().settings.quickbar || []).filter(k => QUICK_APPS.some(a => a.key === k)).slice(0, QUICK_MAX);
+  const isOnboardingRoute = t => !!(window.OnboardingUI && OnboardingUI.isRoute(t));
   const isRoot = t => t === 'home' || t === 'me' || t === 'timetable' || quickbar().includes(t);
   /* 页面 -> 快捷栏高亮：电费族在「用电概览」入栏时归属它，否则归属首页 */
   function ownerTab(t) {
@@ -627,7 +634,9 @@
     xgjj: 'xg', xgtz: 'xg', xgxx: 'xg', xgqj: 'xg', xgzs: 'xg',
     xgzc: 'xg', xgjxj: 'xg', xgry: 'xg', xgkns: 'xg', xgqgzx: 'xg', xgdk: 'xg',
     focus: 'home', countdown: 'home', gpa: 'home', oracle: 'home',
-    ykt: 'home', yktclass: 'ykt', yktcheckin: 'ykt', yktrefs: 'ykt', yktstatus: 'ykt'
+    ykt: 'home', yktclass: 'ykt', yktcheckin: 'ykt', yktrefs: 'ykt', yktstatus: 'ykt',
+    onboarding: 'home', obhuixin: 'onboarding', obportal: 'obhuixin',
+    obykt: 'obportal', oblife: 'obykt', obdone: 'oblife'
   };
   function renderTabbar() {
     const items = [
@@ -673,8 +682,16 @@
     switchTab(entry?.tab || DEFAULT_BACK[currentTab] || 'home', true, true);
     pagesEl.scrollTop = entry?.top || 0;
   }
+  function finishOnboarding() {
+    if (window.OnboardingUI) OnboardingUI.resetDraft();
+    if (!st().settings.onboardingDone) Store.updateSettings({ onboardingDone: true });
+    trail.length = 0;
+    switchTab('home', true, false, true);
+  }
   function setNav(tab) {
+    const inOb = isOnboardingRoute(tab);
     $('#screen').dataset.route = tab;
+    $('#screen').dataset.onboarding = inOb ? '1' : '';
     $('#navTitle').textContent = NAV[tab].large;
     const right = $('#navRight'), left = $('#navLeft');
     right.replaceChildren();
@@ -689,7 +706,16 @@
       el.onclick = fn;
       parent.appendChild(el);
     };
-    if (trail.length || !isRoot(tab)) action(left,'navBack','返回',TT_CHEV_L,navigateBack);
+    const hideObWelcomeBack = tab === 'onboarding' && !trail.length && !st().settings.onboardingDone;
+    if (!hideObWelcomeBack && (trail.length || !isRoot(tab))) action(left,'navBack','返回',TT_CHEV_L,navigateBack);
+    if (inOb && tab !== 'obdone') {
+      const skip = document.createElement('button');
+      skip.id = 'navObSkip';
+      skip.className = 'nav-text-btn';
+      skip.textContent = st().settings.onboardingDone ? '返回首页' : '跳过';
+      skip.onclick = finishOnboarding;
+      right.appendChild(skip);
+    }
     if (tab === 'home') {
       if (!quickbar().includes('search')) action(right,'navSearch','搜索',I.search,() => switchTab('search'));
       if (!quickbar().includes('scan')) action(right,'navScan','扫一扫',I.scan,() => switchTab('scan'));
@@ -756,8 +782,18 @@
     if (!back && tab !== currentTab) {
       if (fromBar || (isRoot(tab) && currentTab !== 'search' && tab !== 'agenda')) trail.length = 0;
       else if (currentTab) trail.push({ tab:currentTab, top:pagesEl.scrollTop });
+    } else if (back && isOnboardingRoute(tab) && window.OnboardingUI) {
+      const targetIdx = OnboardingUI.STEPS.findIndex(s => s.route === tab);
+      while (trail.length && isOnboardingRoute(trail[trail.length - 1].tab)) {
+        const idx = OnboardingUI.STEPS.findIndex(s => s.route === trail[trail.length - 1].tab);
+        if (idx >= targetIdx) trail.pop();
+        else break;
+      }
     }
     $('#screen').classList.toggle('going-back', !!back);
+    if (isOnboardingRoute(currentTab) && tab !== currentTab && window.OnboardingUI) {
+      OnboardingUI.cleanup();
+    }
     const isCodeTab = tab === 'paycode' || tab === 'authcode' || tab === 'offlinecode';
     if (window.HXNative && HXNative.setScreenBrightness) {
       try { HXNative.setScreenBrightness(isCodeTab); } catch (e) {}
@@ -842,9 +878,24 @@
       yktclass: p2 => YktUI.renderClassroom(p2, yktCtx()),
       yktcheckin: p2 => YktUI.renderCheckin(p2, yktCtx()),
       yktrefs: p2 => YktUI.renderRefs(p2, yktCtx()),
-      yktstatus: p2 => YktUI.renderStatus(p2, yktCtx())
+      yktstatus: p2 => YktUI.renderStatus(p2, yktCtx()),
+      onboarding: p2 => OnboardingUI.renderWelcome(p2, obCtx()),
+      obhuixin: p2 => OnboardingUI.renderHuixin(p2, obCtx()),
+      obportal: p2 => OnboardingUI.renderPortal(p2, obCtx()),
+      obykt: p2 => OnboardingUI.renderYkt(p2, obCtx()),
+      oblife: p2 => OnboardingUI.renderLife(p2, obCtx()),
+      obdone: p2 => OnboardingUI.renderDone(p2, obCtx())
     };
     (map[tab] || renderHome)(p);
+  }
+
+  function obCtx() {
+    return {
+      I, Real, isReal, applyBinding, sameBinding, UI,
+      openSheet, closeSheet, setupSeg, switchTab, toast, escHtml, money,
+      applyTheme, ensureNativeNotifyPermission, yktCtx, exportCSV,
+      TT_CHEV_R, TT_CHEV_L, finishOnboarding
+    };
   }
 
   function yktCtx() {
@@ -1299,6 +1350,7 @@
       <div class="group">
         ${menuRow('meAppearance','tune','外观',Appearance.label())}
         ${menuRow('meQuickbar','apps','快捷栏',quickbar().length + ' / ' + QUICK_MAX)}
+        ${window.OnboardingUI ? menuRow('setGuide','spark','新用户引导',(() => { const sm = OnboardingUI.accountSummary(obCtx()); return `${sm.doneCount} / ${sm.total} 已配置`; })()) : ''}
       </div>
       <div class="section-title">宿舍用电</div>
       <div class="group">
@@ -1321,6 +1373,8 @@
       </div>`;
     $('#meAppearance').onclick = () => switchTab('appearance');
     $('#meQuickbar').onclick = () => UI.openQuickbarSheet();
+    const setGuide = p.querySelector('#setGuide');
+    if (setGuide) setGuide.onclick = () => switchTab('onboarding');
     $('#meAutoUpdSw').onclick = () => {
       const next = st().settings.autoCheckUpdate === false;
       Store.updateSettings({ autoCheckUpdate: next });
@@ -2636,6 +2690,7 @@
         ${bound ? row('meProfile','user','个人信息') + row('meDevices','lock','设备管理') : ''}
         ${row('meWasherPhone','washer','洗衣机手机号',s.washerPhone || '未设置')}
         ${row('meBathPhone','droplet','浴室手机号',s.bathPhone || '未设置')}
+        ${window.OnboardingUI ? row('meGuide','spark','账号配置向导',(() => { const sm = OnboardingUI.accountSummary(obCtx()); return `${sm.doneCount} / ${sm.total} 已配置`; })()) : ''}
       </div>
       <div class="group">
         ${!quickbar().includes('messages') ? row('meMessages','message','我的消息') : ''}
@@ -2648,6 +2703,7 @@
       mePortal:() => switchTab('portal'), meYkt:() => switchTab('ykt'), meProfile:() => switchTab('profile'),
       meMessages:() => switchTab('messages'), meFeedback:() => switchTab('feedback'),
       meWasherPhone:() => UI.openPhoneSheet('washer'), meBathPhone:() => UI.openPhoneSheet('bath'),
+      meGuide:() => switchTab('onboarding'),
       meDevices:() => switchTab('devices'), meAbout:() => UI.openAboutSheet(),
       meUnbind:() => confirmAction('解除绑定','停止电费同步，保留用电记录。',() => {
         Store.unbindReal();
@@ -7073,6 +7129,9 @@
       setTimeout(() => emb.remove(), 340);
       return true;
     }
+    if (currentTab === 'onboarding' && !trail.length && !st().settings.onboardingDone) {
+      return false;
+    }
     if (trail.length || !isRoot(currentTab)) {
       navigateBack();
       return true;
@@ -7127,7 +7186,14 @@
   function openDeepLink(raw, cold = false) {
     const link = String(raw || '').replace(/^#/, '').trim();
     if (!cold && $('#sheetRoot .sheet:not([inert])')) closeSheet();
-    if (!link) { switchTab('home', !cold, false, true); return; }
+    if (!link) {
+      if (cold && !st().settings.onboardingDone && window.OnboardingUI) {
+        switchTab('onboarding', false, false, true);
+        return;
+      }
+      switchTab('home', !cold, false, true);
+      return;
+    }
     if (link === 'washeruse') {
       switchTab(cold ? 'home' : 'washer', !cold, false, true);
       setTimeout(() => openWasherScanSheet(), cold ? 400 : 120);

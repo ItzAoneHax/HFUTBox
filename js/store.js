@@ -40,6 +40,7 @@
         monthlyBudget: 0,
         hideBalances: false,
         autoCheckUpdate: true,
+        onboardingDone: false, // 首次安装引导完成标记（旧版升级自动置 true）
         theme: 'auto',       // 外观：auto(跟随系统) | light | dark
         pinned: []           // 首页置顶应用（act 顺序数组，见 renderHome 的 pinCatalog）
       },
@@ -73,6 +74,16 @@
   }
 
   /* ---------- 读写 ---------- */
+  const EXISTING_DATA_KEYS = [
+    'portal.e5.meta', 'portal.tt.notes.v1', 'ykt.session.v1', 'ykt.accounts.v1',
+    'hfutbox-xl-auth', 'huixin-xl-auth', 'campus.tasks.v1', 'campus.focus.v1',
+    'campus.countdown.v1', 'campus.gpa.v1'
+  ];
+  function hasExistingUserData() {
+    return EXISTING_DATA_KEYS.some(k => {
+      try { return localStorage.getItem(k) != null; } catch { return false; }
+    });
+  }
   function load() {
     let saved = null;
     try {
@@ -80,8 +91,13 @@
     } catch (e) { /* 损坏则重建 */ }
     if (!saved || !saved.settings) {
       const st = defaultState();
+      if (hasExistingUserData()) st.settings.onboardingDone = true;
       save(st);
       return st;
+    }
+    // 版本升级迁移：老用户已有本机数据时不打断进入首次安装引导
+    if (saved.settings.onboardingDone === undefined) {
+      saved.settings.onboardingDone = true;
     }
     // 版本升级迁移：补齐缺失字段
     const def = defaultState();

@@ -105,5 +105,5 @@ window.Appearance = (() => {
     const prefs = get();
     return choices.accent[prefs.accent]+' · '+choices.theme[prefs.theme];
   }
-  return {apply,render,label};
+  return {apply,render,label,palettes,choices,get};
 })();

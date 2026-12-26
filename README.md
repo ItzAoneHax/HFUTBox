@@ -16,7 +16,7 @@
 
 面向合肥工业大学（合肥校区 / 宣城校区）学生的综合校园服务工具，基于原生 HTML、CSS 与 JavaScript 构建，支持浏览器桌面/移动端运行以及打包为独立 Android 客户端（WebView + 原生能力桥接）。
 
-当前版本：`v3.7.1`（`versionCode: 71`）  
+当前版本：`v3.8.0`（`versionCode: 72`）  
 开源仓库：[ItzAoneHax/HFUTBox](https://github.com/ItzAoneHax/HFUTBox)
 
 ## 界面预览
@@ -34,6 +34,7 @@
 ## 主要功能
 
 ### 首页与日程管理
+- **新用户引导（多页账号向导）**：首次安装自动进入 6 步全屏向导（欢迎与校区预选 → 慧新易校与宿舍双表电费 → 信息门户统一认证 → 雨课堂节点/扫码/短信/密码与自动签到 → 智慧笑联洗衣机与凯路水控浴室手机号 → 外观速配与配置汇总），支持跨步骤学号/手机号联动、任一步骤跳过、老版本升级自动免打扰，以及在「我的 / 设置」随时重进补配。
 - **首页仪表盘**：实时状态胶囊（当前/下节课程、专注计时或进行中雨课堂），余额汇总（校园卡、电费、洗衣机、浴室），常用服务与首页卡片可自由增删、排序、放入快捷栏。
 - **课程表与日程**：支持周历/月历切换、左右滑动翻页，教务课表与考试安排缓存叠加自建日程；支持时长预设、冲突提示与复制到次日。
 - **全局搜索**：本地检索未来 31 天内的课程、考试和日程，绑定门户后可主动提交校内搜索；电脑端支持 `Ctrl / ⌘ + K` 快捷打开。
@@ -109,14 +110,15 @@ adb install -r android/HFUTBox-debug.apk
 版本号唯一来源为 `js/app.js` 顶部的 `APP_VERSION` 与 `APP_VERSION_CODE`，打包脚本会自动回写至 `android/AndroidManifest.xml`。
 
 ### 发布新版本（触发自动更新）
-1. 递增 `js/app.js` 中的 `APP_VERSION`（如 `3.7.1`）与 `APP_VERSION_CODE`。
+1. 递增 `js/app.js` 中的 `APP_VERSION`（如 `3.8.0`）与 `APP_VERSION_CODE`。
 2. 执行 `python android/build_apk.py` 生成新 APK。
-3. 在 GitHub Releases 创建对应标签 `v3.7.1` 并上传 APK 附件，已安装的客户端即可检测到新版本并完成应用内更新。
+3. 在 GitHub Releases 创建对应标签 `v3.8.0` 并上传 APK 附件，已安装的客户端即可检测到新版本并完成应用内更新。
 
 ## 回归测试
 
 ```powershell
 node tools/store-regression.cjs
+node tools/onboarding-regression.cjs
 node tools/campus-regression.cjs
 node tools/appearance-regression.cjs
 node tools/workflows-regression.cjs
@@ -138,6 +140,7 @@ css/
   appearance.css            主题色、字号、间距、插画与更新弹层样式
   ykt.css                   雨课堂页面样式
   xg.css                    学工系统内置子页样式
+  onboarding.css            新用户多页引导向导样式
   campus-sc.woff2           Noto Sans SC 可变字体子集（SIL OFL 1.1）
 js/
   store.js                  本地持久化、电表快照折算、抄表与 CSV 导出
@@ -151,6 +154,7 @@ js/
   tools.js                  番茄专注、倒数日、绩点模拟与灵感签
   ykt.js / ykt-ui.js        雨课堂协议层与交互界面
   updater.js                GitHub Releases 自动更新模块
+  onboarding.js             新用户多页引导与各账号配置向导
   app.js                    路由、页面渲染与业务交互
 android/
   AndroidManifest.xml       应用清单、权限、小组件与 UpdateFileProvider 声明
