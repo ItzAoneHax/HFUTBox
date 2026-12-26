@@ -583,13 +583,12 @@ html[data-icon-style=line] .ob-acc-ico {
   width: 60px;
   height: 60px;
   margin: 0 auto 14px;
-  border-radius: 20px;
+  border-radius: 18px;
   display: grid;
   place-items: center;
-  background: linear-gradient(135deg, var(--light-deep), var(--light-color));
+  background: var(--light-deep);
   color: #fff;
-  box-shadow: 0 8px 20px color-mix(in srgb, var(--light-deep) 24%, transparent);
-  animation: obBadgeIn .32s var(--ease-out) both;
+  animation: obBadgeIn .28s var(--ease-out) both;
 }
 .ob-done-badge svg {
   width: 30px;
@@ -760,8 +759,10 @@ html[data-icon-style=line] .ob-acc-ico {
     background: var(--soft);
     color: var(--ios-blue);
   }
-  .ob-rail-step:hover:not(.active) {
-    background: var(--ios-fill);
+  @media (hover: hover) and (pointer: fine) {
+    .ob-rail-step:hover:not(.active) {
+      background: var(--ios-fill);
+    }
   }
   .ob-rail-num {
     width: 26px;

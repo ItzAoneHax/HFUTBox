@@ -94,28 +94,28 @@ window.OnboardingUI = (() => {
 
     const items = [
       {
-        key: 'huixin', route: 'obhuixin', name: '慧新易校', icon: 'zap', ink: '#cb621b',
+        key: 'huixin', route: 'obhuixin', name: '慧新易校', icon: 'zap', ink: '#E0701E',
         ok: hxOk,
         badge: hxOk ? '已绑定' : '未绑定',
         desc: '校园卡余额、付款码、宿舍空调/照明电费查询与充值',
         detail: hxOk ? `${r.studentId} · ${dormLabel(r)}` : '需要学号、密码与宿舍房间'
       },
       {
-        key: 'portal', route: 'obportal', name: '信息门户（统一认证）', icon: 'portal', ink: '#2479ae',
+        key: 'portal', route: 'obportal', name: '信息门户（统一认证）', icon: 'portal', ink: '#1888BA',
         ok: ptOk,
         badge: ptOk ? '已登录' : '未登录',
         desc: '教务课程表、成绩单、考试倒计时、图书馆与学工桌面',
         detail: ptOk ? `学号 ${s.webvpnUser}` : '使用统一身份认证学号密码'
       },
       {
-        key: 'ykt', route: 'obykt', name: '雨课堂', icon: 'rain', ink: '#3866db',
+        key: 'ykt', route: 'obykt', name: '雨课堂', icon: 'rain', ink: '#2F6FED',
         ok: yktOk,
         badge: yktOk ? '已登录' : '未登录',
         desc: '实时上课提醒、自动签到、随堂课件同步与题库重温',
         detail: yktOk ? `${yktSess.name || '已登录'} · ${YKT.serverOf(yktSess.server).short}` : '支持微信扫码、短信或密码登录'
       },
       {
-        key: 'life', route: 'oblife', name: '洗衣机与浴室热水', icon: 'washer', ink: '#078579',
+        key: 'life', route: 'oblife', name: '洗衣机与浴室热水', icon: 'washer', ink: '#12947F',
         ok: lifeOk,
         badge: lifeOk ? '已配置' : '未配置',
         desc: '智慧笑联扫码洗衣与校园卡充值、凯路水控浴室充值',
@@ -1397,10 +1397,10 @@ window.OnboardingUI = (() => {
         ${filmKeys.length ? `
           <div class="palette-block ob-film-block">
             <div class="palette-subhead">
-              <span>电影光影</span>
-              <small>35mm 四色渐变</small>
+              <span>精选色板</span>
+              <small>10 组四色主题</small>
             </div>
-            <div class="ob-film-grid" role="group" aria-label="电影光影主题色">
+            <div class="ob-film-grid" role="group" aria-label="精选四色主题">
               ${filmKeys.map(k => {
                 const t = themes[k];
                 return `<button type="button" class="ob-film-pill" data-ob-accent="${k}" aria-pressed="${k === prefs.accent}" title="${esc(t.name)} · ${esc(t.en)}" aria-label="${esc(t.name)}">

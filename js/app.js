@@ -6,8 +6,8 @@
   'use strict';
 
   /* 版本号唯一出处：改这里，build_apk.py 会解析后注入 APK 的 versionCode/Name */
-  const APP_VERSION = '3.9.1';
-  const APP_VERSION_CODE = 74;
+  const APP_VERSION = '3.10.0';
+  const APP_VERSION_CODE = 75;
 
   const $ = s => document.querySelector(s);
   const $$ = s => Array.from(document.querySelectorAll(s));
@@ -658,21 +658,11 @@
 
   function markActiveTab(tab) {
     const activeTab = ownerTab(tab);
-    const from = $('.tab-item.active')?.getBoundingClientRect();
     $$('.tab-item').forEach(b => {
       b.classList.toggle('active', b.dataset.tab === activeTab);
       if (b.dataset.tab === activeTab) b.setAttribute('aria-current','page');
       else b.removeAttribute('aria-current');
     });
-    const active = $('.tab-item.active');
-    if (!from || !active || reducedMotion.matches || !active.animate) return;
-    const to = active.getBoundingClientRect();
-    const dx = from.x - to.x, dy = from.y - to.y;
-    if (!dx && !dy) return;
-    // 高亮跟随目标标签，横竖布局共用相对位移。
-    const marker = active.querySelector('.tab-marker');
-    marker.animate([{transform:`translate(${dx}px,${dy}px)`},{transform:'none'}],
-      {duration:245,easing:'cubic-bezier(.22,1,.36,1)'});
   }
 
   const trail = [];
@@ -2499,7 +2489,6 @@
     } else {
       livePill = { live: false, label: '当前无课', right: '课程表', action: 'timetable' };
     }
-    const q = CampusTools.quote();
     const bentoMeta = it => {
       if (it.act === 'elec' && bound && balances.elec != null) return { badge: amount(balances.elec), warn: elecLow, sub: elecLow ? elecLowSub : it.sub };
       if (it.act === 'washer' && wash) return { badge: washLeftMs > 0 ? '剩 ' + fmtWashShort(washLeftMs) : '去取衣', warn: washLeftMs <= 0, sub: wash.label };
@@ -2525,10 +2514,6 @@
               ${r.cardPending != null ? `<button class="campus-pending" data-act="cardyue">待圈存 ${amount(r.cardPending)}</button>` : ''}
               <button id="hmRefresh" aria-label="刷新余额">${I.refresh}</button>` : `
               <h2>合肥工业大学</h2>
-              <div class="hero-quote-row">
-                <span class="hero-quote" id="heroQuote">${escHtml(q.text)}</span>
-                <button class="hero-quote-btn" id="heroQuoteNext" aria-label="换一句">${I.refresh}</button>
-              </div>
               <button id="hmBind">绑定校园账号 ${TT_CHEV_R}</button>`}
           </section>
           ${bound ? `<div class="balance-strip">${Object.entries(balances).map(([act,v]) => `
@@ -2572,7 +2557,7 @@
         </div>
         <div class="service-column">${sections.map((g,i) => `
           <section class="service-section">
-            <div class="section-head"><h2>${g.title}</h2>${i === 0 ? `<button class="text-link" id="pinEdit" aria-label="编辑首页">${I.tune} 编辑</button>` : ''}</div>
+            <div class="section-head"><h2>${g.title}</h2>${i === 0 ? `<button class="text-link" id="pinEdit" aria-label="编辑首页">${I.edit} 编辑</button>` : ''}</div>
             ${g.bento ? bentoGrid(g.items, bentoMeta) : serviceGrid(g.items)}
           </section>`).join('')}</div>
       </div>`;
@@ -2603,18 +2588,6 @@
         }
       }).catch(() => {});
     }
-    const quoteBtn = p.querySelector('#heroQuoteNext');
-    if (quoteBtn) quoteBtn.onclick = () => {
-      const qEl = p.querySelector('#heroQuote');
-      const nextQ = CampusTools.nextQuote();
-      if (reducedMotion.matches) { qEl.textContent = nextQ.text; return; }
-      qEl.classList.add('swapping');
-      setTimeout(() => {
-        if (!qEl.isConnected) return;
-        qEl.textContent = nextQ.text;
-        qEl.classList.remove('swapping');
-      }, 140);
-    };
     p.querySelector('#pinEdit').onclick = () => UI.openPinnedSheet();
     p.querySelector('.day-preview').onclick = e=>{
       if (!e.target.closest('#newEvent')) openAgenda(showing.date);
@@ -2697,7 +2670,7 @@
         ${bound ? row('meProfile','user','个人信息') + row('meDevices','lock','设备管理') : ''}
         ${row('meWasherPhone','washer','洗衣机手机号',s.washerPhone || '未设置')}
         ${row('meBathPhone','droplet','浴室手机号',s.bathPhone || '未设置')}
-        ${window.OnboardingUI ? row('meGuide','spark','账号配置向导',(() => { const sm = OnboardingUI.accountSummary(obCtx()); return `${sm.doneCount} / ${sm.total} 已配置`; })()) : ''}
+        ${window.OnboardingUI ? row('meGuide','flag','账号配置向导',(() => { const sm = OnboardingUI.accountSummary(obCtx()); return `${sm.doneCount} / ${sm.total} 已配置`; })()) : ''}
       </div>
       <div class="group">
         ${row('meLook','tune','外观与主题',Appearance.label())}

@@ -1,88 +1,71 @@
-/* 共用 24 格图标。第二条轮廓作浅色底，线框模式由 CSS 关闭填充。 */
+/* 内置 IconPark 矢量图标（48 格，Apache-2.0）。双色填充由 .ip-fill / .shade 承载，线框模式由 CSS 关闭填充。 */
 window.CampusIcons = (() => {
-  const tile = 'M7 3H17Q21 3 21 7V17Q21 21 17 21H7Q3 21 3 17V7Q3 3 7 3Z';
-  const card = 'M6 5H18Q22 5 22 9V15Q22 19 18 19H6Q2 19 2 15V9Q2 5 6 5Z';
-  const head = 'M8 7a4 4 0 1 0 8 0 4 4 0 1 0-8 0Z';
-  const person = 'M4 19Q5 14 12 14T20 19Q20 21 18 21H6Q4 21 4 19Z';
-  const home = 'M3 10Q3 9 5 7.5L10 3.7Q12 2.2 14 3.7L19 7.5Q21 9 21 10V17Q21 21 17 21H7Q3 21 3 17Z';
-  const doc = 'M5 6Q5 3 8 3H15L20 8V18Q20 21 17 21H8Q5 21 5 18Z';
-  const bulb = 'M9 17C9 14 5 14 5 9A7 7 0 1 1 19 9C19 14 15 14 15 17Z';
-  const bolt = 'M13.6 2 4 14H11L10 22 20 10H12.5Z';
-  const drop = 'M12 2C10 5 4.8 10 4.8 14a7.2 7.2 0 1 0 14.4 0C19.2 10 14 5 12 2Z';
-  const washer = 'M7 2.5H17Q20 2.5 20 5.5V18.5Q20 21.5 17 21.5H7Q4 21.5 4 18.5V5.5Q4 2.5 7 2.5Z';
-  const bill = 'M5 21V6Q5 3 8 3H16Q19 3 19 6V21L15.5 19 12 21 8.5 19Z';
-  const bag = 'M4 7H20L21.5 18Q22 21 18 21H6Q2 21 2.5 18Z';
-  const chat = 'M5 21 6 17Q2.5 15 2.5 10.5Q2.5 3 12 3T21.5 10.5T11 18.5Z';
-  const qr = 'M3 3H9V9H3ZM15 3H21V9H15ZM3 15H9V21H3Z';
-  const lock = 'M7 10H17Q20 10 20 13V18Q20 21 17 21H7Q4 21 4 18V13Q4 10 7 10Z';
   const d = {
-    export:['M12 3V15M7 10L12 15L17 10M4 15V20H20V15'],
-    grip:['M6 8H18M6 12H18M6 16H18'],
-    copy:['M10 7H18Q21 7 21 10V18Q21 21 18 21H10Q7 21 7 18V10Q7 7 10 7ZM16 4Q15 3 13 3H6Q3 3 3 6V13Q3 15 4 16'],
-    down:['M6 9L12 15L18 9'],
-    tick:['M5 12L10 17L19 7'],
-    edit:['M14 6L18 10M4 20L9 19L21 7L17 3L5 15Z'],
-    home:[home+'M9 21V15Q9 14 10 14H14Q15 14 15 15V21',home],
-    user:[head+person,head+person],
-    calendar:[tile+'M8 2V6M16 2V6M3 9H21M8 13H9M12 13H13M16 13H17M8 17H9M12 17H13','M3 9H21V5L19 3H5L3 5Z'],
-    records:[tile+'M8 8H16M8 12H16M8 16H12',tile],
-    clock:['M21 12A9 9 0 1 1 3 12 9 9 0 1 1 21 12ZM12 7v5l3 2','M12 12V3A9 9 0 0 1 21 12Z'],
-    zap:[bolt,bolt],
-    washer:[washer+'M4 8H20M8 5.3H10M16 5.3H16.2M16.4 14.5a4.4 4.4 0 1 1-8.8 0 4.4 4.4 0 1 1 8.8 0ZM8 14Q10 12.7 12 14.4T16 14',washer],
-    droplet:[drop+'M8.5 14Q9 17 12 17.5',drop],
-    bill:[bill+'M9 8H15M9 12H15M9 16H12',bill],
-    card:[card+'M2 10H22M6 15H10',card],
-    identity:[card+'M11 10a2 2 0 1 1-4 0 2 2 0 1 1 4 0ZM6 16Q9 12 12 16M15 10H18M15 14H17',card],
-    qrcode:[qr+'M14 14H17V17H14ZM21 14V16M14 21H15M19 21H21V20',qr],
-    lock:[lock+'M8 10V7A4 4 0 0 1 16 7V10M12 14.5V16.5',lock],
-    key:['M13 15A5.5 5.5 0 1 1 2 15 5.5 5.5 0 1 1 13 15ZM11.5 11 20 2.5 22 4.5M16.5 6 19 8.5M7 15H7.2','M13 15A5.5 5.5 0 1 1 2 15 5.5 5.5 0 1 1 13 15Z'],
-    recharge:['M20 9V7Q20 5 17 5H6Q3 5 3 8V17Q3 20 6 20H17Q20 20 20 17V15M16 9H21V15H16A3 3 0 0 1 16 9ZM9 10V15M6.5 12.5H11.5',card],
-    shop:[bag+'M8 10V7A4 4 0 0 1 16 7V10',bag],
-    trend:['M3 4V18Q3 21 6 21H21M7 15 11 11 14 14 21 6M16 6H21V11','M7 15 11 11 14 14 21 6V18H7Z'],
-    book:['M12 6Q7 3 2 5V19Q7 17 12 20Q17 17 22 19V5Q17 3 12 6V20','M12 6Q7 3 2 5V19Q7 17 12 20Z'],
-    portal:['M2 9 12 3 22 9ZM5 12V18M10 12V18M14 12V18M19 12V18M3 21H21','M2 9 12 3 22 9ZM5 12V18H19V12Z'],
-    doc:[doc+'M14 3V9H20M9 13H15M9 17H13',doc],
-    apps:['M3 3H10V10H3ZM14 14H21V21H14ZM3 14H10V21H3ZM17.5 2 22 6.5 17.5 11 13 6.5Z','M3 3H10V10H3ZM14 14H21V21H14Z'],
-    message:[chat+'M8 9H16M8 13H12',chat],
-    cloud:['M7 20A4.5 4.5 0 0 1 7 11 6 6 0 0 1 18.6 13 3.5 3.5 0 0 1 18.5 20ZM15 6A3.7 3.7 0 1 1 19 10','M7 20A4.5 4.5 0 0 1 7 11 6 6 0 0 1 18.6 13 3.5 3.5 0 0 1 18.5 20Z'],
-    bulb:[bulb+'M10 21H14M12 17V12L10 10M12 12L14 10',bulb],
-    snow:['M12 2V22M3.3 7L20.7 17M3.3 17L20.7 7M9 4L12 7 15 4M9 20L12 17 15 20M4 10 8 9 7 5M20 14 16 15 17 19M4 14 8 15 7 19M20 10 16 9 17 5'],
-    meter:['M3 14A9 9 0 1 1 21 14L19 19H5ZM12 14 17 9M7 12H7.1M11 9H11.1','M3 14A9 9 0 1 1 21 14L19 19H5Z'],
-    pin:['M12 22S4 15 4 10A8 8 0 1 1 20 10Q20 15 12 22ZM15 10A3 3 0 1 0 9 10 3 3 0 1 0 15 10Z'],
-    warn:['M10 4Q12 1 14 4L22 18Q23 21 20 21H4Q1 21 2 18ZM12 10V13M12 17H12.1'],
-    trash:['M3 6H21M9 6V3H15V6M6 6 7 21H17L18 6M10 10V17M14 10V17'],
-    search:['M17.5 10.5a7 7 0 1 1-14 0 7 7 0 1 1 14 0ZM16 16 21 21'],
-    scan:['M3 8V6Q3 3 6 3H8M16 3H18Q21 3 21 6V8M21 16V18Q21 21 18 21H16M8 21H6Q3 21 3 18V16M3 12H21'],
-    tune:['M3 7H7M11 7H21M3 17H13M17 17H21M11 7a2 2 0 1 0-4 0 2 2 0 1 0 4 0M17 17a2 2 0 1 0-4 0 2 2 0 1 0 4 0'],
-    settings:['M10 2H14L15 5 17 6 20 6 22 10 20 12 20 13 22 15 20 19 17 18 15 19 14 22H10L9 19 7 18 4 19 2 15 4 13V12L2 10 4 6H7L9 5ZM15.5 12A3.5 3.5 0 1 0 8.5 12 3.5 3.5 0 1 0 15.5 12Z'],
-    plus:['M5 12H19M12 5V19'],
-    refresh:['M20 10A8 8 0 1 0 19 16M20 4V10H14'],
-    eye:['M2 12Q12-2 22 12Q12 26 2 12ZM15 12A3 3 0 1 0 9 12 3 3 0 1 0 15 12Z'],
-    hidden:['M3 3 21 21M9 6Q16 4 22 12L19 15M6 8 2 12Q9 21 16 18'],
-    focus:['M9 3H15M12 3V6M12 13L15.5 9.5M20 13A8 8 0 1 1 4 13 8 8 0 1 1 20 13Z','M20 13A8 8 0 1 1 4 13 8 8 0 1 1 20 13Z'],
-    flag:['M5 21V4M5 4H18L15.5 8.5L18 13H5','M5 4H18L15.5 8.5L18 13H5Z'],
-    calc:[tile+'M7.5 7.5H16.5M8 12.5H9.5M12 12.5H13.5M16 12.5V17M8 16.5H9.5M12 16.5H13.5',tile],
-    spark:['M12 2.5L14.2 9.2L21 11.5L14.2 13.8L12 20.5L9.8 13.8L3 11.5L9.8 9.2Z','M12 2.5L14.2 9.2L21 11.5L14.2 13.8L12 20.5L9.8 13.8L3 11.5L9.8 9.2Z'],
-    utensils:['M6 3V10A2.5 2.5 0 0 0 8.5 12.5V21M8.5 3V9M11 3V10A2.5 2.5 0 0 1 8.5 12.5M17 3V21M17 3C19.5 4 20 7.5 20 10.5H17'],
-    sun:['M12 16A4 4 0 1 0 12 8 4 4 0 1 0 12 16ZM12 2.5V4.5M12 19.5V21.5M4.5 12H2.5M21.5 12H19.5M6.3 6.3L4.9 4.9M19.1 19.1L17.7 17.7M17.7 6.3L19.1 4.9M4.9 19.1L6.3 17.7','M12 16A4 4 0 1 0 12 8 4 4 0 1 0 12 16Z'],
-    moon:['M20 14.5A8 8 0 1 1 9.5 4 6.5 6.5 0 0 0 20 14.5Z','M20 14.5A8 8 0 1 1 9.5 4 6.5 6.5 0 0 0 20 14.5Z'],
-    play:['M7.5 5.5L19 12L7.5 18.5Z','M7.5 5.5L19 12L7.5 18.5Z'],
-    pause:['M7 5.5H10V18.5H7ZM14 5.5H17V18.5H14Z','M7 5.5H10V18.5H7ZM14 5.5H17V18.5H14Z'],
-    star:['M12 3L14.8 8.7L21 9.6L16.5 14L17.6 20.2L12 17.2L6.4 20.2L7.5 14L3 9.6L9.2 8.7Z','M12 3L14.8 8.7L21 9.6L16.5 14L17.6 20.2L12 17.2L6.4 20.2L7.5 14L3 9.6L9.2 8.7Z'],
-    rain:['M6.5 15.5A4 4 0 0 1 6.8 7.6 5.5 5.5 0 0 1 17.5 9.2 3.3 3.3 0 0 1 17.5 15.5ZM8.5 18.2L7.5 21M12.5 18.2L11.5 21M16.5 18.2L15.5 21','M6.5 15.5A4 4 0 0 1 6.8 7.6 5.5 5.5 0 0 1 17.5 9.2 3.3 3.3 0 0 1 17.5 15.5Z'],
-    slides:[card+'M12 19V21.5M8.5 21.5H15.5M7 10H13M7 13.5H11',card],
-    wifi:['M4.5 11.5A11 11 0 0 1 19.5 11.5M7.8 15A6.2 6.2 0 0 1 16.2 15M12 18.8H12.1'],
-    image:[tile+'M3.5 17L8.5 12L12.5 16L15.5 13L20.5 18M8.8 8.6A1.2 1.2 0 1 1 8.7 8.6Z',tile],
-    expand:['M4 9V4H9M15 4H20V9M20 15V20H15M9 20H4V15'],
-    users:['M9 11.5A3.2 3.2 0 1 0 9 5.1A3.2 3.2 0 1 0 9 11.5ZM3 19.5Q4.2 15 9 15T15 19.5M16 6.2A2.6 2.6 0 1 1 16 11.4M16.5 15.2Q20 15.5 21 19.5','M9 11.5A3.2 3.2 0 1 0 9 5.1A3.2 3.2 0 1 0 9 11.5Z'],
-    help:['M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12ZM9.4 9.3A2.7 2.7 0 1 1 13.6 11.5Q12 12.4 12 14M12 17H12.1','M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12Z'],
-    nfc:[card+'M9.5 14.5A3.5 3.5 0 0 1 9.5 9.5M12.5 16A5.5 5.5 0 0 1 12.5 8M15.5 17.5A7.5 7.5 0 0 1 15.5 6.5',card],
-    close:['M6 6L18 18M18 6L6 18']
+    export: "<g stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M6 24.008V42h36V24\"/><path d=\"m33 23l-9 9l-9-9m8.992-17v26\"/></g>",
+    grip: "<path stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"M7.95 11.95h32m-32 12h32m-32 12h32\"/>",
+    copy: "<g stroke=\"currentColor\" stroke-linejoin=\"round\"><path stroke-linecap=\"round\" d=\"M13 12.432v-4.62A2.813 2.813 0 0 1 15.813 5h24.374A2.813 2.813 0 0 1 43 7.813v24.375A2.813 2.813 0 0 1 40.188 35h-4.672\"/><path class=\"ip-fill\" d=\"M32.188 13H7.811A2.813 2.813 0 0 0 5 15.813v24.374A2.813 2.813 0 0 0 7.813 43h24.375A2.813 2.813 0 0 0 35 40.188V15.811A2.813 2.813 0 0 0 32.188 13Z\"/></g>",
+    down: "<path stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"M36 18L24 30L12 18\"/>",
+    tick: "<path stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"M43 11L16.875 37L5 25.182\"/>",
+    edit: "<g stroke=\"currentColor\" stroke-linejoin=\"round\"><path stroke-linecap=\"round\" d=\"M7 42h36\"/><path class=\"ip-fill\" d=\"M11 26.72V34h7.317L39 13.308L31.695 6z\"/></g>",
+    home: "<g stroke=\"currentColor\"><path class=\"ip-fill\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"M9 18v24h30V18L24 6z\"/><path stroke-linejoin=\"round\" d=\"M19 29v13h10V29z\"/><path stroke-linecap=\"round\" d=\"M9 42h30\"/></g>",
+    user: "<g stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"24\" cy=\"12\" r=\"8\" class=\"ip-fill\"/><path d=\"M42 44c0-9.941-8.059-18-18-18S6 34.059 6 44\"/></g>",
+    calendar: "<g stroke=\"currentColor\" stroke-linejoin=\"round\"><path class=\"ip-fill\" d=\"M5 19h38v21a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2z\"/><path d=\"M5 9a2 2 0 0 1 2-2h34a2 2 0 0 1 2 2v10H5z\"/><path stroke-linecap=\"round\" d=\"M16 4v8m16-8v8m-4 22h6m-20 0h6m8-8h6m-20 0h6\"/></g>",
+    records: "<g stroke=\"currentColor\" stroke-linejoin=\"round\"><path class=\"ip-fill\" d=\"M8 6a2 2 0 0 1 2-2h20l10 10v28a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2z\"/><path stroke-linecap=\"round\" d=\"M16 20h16m-16 8h16\"/></g>",
+    clock: "<g stroke=\"currentColor\" stroke-linejoin=\"round\"><path class=\"ip-fill\" d=\"M24 44c11.046 0 20-8.954 20-20S35.046 4 24 4S4 12.954 4 24s8.954 20 20 20Z\"/><path stroke-linecap=\"round\" d=\"M24.008 12v12.01l8.479 8.48\"/></g>",
+    zap: "<path class=\"ip-fill\" stroke=\"currentColor\" stroke-linejoin=\"round\" d=\"M19 4h18L26 18h15L17 44l5-19H8z\"/>",
+    washer: "<g><rect width=\"32\" height=\"40\" x=\"8\" y=\"4\" stroke=\"currentColor\" rx=\"2\"/><path class=\"ip-fill\" stroke=\"currentColor\" d=\"M8 12a2 2 0 0 0 2 2h28a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2H10a2 2 0 0 0-2 2z\"/><circle cx=\"14\" cy=\"9\" r=\"2\" fill=\"currentColor\"/><circle cx=\"20\" cy=\"9\" r=\"2\" fill=\"currentColor\"/><circle cx=\"24\" cy=\"29\" r=\"7\" class=\"ip-fill\" stroke=\"currentColor\"/></g>",
+    droplet: "<g stroke=\"currentColor\" stroke-linejoin=\"round\"><path stroke-linecap=\"round\" d=\"M24 44c8.284 0 15-6.716 15-15C39 15 24 4 24 4S9 15 9 29c0 8.284 6.716 15 15 15\" clip-rule=\"evenodd\"/><path class=\"ip-fill\" d=\"M9 29c0 8.284 6.716 15 15 15s15-6.716 15-15c0 0-9 3-15 0S9 29 9 29Z\"/></g>",
+    bill: "<g stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path class=\"ip-fill\" d=\"M10 6a2 2 0 0 1 2-2h24a2 2 0 0 1 2 2v38l-7-5l-7 5l-7-5l-7 5z\"/><path d=\"M18 22h12m-12 8h12M18 14h12\"/></g>",
+    card: "<g stroke=\"currentColor\" stroke-linejoin=\"round\"><path class=\"ip-fill\" d=\"M4 10a2 2 0 0 1 2-2h36a2 2 0 0 1 2 2v28a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z\"/><path stroke-linecap=\"square\" d=\"M4 16h40\"/><path stroke-linecap=\"round\" d=\"M27 32h9m8-22v16M4 10v16\"/></g>",
+    identity: "<g stroke=\"currentColor\" stroke-linejoin=\"round\"><rect width=\"40\" height=\"32\" x=\"4\" y=\"8\" rx=\"2\"/><path class=\"ip-fill\" d=\"M17 25a4 4 0 1 0 0-8a4 4 0 0 0 0 8Z\"/><path stroke-linecap=\"round\" d=\"M23 31a6 6 0 0 0-12 0m17-11h8m-6 8h6\"/></g>",
+    qrcode: "<g stroke=\"currentColor\"><path class=\"ip-fill\" stroke-linejoin=\"round\" d=\"M20 6H6v14h14zm0 22H6v14h14zM42 6H28v14h14z\"/><path stroke-linecap=\"round\" d=\"M29 28v14m12-14v14\"/></g>",
+    lock: "<g stroke=\"currentColor\" stroke-linejoin=\"round\"><rect width=\"36\" height=\"22\" x=\"6\" y=\"22\" class=\"ip-fill\" rx=\"2\"/><path stroke-linecap=\"round\" d=\"M14 22v-8c0-5.523 4.477-10 10-10s10 4.477 10 10v8m-10 8v6\"/></g>",
+    key: "<g stroke=\"currentColor\" stroke-linejoin=\"round\"><path class=\"ip-fill\" d=\"M22.868 24.298a9.87 9.87 0 0 1 2.63 9.588a9.93 9.93 0 0 1-7.065 7.028a9.99 9.99 0 0 1-9.64-2.615a9.863 9.863 0 0 1 .122-13.878c3.839-3.82 10.046-3.873 13.951-.121z\"/><path stroke-linecap=\"round\" d=\"M23 24L40 7\"/><path class=\"ip-fill\" d=\"m30.305 16.9l5.429 5.4l6.333-6.3l-5.428-5.4z\"/></g>",
+    recharge: "<g><rect width=\"38\" height=\"26\" x=\"5\" y=\"13\" class=\"ip-fill\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" rx=\"2\"/><path stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"M25 20h18v11H25zm18-2v15M32 13c0-5-3.5-6-5-6H12.5C8.9 7 8 9.866 8 11.299V13\"/><circle cx=\"33.5\" cy=\"25.5\" r=\"1.5\" fill=\"currentColor\"/></g>",
+    shop: "<g><path class=\"ip-fill\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"M5 17h38l-4.2 26H9.2z\"/><path stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"M35 17c0-6.627-4.925-12-11-12s-11 5.373-11 12\"/><circle cx=\"17\" cy=\"26\" r=\"2\" fill=\"currentColor\"/><path stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"M18 33s2 3 6 3s6-3 6-3\"/><circle cx=\"31\" cy=\"26\" r=\"2\" fill=\"currentColor\"/></g>",
+    trend: "<g stroke=\"currentColor\" stroke-linejoin=\"round\"><path class=\"ip-fill\" d=\"M39 6H9a3 3 0 0 0-3 3v30a3 3 0 0 0 3 3h30a3 3 0 0 0 3-3V9a3 3 0 0 0-3-3Z\"/><path stroke-linecap=\"round\" d=\"m13.44 29.835l5.657-5.657l4.388 4.377L34 18\"/><path stroke-linecap=\"round\" d=\"M26 18h8v8\"/></g>",
+    book: "<path class=\"ip-fill\" stroke=\"currentColor\" stroke-linejoin=\"round\" d=\"M5 7h11a8 8 0 0 1 8 8v27a6 6 0 0 0-6-6H5zm38 0H32a8 8 0 0 0-8 8v27a6 6 0 0 1 6-6h13z\"/>",
+    portal: "<g stroke=\"currentColor\"><path class=\"ip-fill\" stroke-linejoin=\"round\" d=\"M4 33a2 2 0 0 1 2-2h6v-7l12-8l12 8v7h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4z\"/><path stroke-linecap=\"round\" d=\"M24 6v10\"/><path stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"M36 12V6s-1.5 3-6 0s-6 0-6 0v6s1.5-3 6 0s6 0 6 0m-8 32V31h-8v13m-2 0h12\"/></g>",
+    doc: "<g stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path class=\"ip-fill\" d=\"M39 4H11a2 2 0 0 0-2 2v36a2 2 0 0 0 2 2h28a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2\"/><path d=\"M17 30h14m-14 6h7\"/><path d=\"M17 12h14v10H17z\"/></g>",
+    apps: "<path class=\"ip-fill\" stroke=\"currentColor\" stroke-linejoin=\"round\" d=\"M18 6H8a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2Zm0 22H8a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V30a2 2 0 0 0-2-2ZM40 6H30a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2Zm0 22H30a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V30a2 2 0 0 0-2-2Z\"/>",
+    message: "<g stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path class=\"ip-fill\" d=\"M44 24c0 11.046-8.954 20-20 20H4V24C4 12.954 12.954 4 24 4s20 8.954 20 20\"/><path d=\"M14 18h18m-18 8h18m-18 8h10\"/></g>",
+    cloud: "<g stroke=\"currentColor\" stroke-linejoin=\"round\"><path stroke-linecap=\"round\" d=\"M9.455 30.994A13.95 13.95 0 0 1 4 19.885C4 12.217 10.105 6 17.636 6c6.297 0 11.598 4.346 13.166 10.253a8.9 8.9 0 0 1 4.107-.996c5.02 0 9.091 4.144 9.091 9.257c0 3.795-2.244 7.058-5.455 8.486\"/><path class=\"ip-fill\" d=\"M26 42a6 6 0 1 0 0-12a6 6 0 0 0 0 12Z\"/><path stroke-linecap=\"round\" d=\"M22.243 15.757a6 6 0 0 0-8.485 8.485\"/></g>",
+    bulb: "<g stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path class=\"ip-fill\" d=\"M40 20c0 6.808-4.252 12.622-10.244 14.934H18.244C12.252 32.622 8 26.808 8 20c0-8.837 7.163-16 16-16s16 7.163 16 16\"/><path d=\"m29.756 34.934l-.68 8.15a1 1 0 0 1-.996.916h-8.16a1 1 0 0 1-.996-.917l-.68-8.15M18 17v6l6-3l6 3v-6\"/></g>",
+    snow: "<path stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"M24 4v40M6.725 14l34.64 20M6.72 33.977l34.56-19.954M12 10l3 9l-9 2m0 6l9 2l-3 9m24-28l-3 9l9 2m0 6l-9 2l3 9M18 7l6 6l6-6M18 41l6-6l6 6\"/>",
+    meter: "<g stroke=\"currentColor\" stroke-linejoin=\"round\"><path class=\"ip-fill\" d=\"M30.297 18.779s-3.23 9.102-4.764 10.691a4 4 0 0 1-5.754-5.557c1.534-1.59 10.518-5.134 10.518-5.134Z\"/><path stroke-linecap=\"round\" d=\"M38.85 38.85A20.94 20.94 0 0 0 45 24c0-11.598-9.402-21-21-21S3 12.402 3 24c0 5.799 2.35 11.049 6.15 14.85M24 4v4m14.845 3.142l-3.108 2.517m6.785 13.574l-3.897-.9m-33.148.9l3.898-.9m-.22-15.191l3.108 2.517\"/></g>",
+    pin: "<path class=\"shade\" fill-rule=\"evenodd\" d=\"M24 35s13-8.496 13-18.318C37 9.678 31.18 4 24 4S11 9.678 11 16.682C11 26.504 24 35 24 35Z M24 22a5 5 0 1 0 0-10a5 5 0 0 0 0 10Z\"/><g stroke=\"currentColor\" stroke-linejoin=\"round\"><path stroke-linecap=\"round\" d=\"M9.858 32.757C6.238 33.843 4 35.343 4 37c0 3.314 8.954 6 20 6s20-2.686 20-6c0-1.657-2.239-3.157-5.858-4.243\"/><path d=\"M24 35s13-8.496 13-18.318C37 9.678 31.18 4 24 4S11 9.678 11 16.682C11 26.504 24 35 24 35Z\"/><path d=\"M24 22a5 5 0 1 0 0-10a5 5 0 0 0 0 10Z\"/></g>",
+    warn: "<g stroke=\"currentColor\"><path class=\"ip-fill\" fill-rule=\"evenodd\" stroke-linejoin=\"round\" d=\"M24 5L2 43h44z\" clip-rule=\"evenodd\"/><path stroke-linecap=\"round\" d=\"M24 35v1m0-17l.008 10\"/></g>",
+    trash: "<g stroke=\"currentColor\" stroke-linejoin=\"round\"><path class=\"ip-fill\" d=\"M9 10v34h30V10z\"/><path stroke-linecap=\"round\" d=\"M20 20v13m8-13v13M4 10h40\"/><path class=\"ip-fill\" d=\"m16 10l3.289-6h9.488L32 10z\"/></g>",
+    search: "<g stroke=\"currentColor\" stroke-linejoin=\"round\"><path class=\"ip-fill\" d=\"M21 38c9.389 0 17-7.611 17-17S30.389 4 21 4S4 11.611 4 21s7.611 17 17 17Z\"/><path stroke-linecap=\"round\" d=\"M26.657 14.343A7.98 7.98 0 0 0 21 12a7.98 7.98 0 0 0-5.657 2.343m17.879 18.879l8.485 8.485\"/></g>",
+    scan: "<path stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"M6 15V6h9m0 36H6v-9m36 0v9h-9m0-36h9v9m-32 9h28\"/>",
+    tune: "<path class=\"shade\" fill-rule=\"evenodd\" d=\"M24 44c5.96 0 2.336-8.864 6-13c3.126-3.53 14-1.914 14-7c0-11.046-8.954-20-20-20S4 12.954 4 24s8.954 20 20 20Z M28 17a3 3 0 1 0 0-6a3 3 0 0 0 0 6Zm-12 4a3 3 0 1 0 0-6a3 3 0 0 0 0 6Zm1 13a3 3 0 1 0 0-6a3 3 0 0 0 0 6Z\"/><g stroke=\"currentColor\" stroke-linejoin=\"round\"><path d=\"M24 44c5.96 0 2.336-8.864 6-13c3.126-3.53 14-1.914 14-7c0-11.046-8.954-20-20-20S4 12.954 4 24s8.954 20 20 20Z\"/><path d=\"M28 17a3 3 0 1 0 0-6a3 3 0 0 0 0 6Zm-12 4a3 3 0 1 0 0-6a3 3 0 0 0 0 6Zm1 13a3 3 0 1 0 0-6a3 3 0 0 0 0 6Z\"/></g>",
+    settings: "<path class=\"shade\" fill-rule=\"evenodd\" d=\"M18.284 43.171a20 20 0 0 1-8.696-5.304a6 6 0 0 0-5.182-9.838A20 20 0 0 1 4 24c0-2.09.32-4.106.916-6H5a6 6 0 0 0 5.385-8.65a20 20 0 0 1 8.267-4.627A6 6 0 0 0 24 8a6 6 0 0 0 5.348-3.277a20 20 0 0 1 8.267 4.627A6 6 0 0 0 43.084 18A20 20 0 0 1 44 24c0 1.38-.14 2.728-.406 4.03a6 6 0 0 0-5.182 9.838a20 20 0 0 1-8.696 5.303a6.003 6.003 0 0 0-11.432 0Z M24 31a7 7 0 1 0 0-14a7 7 0 0 0 0 14Z\"/><g stroke=\"currentColor\" stroke-linejoin=\"round\"><path d=\"M18.284 43.171a20 20 0 0 1-8.696-5.304a6 6 0 0 0-5.182-9.838A20 20 0 0 1 4 24c0-2.09.32-4.106.916-6H5a6 6 0 0 0 5.385-8.65a20 20 0 0 1 8.267-4.627A6 6 0 0 0 24 8a6 6 0 0 0 5.348-3.277a20 20 0 0 1 8.267 4.627A6 6 0 0 0 43.084 18A20 20 0 0 1 44 24c0 1.38-.14 2.728-.406 4.03a6 6 0 0 0-5.182 9.838a20 20 0 0 1-8.696 5.303a6.003 6.003 0 0 0-11.432 0Z\"/><path d=\"M24 31a7 7 0 1 0 0-14a7 7 0 0 0 0 14Z\"/></g>",
+    plus: "<path stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"m24.06 10l-.036 28M10 24h28\"/>",
+    refresh: "<path stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"M42 8v16M6 24v16m36-16c0-9.941-8.059-18-18-18a17.95 17.95 0 0 0-12.952 5.5M6 24c0 9.941 8.059 18 18 18a17.94 17.94 0 0 0 12.5-5.048\"/>",
+    eye: "<g stroke=\"currentColor\" stroke-linejoin=\"round\"><path d=\"M24 36c11.046 0 20-12 20-12s-8.954-12-20-12S4 24 4 24s8.954 12 20 12Z\"/><path class=\"ip-fill\" d=\"M24 29a5 5 0 1 0 0-10a5 5 0 0 0 0 10Z\"/></g>",
+    hidden: "<path stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"M9.858 18C6.238 21 4 24 4 24s8.954 12 20 12c1.37 0 2.708-.185 4-.508M20.032 12.5c1.282-.318 2.61-.5 3.968-.5c11.046 0 20 12 20 12s-2.239 3-5.858 6m-17.828-9.379a5 5 0 0 0 7.186 6.95M42 42L6 6\"/>",
+    focus: "<g stroke=\"currentColor\" stroke-linejoin=\"round\"><path class=\"ip-fill\" d=\"M24 44c9.389 0 17-7.611 17-17s-7.611-17-17-17S7 17.611 7 27s7.611 17 17 17Z\"/><path stroke-linecap=\"round\" d=\"M31 4H17m21 6l-3 3m-11 5v9\"/></g>",
+    flag: "<g stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M8 44h8m-4 0V4\"/><path class=\"ip-fill\" d=\"M40 6H12v16h28l-4-8z\"/></g>",
+    calc: "<g stroke=\"currentColor\" stroke-linejoin=\"round\"><path class=\"ip-fill\" d=\"M40 4H8a2 2 0 0 0-2 2v36a2 2 0 0 0 2 2h32a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2Z\"/><path d=\"M35 10H13v9h22z\"/><path stroke-linecap=\"round\" d=\"m12 28l7 7m0-7l-7 7m16 0h8m-8-6h8\"/></g>",
+    spark: "<path stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"m20.1 8.1l4.243 4.243M30 4v6zm9.9 4.1l-4.243 4.243zM44 18h-6zm-4.1 9.9l-4.243-4.243zM30 32v-6zm-9.9-4.1l4.243-4.243zM16 18h6zm13.586.414L5.544 42.456\"/>",
+    utensils: "<g stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M14 4v40M8 5v10c0 5 6 5 6 5s6 0 6-5V5m14 15v24\"/><path class=\"ip-fill\" d=\"M40 12c0 4.418-2.686 8-6 8s-6-3.582-6-8s2.686-8 6-8s6 3.582 6 8\"/></g>",
+    sun: "<g><path class=\"ip-fill\" stroke=\"currentColor\" stroke-linejoin=\"round\" d=\"M24 37c7.18 0 13-5.82 13-13s-5.82-13-13-13s-13 5.82-13 13s5.82 13 13 13Z\"/><path fill=\"currentColor\" d=\"M24 6a2.5 2.5 0 1 0 0-5a2.5 2.5 0 0 0 0 5m14.5 6a2.5 2.5 0 1 0 0-5a2.5 2.5 0 0 0 0 5m6 14.5a2.5 2.5 0 1 0 0-5a2.5 2.5 0 0 0 0 5m-6 14.5a2.5 2.5 0 1 0 0-5a2.5 2.5 0 0 0 0 5M24 47a2.5 2.5 0 1 0 0-5a2.5 2.5 0 0 0 0 5M9.5 41a2.5 2.5 0 1 0 0-5a2.5 2.5 0 0 0 0 5m-6-14.5a2.5 2.5 0 1 0 0-5a2.5 2.5 0 0 0 0 5m6-14.5a2.5 2.5 0 1 0 0-5a2.5 2.5 0 0 0 0 5\"/></g>",
+    moon: "<path class=\"ip-fill\" stroke=\"currentColor\" stroke-linejoin=\"round\" d=\"M28.053 4.41c-5.47 1.427-9.507 6.4-9.507 12.317c0 7.03 5.698 12.728 12.727 12.728c5.916 0 10.89-4.038 12.316-9.508A20 20 0 0 1 44 24c0 11.046-8.954 20-20 20S4 35.046 4 24S12.954 4 24 4c1.389 0 2.744.141 4.053.41Z\"/>",
+    play: "<path class=\"ip-fill\" stroke=\"currentColor\" stroke-linejoin=\"round\" d=\"M15 24V11.876l10.5 6.062L36 24l-10.5 6.062L15 36.124z\"/>",
+    pause: "<path stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"M16 12v24m16-24v24\"/>",
+    star: "<path class=\"ip-fill\" stroke=\"currentColor\" stroke-linejoin=\"round\" d=\"m23.999 5l-6.113 12.478L4 19.49l10.059 9.834L11.654 43L24 36.42L36.345 43L33.96 29.325L44 19.491l-13.809-2.013z\"/>",
+    rain: "<path stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"M9.455 30.994A13.95 13.95 0 0 1 4 19.885C4 12.217 10.105 6 17.636 6c6.297 0 11.598 4.346 13.166 10.253a8.9 8.9 0 0 1 4.107-.996c5.02 0 9.091 4.144 9.091 9.257c0 3.795-2.244 7.058-5.455 8.486M16 28v10m8-6v10m8-14v10\"/>",
+    slides: "<g stroke=\"currentColor\" stroke-linejoin=\"round\"><path class=\"ip-fill\" d=\"M41 5.5H7v28h34z\"/><path stroke-linecap=\"round\" d=\"m16 41.5l8-8l8 8M13.924 24.663l5.642-5.508l4.442 4.345l9.959-9.98M4 5.5h40\"/></g>",
+    wifi: "<g><path stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"M4 18.965a29 29 0 0 1 1.817-1.586C17.037 8.374 33.382 8.903 44 18.965\"/><path stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"M38 25.799c-7.732-7.732-20.268-7.732-28 0m22 6.515c-4.418-4.419-11.582-4.419-16 0\"/><path fill=\"currentColor\" fill-rule=\"evenodd\" d=\"M24 40a2.5 2.5 0 1 0 0-5a2.5 2.5 0 0 0 0 5\" clip-rule=\"evenodd\"/></g>",
+    image: "<g stroke=\"currentColor\" stroke-linejoin=\"round\"><path stroke-linecap=\"round\" d=\"M5 10a2 2 0 0 1 2-2h34a2 2 0 0 1 2 2v28a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2z\" clip-rule=\"evenodd\"/><path stroke-linecap=\"round\" d=\"M14.5 18a1.5 1.5 0 1 0 0-3a1.5 1.5 0 0 0 0 3\" clip-rule=\"evenodd\"/><path class=\"ip-fill\" d=\"m15 24l5 4l6-7l17 13v4a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-4z\"/></g>",
+    expand: "<path stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"M33 6h9v9m0 18v9h-9m-18 0H6v-9m0-18V6h9\"/>",
+    users: "<g stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path class=\"ip-fill\" d=\"M19 20a7 7 0 1 0 0-14a7 7 0 0 0 0 14\"/><path d=\"M32.608 7A7 7 0 0 1 36 13a7 7 0 0 1-3.392 6\"/><path class=\"ip-fill\" d=\"M4 40.8V42h30v-1.2c0-4.48 0-6.72-.872-8.432a8 8 0 0 0-3.496-3.496C27.92 28 25.68 28 21.2 28h-4.4c-4.48 0-6.72 0-8.432.872a8 8 0 0 0-3.496 3.496C4 34.08 4 36.32 4 40.8\"/><path d=\"M44 42v-1.2c0-4.48 0-6.72-.872-8.432a8 8 0 0 0-3.496-3.496\"/></g>",
+    help: "<g><path class=\"ip-fill\" stroke=\"currentColor\" stroke-linejoin=\"round\" d=\"M24 44a19.94 19.94 0 0 0 14.142-5.858A19.94 19.94 0 0 0 44 24a19.94 19.94 0 0 0-5.858-14.142A19.94 19.94 0 0 0 24 4A19.94 19.94 0 0 0 9.858 9.858A19.94 19.94 0 0 0 4 24a19.94 19.94 0 0 0 5.858 14.142A19.94 19.94 0 0 0 24 44Z\"/><path stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"M24 28.625v-4a6 6 0 1 0-6-6\"/><path fill=\"currentColor\" fill-rule=\"evenodd\" d=\"M24 37.625a2.5 2.5 0 1 0 0-5a2.5 2.5 0 0 0 0 5\" clip-rule=\"evenodd\"/></g>",
+    nfc: "<g stroke=\"currentColor\" stroke-linejoin=\"round\"><path class=\"ip-fill\" d=\"M24 28.63a4.54 4.54 0 0 0 4.546-4.532A4.54 4.54 0 0 0 24 19.567a4.54 4.54 0 0 0-4.545 4.53A4.54 4.54 0 0 0 24 28.63Z\"/><path stroke-linecap=\"round\" d=\"M16 15c-5.333 4.97-5.333 13.03 0 18m16 0c5.333-4.97 5.333-13.03 0-18M9.858 10c-7.81 7.786-7.81 20.41 0 28.196m28.284 0c7.81-7.786 7.81-20.41 0-28.196\"/></g>",
+    close: "<path stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\"m8 8l32 32M8 40L40 8\"/>"
   };
-  const icons = Object.fromEntries(Object.entries(d).map(([key,[line,shade]]) => [key,
-    '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' +
-    (shade ? '<path class="shade" stroke="none" fill="currentColor" fill-opacity=".19" d="'+shade+'"/>' : '') +
-    '<path d="'+line+'"/></svg>']));
+  const icons = Object.fromEntries(Object.entries(d).map(([key, body]) => [key,
+    '<svg aria-hidden="true" viewBox="0 0 48 48" fill="none" stroke-width="3.6">' + body + '</svg>']));
   icons.check = '<svg class="ok-check" viewBox="0 0 52 52" fill="none" stroke="#fff" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 27l8.5 8.5L38 17"/></svg>';
   return icons;
 })();

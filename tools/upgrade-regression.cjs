@@ -28,14 +28,11 @@ const errors = [];
       await p.screenshot({ path: path.join(out, name + '.png') });
     };
 
-    // 1. Home Hero Live Pill, Daily Quote, Bento Grid, Focus Card
+    // 1. Home Hero Live Pill, Bento Grid, Focus Card (no AI quote)
     await p.goto(url);
     assert.match(await p.innerText('#heroLivePill'), /进行中.*马克思主义基本原理/);
-    const q1 = await p.innerText('#heroQuote');
-    await p.click('#heroQuoteNext');
-    await p.waitForTimeout(220);
-    const q2 = await p.innerText('#heroQuote');
-    assert.notEqual(q1, q2);
+    assert.equal(await p.locator('#heroQuote').count(), 0);
+    assert.equal(await p.locator('#heroQuoteNext').count(), 0);
     assert(await p.locator('.bento-item').count() >= 8);
     await shot('v35-home-mobile');
 

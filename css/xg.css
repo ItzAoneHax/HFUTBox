@@ -234,7 +234,7 @@
   margin-top: 6px; overflow: visible;
 }
 .xg-radar-fill {
-  height: 100%; border-radius: 99px; background: linear-gradient(90deg, var(--start), var(--end));
+  height: 100%; border-radius: 99px; background: var(--solid);
 }
 .xg-radar-avg {
   position: absolute; top: -3px; bottom: -3px; width: 2px; border-radius: 2px;

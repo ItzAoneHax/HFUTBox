@@ -369,12 +369,12 @@ window.CampusTools = (() => {
   }
 
   /* ---------- 倒数日（融合缓存考试 + 自定义重要节点） ---------- */
-  const CD_COLORS = ['#225bcc', '#08735f', '#cb621b', '#6944c4', '#b03465', '#02678d'];
+  const CD_COLORS = ['#2F6FED', '#12947F', '#E0701E', '#4F63B5', '#D6456B', '#1888BA'];
   const CD_PRESETS = [
-    { title: '四六级考试', offset: 45, color: '#225bcc' },
-    { title: '期末复习', offset: 30, color: '#cb621b' },
-    { title: '寒暑假', offset: 60, color: '#08735f' },
-    { title: '论文答辩', offset: 21, color: '#6944c4' }
+    { title: '四六级考试', offset: 45, color: '#2F6FED' },
+    { title: '期末复习', offset: 30, color: '#E0701E' },
+    { title: '寒暑假', offset: 60, color: '#12947F' },
+    { title: '论文答辩', offset: 21, color: '#4F63B5' }
   ];
 
   function readCountdowns() {
@@ -702,12 +702,12 @@ window.CampusTools = (() => {
           <div class="oracle-scene">
             <button class="oracle-card${flipped ? ' flipped' : ''}" id="orFlip" aria-label="翻开答案之书">
               <span class="oc-face oc-front">
-                <span class="oc-emblem">${I.spark}</span>
+                <span class="oc-emblem">${I.book}</span>
                 <strong>答案之书</strong>
                 <small>轻触翻开</small>
               </span>
               <span class="oc-face oc-back">
-                <span class="oc-emblem small">${I.spark}</span>
+                <span class="oc-emblem small">${I.book}</span>
                 <b id="orAnswer">${esc(answer)}</b>
                 <small>轻触合上</small>
               </span>

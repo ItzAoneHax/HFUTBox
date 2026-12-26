@@ -131,8 +131,8 @@ window.Appearance = (() => {
       Object.fromEntries(Object.values(themes).map(t => [t.key, t.name])),
       { custom: '自定义' }
     ),
-    scene: { campus: '钟楼', lake: '湖畔', cinema: '光影', plain: '纯色' },
-    atmosphere: { soft: '柔和', immersive: '沉浸', pure: '纯净' },
+    scene: { campus: '钟楼', lake: '湖畔', plain: '纯色' },
+    atmosphere: { soft: '柔和', pure: '纯净' },
     iconStyle: { color: '彩绘', mono: '同色', line: '线框' },
     typeface: { modern: '现代', system: '系统' },
     textSize: { normal: '标准', large: '大', larger: '特大' },
@@ -186,8 +186,7 @@ window.Appearance = (() => {
     };
     Object.assign(root.dataset, prefs, { theme: dark ? 'dark' : 'light' });
     for (const [k, v] of Object.entries(vars)) root.style.setProperty(k, v);
-    const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.content = bg;
+    document.querySelectorAll('meta[name="theme-color"]').forEach(meta => { meta.content = bg; });
     return dark;
   }
 
@@ -219,10 +218,10 @@ window.Appearance = (() => {
       <div class="pi-head">
         <div class="pi-meta">
           <div class="pi-title"><b>${esc(t.name)}</b><span>${esc(t.en)}</span></div>
-          <small>${esc(t.film)} · ${esc(t.desc)}</small>
+          <small>${esc(t.desc)}</small>
         </div>
-        <button type="button" class="pi-shuffle" id="shuffleTheme" title="随机切换一套电影光影配色">
-          ${I.spark || ''}<span>换一套</span>
+        <button type="button" class="pi-shuffle" id="shuffleTheme" title="随机切换一套色板">
+          ${I.refresh || ''}<span>换一套</span>
         </button>
       </div>
       <div class="pi-chips" role="group" aria-label="当前主题四色色号">
@@ -277,7 +276,7 @@ window.Appearance = (() => {
             <div class="campus-banner">
               <div class="banner-date">${today.getMonth() + 1} 月 ${today.getDate()} 日　周${'日一二三四五六'[today.getDay()]}</div>
               <h2>合肥工业大学</h2>
-              <div class="look-banner-tag" id="lookBannerTag">${esc(cur.name)} · ${esc(cur.film)}</div>
+              <div class="look-banner-tag" id="lookBannerTag">${esc(cur.name)}</div>
             </div>
             ${serviceGrid(Campus.groups[0].items)}
             <div class="look-mini-row">
@@ -296,10 +295,10 @@ window.Appearance = (() => {
             ${seg('theme', '模式')}
             <div class="palette-block">
               <div class="palette-subhead">
-                <span>电影光影</span>
-                <small>35mm · 10 组四色渐变</small>
+                <span>精选色板</span>
+                <small>10 组四色主题</small>
               </div>
-              <div class="film-grid" role="group" aria-label="电影光影主题色">
+              <div class="film-grid" role="group" aria-label="精选四色主题">
                 ${filmCards}
               </div>
             </div>
@@ -380,7 +379,7 @@ window.Appearance = (() => {
       const next = activeTheme();
       const key = get().accent;
       accentBtns.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.accentKey === key)));
-      if (bannerTag) bannerTag.textContent = `${next.name} · ${next.film}`;
+      if (bannerTag) bannerTag.textContent = next.name;
       if (inspector) {
         inspector.innerHTML = inspectorHtml(next);
         wireInspector();

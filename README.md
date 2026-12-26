@@ -16,7 +16,7 @@
 
 面向合肥工业大学（合肥校区 / 宣城校区）学生的综合校园服务工具，基于原生 HTML、CSS 与 JavaScript 构建，支持浏览器桌面/移动端运行以及打包为独立 Android 客户端（WebView + 原生能力桥接）。
 
-当前版本：`v3.9.1`（`versionCode: 74`）  
+当前版本：`v3.10.0`（`versionCode: 75`）  
 开源仓库：[ItzAoneHax/HFUTBox](https://github.com/ItzAoneHax/HFUTBox)
 
 ## 界面预览
@@ -53,7 +53,7 @@
 
 ### 校园工具与外观定制
 - **实用工具**：番茄专注（与首页实时状态联动、每周统计）、倒数日、绩点模拟器（支持从成绩单导入及 4.3 / 4.0 换算）、灵感签（答案之书与食堂转盘）。
-- **外观系统**：内置 10 套 35mm 电影光影四色主题（40 个标定色号、点击复制与一键随机换色）、6 套经典校园主题与自适应 WCAG 对比度的自定义双色；支持浅色/深色/跟随系统、专属暗夜画布、钟楼/湖畔/光影/纯色封面、柔和/沉浸/纯净氛围质感、图标风格、字体（内置 Noto Sans SC 子集）、字号、间距与动效开关。
+- **外观系统**：内置 10 套 35mm 电影光影四色主题（40 个标定色号、点击复制与一键随机换色）、6 套经典校园主题与自适应 WCAG 对比度的自定义双色；支持浅色/深色/跟随系统、专属暗夜画布、钟楼/湖畔/纯色封面、柔和/纯净氛围质感、IconPark 图标风格（彩绘/同色/线框）、字体（内置 Noto Sans SC 子集）、字号、间距与动效开关。
 
 ### Android 原生增强
 - **桌面小组件**：2×2 至 4×5 可拉伸的「今日课表」小组件，随应用内课表/考试/日程自动刷新，支持跨天翻面与系统深色模式，点按直达课程表页。
@@ -111,9 +111,9 @@ adb install -r android/HFUTBox-debug.apk
 版本号唯一来源为 `js/app.js` 顶部的 `APP_VERSION` 与 `APP_VERSION_CODE`，打包脚本会自动回写至 `android/AndroidManifest.xml`。
 
 ### 发布新版本（触发自动更新）
-1. 递增 `js/app.js` 中的 `APP_VERSION`（如 `3.9.1`）与 `APP_VERSION_CODE`。
+1. 递增 `js/app.js` 中的 `APP_VERSION`（如 `3.10.0`）与 `APP_VERSION_CODE`。
 2. 执行 `python android/build_apk.py` 生成新 APK。
-3. 在 GitHub Releases 创建对应标签 `v3.9.1` 并上传 APK 附件，已安装的客户端即可检测到新版本并完成应用内更新。
+3. 在 GitHub Releases 创建对应标签 `v3.10.0` 并上传 APK 附件，已安装的客户端即可检测到新版本并完成应用内更新。
 
 ## 回归测试
 
@@ -151,7 +151,7 @@ js/
   campus.js                 服务目录、搜索与快捷入口定义
   appearance.js             外观主题管理与即时预览
   chart.js                  Canvas 折线图组件
-  icons.js                  内置矢量图标库
+  icons.js                  内置 IconPark 矢量图标库
   tools.js                  番茄专注、倒数日、绩点模拟与灵感签
   ykt.js / ykt-ui.js        雨课堂协议层与交互界面
   updater.js                GitHub Releases 自动更新模块
@@ -192,5 +192,6 @@ docs/                       界面预览截图与课表日历叠加设计文档
 ## 外观资源与致谢
 
 - 雨课堂功能模块参考并迁移自开源项目 [工小湖 (StalinDev54/gongxiaohu)](https://github.com/StalinDev54/gongxiaohu)（MIT License）。
+- 界面图标采用字节跳动开源图标库 [IconPark](https://github.com/bytedance/IconPark)（Apache-2.0 License），离线精简内联并适配彩绘 / 同色 / 线框三种外观模式。
 - 界面字体采用 [Noto Sans SC](https://github.com/google/fonts/tree/main/ofl/notosanssc) 可变字体子集（[SIL OFL 1.1](css/OFL.txt)）。可使用 `python tools/subset_ui_font.py "NotoSansSC[wght].ttf"` 按源码用字重新生成。
 - 应用图标源文件位于 `android/launcher.svg`，运行 `node tools/launcher.cjs` 可重新生成网页与 Android 桌面图标资源。

@@ -16,20 +16,18 @@
 .ykt-dot {
   width: 7px; height: 7px; border-radius: 50%; flex: none; background: currentColor;
 }
-.ykt-dot.pulse { animation: yktPulse 1.6s ease-in-out infinite; }
-@keyframes yktPulse { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
 
 /* ---------- 账号卡与总控页 ---------- */
 .ykt-acc-btn {
   width: 100%; text-align: left; display: flex; align-items: center; gap: 13px;
-  padding: 16px; background: linear-gradient(110deg, var(--soft), transparent);
+  padding: 16px; background: transparent;
   transition: opacity .15s var(--ease-out);
 }
 .ykt-acc-btn:active { transform: none; opacity: .84; }
 .ykt-acc-avatar {
-  width: 48px; height: 48px; border-radius: 16px; flex: none; overflow: hidden;
+  width: 48px; height: 48px; border-radius: 15px; flex: none; overflow: hidden;
   display: grid; place-items: center; color: #fff;
-  background: linear-gradient(140deg, var(--end), var(--start));
+  background: var(--solid);
 }
 .ykt-acc-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .ykt-acc-avatar svg { width: 25px; height: 25px; }
@@ -420,7 +418,6 @@ html[data-density=compact] .ykt-stage-card { padding: 10px; margin-bottom: 10px;
 html[data-density=compact] .ykt-tl-card { padding: 10px 12px; margin-bottom: 8px; }
 html[data-density=compact] .ykt-acc-btn { padding: 12px 14px; }
 html[data-density=compact] .ykt-qcell { padding: 9px 12px; }
-html[data-motion=reduce] .ykt-dot.pulse,
 html[data-motion=reduce] .ykt-shimmer { animation: none !important; }
 #page-yktclass .seg-item, #yktAuthSeg .seg-item { overflow: hidden; text-overflow: ellipsis; }
 

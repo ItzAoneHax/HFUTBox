@@ -47,8 +47,8 @@ const errors = [];
     assert.equal(stops.filter(v=>/^#[0-9A-Fa-f]{6}$/.test(v)).length, 4);
   }
   await paint('tokyo');
-  await set('scene','cinema');
-  await set('atmosphere','immersive');
+  await set('scene','lake');
+  await set('atmosphere','soft');
   await p.evaluate(()=>document.querySelector('#pages').scrollTo(0,0));
   await shot('film-tokyo-dark');
   await p.click('[data-tab=home]');
