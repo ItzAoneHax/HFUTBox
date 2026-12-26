@@ -1358,7 +1358,10 @@ window.OnboardingUI = (() => {
     const I = ctx.I;
     const summary = accountSummary(ctx);
     const prefs = window.Appearance?.get ? Appearance.get() : { theme: 'auto', accent: 'sky' };
-    const palettes = window.Appearance?.palettes || {};
+    const themes = window.Appearance?.themes || {};
+    const filmKeys = window.Appearance?.filmKeys || [];
+    const classicKeys = window.Appearance?.classicKeys || Object.keys(window.Appearance?.palettes || {});
+    const gradCss = window.Appearance?.filmGradientCss || (s => `linear-gradient(120deg,${s[2]},${s[1]})`);
     const themeChoices = window.Appearance?.choices?.theme || { auto: '跟随系统', light: '浅色', dark: '深色' };
     const hasNativeNotify = !!(window.HXNative && HXNative.hasNotificationPermission);
     const needNotify = hasNativeNotify && !HXNative.hasNotificationPermission();
@@ -1391,13 +1394,32 @@ window.OnboardingUI = (() => {
             ).join('')}
           </div>
         </div>
+        ${filmKeys.length ? `
+          <div class="palette-block ob-film-block">
+            <div class="palette-subhead">
+              <span>电影光影</span>
+              <small>35mm 四色渐变</small>
+            </div>
+            <div class="ob-film-grid" role="group" aria-label="电影光影主题色">
+              ${filmKeys.map(k => {
+                const t = themes[k];
+                return `<button type="button" class="ob-film-pill" data-ob-accent="${k}" aria-pressed="${k === prefs.accent}" title="${esc(t.name)} · ${esc(t.en)}" aria-label="${esc(t.name)}">
+                  <span class="ob-film-bar" style="background:${gradCss(t.stops)}"></span>
+                  <span class="ob-film-name">${esc(t.name)}</span>
+                </button>`;
+              }).join('')}
+            </div>
+          </div>` : ''}
         <div class="style-line palette-line">
-          <span>主题色</span>
-          <div class="swatches" role="group" aria-label="主题色">
-            ${Object.entries(palettes).map(([k, [name, solid, night, start, end]]) => `
-              <button type="button" data-ob-accent="${k}" aria-pressed="${k === prefs.accent}" title="${esc(name)}" aria-label="${esc(name)}" style="--swatch:${solid};--night:${night};--first:${start};--last:${end}">
+          <span>经典色</span>
+          <div class="swatches" role="group" aria-label="经典校园主题色">
+            ${classicKeys.map(k => {
+              const t = themes[k];
+              if (!t) return '';
+              return `<button type="button" data-ob-accent="${k}" aria-pressed="${k === prefs.accent}" title="${esc(t.name)}" aria-label="${esc(t.name)}" style="--swatch:${t.solid};--night:${t.night};--first:${t.start};--last:${t.end}">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12l4 4 8-8" stroke="white" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.6"/></svg>
-              </button>`).join('')}
+              </button>`;
+            }).join('')}
           </div>
         </div>
       </section>

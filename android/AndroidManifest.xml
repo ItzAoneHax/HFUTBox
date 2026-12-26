@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.hfutbox.app"
-    android:versionCode="72"
-    android:versionName="3.8.0">
+    android:versionCode="73"
+    android:versionName="3.9.0">
     <!-- 版本号唯一出处：js/app.js 顶部的 APP_VERSION / APP_VERSION_CODE，
          打包时由 build_apk.py 读取后经命令行参数覆盖此处的值 -->
 
@@ -15,6 +15,10 @@
   <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
   <!-- 系统通知：低电费预警与洗衣完成提醒（Android 13+ 运行时授权） -->
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+  <!-- NFC 贴卡诊断（非必需硬件，避免无 NFC 机型无法安装） -->
+  <uses-permission android:name="android.permission.NFC"/>
+  <uses-feature android:name="android.hardware.nfc" android:required="false"/>
+  <uses-feature android:name="android.hardware.nfc.hce" android:required="false"/>
 
   <application
       android:label="@string/app_name"
@@ -75,6 +79,21 @@
         android:name=".TimetableViewsService"
         android:exported="true"
         android:permission="android.permission.BIND_REMOTEVIEWS"/>
+
+    <!-- HCE 食堂 POS 嗅探探针：默认禁用，仅在 NFC 诊断页开启嗅探时临时启用；
+         注册 SYNJONES 与 PBOC 目录 AID，按真卡档案应答并抓取 POS 原始 APDU -->
+    <service
+        android:name=".HceApduService"
+        android:exported="true"
+        android:enabled="false"
+        android:permission="android.permission.BIND_NFC_SERVICE">
+      <intent-filter>
+        <action android:name="android.nfc.cardemulation.action.HOST_APDU_SERVICE"/>
+      </intent-filter>
+      <meta-data
+          android:name="android.nfc.cardemulation.host_apdu_service"
+          android:resource="@xml/apdu_service"/>
+    </service>
 
     <!-- 自动更新 APK 私有文件共享（无 AndroidX 依赖，仅暴露 cacheDir/updates/*.apk） -->
     <provider

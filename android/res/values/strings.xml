@@ -15,4 +15,8 @@
   <string name="sc_recharge_long">空调与照明电费充值</string>
   <string name="sc_ykt_short">雨课堂</string>
   <string name="sc_ykt_long">进入雨课堂</string>
+
+  <!-- HCE 食堂 POS 嗅探探针 -->
+  <string name="hce_service_desc">工大盒子 HCE 食堂 POS 嗅探（仅记录 APDU，不参与扣款）</string>
+  <string name="hce_aid_group">校内校园卡 SYNJONES 与电子钱包目录</string>
 </resources>

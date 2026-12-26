@@ -26,6 +26,8 @@ public class MainActivity extends Activity {
   private android.widget.TextView vpnErrText = null;
   private float savedBrightness = android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
   private boolean boostBrightness = false;
+  private boolean nfcActive = false;
+  private String nfcCallback = null;
 
   @Override
   protected void onCreate(Bundle b) {
@@ -48,6 +50,7 @@ public class MainActivity extends Activity {
           | android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
     }
     WebVpn.init(this);
+    HceProbe.stop(this);   // 清理异常退出可能残留的 HCE AID 路由，嗅探只在本页会话内生效
     web = new WebView(this);
     WebSettings s = web.getSettings();
     s.setJavaScriptEnabled(true);
@@ -118,9 +121,30 @@ public class MainActivity extends Activity {
     }
   }
 
+  /** 启动/停止 NFC 读卡诊断模式（仅在 NFC 诊断页激活，切后台自动释放） */
+  boolean startNfcProbe(String jsCallback) {
+    nfcActive = true;
+    nfcCallback = jsCallback;
+    return NfcProbe.start(this, res -> {
+      final String out = res.toString();
+      final String cb = nfcCallback;
+      if (cb != null && web != null) {
+        runOnUiThread(() -> web.evaluateJavascript(cb + out + ")", null));
+      }
+    });
+  }
+
+  void stopNfcProbe() {
+    nfcActive = false;
+    nfcCallback = null;
+    NfcProbe.stop(this);
+  }
+
   @Override
   protected void onPause() {
     super.onPause();
+    if (nfcActive) NfcProbe.stop(this);
+    if (bridge != null) bridge.onHostPause();
     if (boostBrightness) {
       android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
       lp.screenBrightness = savedBrightness;
@@ -131,12 +155,26 @@ public class MainActivity extends Activity {
   @Override
   protected void onResume() {
     super.onResume();
+    if (nfcActive && nfcCallback != null) {
+      startNfcProbe(nfcCallback);
+      if (web != null) {
+        final String st = NfcProbe.status(this).toString();
+        web.evaluateJavascript("window.__nfcStatusCB&&window.__nfcStatusCB(" + st + ")", null);
+      }
+    }
+    if (bridge != null) bridge.onHostResume();
     if (boostBrightness) {
       android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
       lp.screenBrightness = 0.95f;
       getWindow().setAttributes(lp);
     }
     AppUpdater.onHostResume(this);
+  }
+
+  @Override
+  protected void onDestroy() {
+    if (bridge != null) bridge.onHostDestroy();
+    super.onDestroy();
   }
 
   @Override

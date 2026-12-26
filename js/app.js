@@ -6,8 +6,8 @@
   'use strict';
 
   /* 版本号唯一出处：改这里，build_apk.py 会解析后注入 APK 的 versionCode/Name */
-  const APP_VERSION = '3.8.0';
-  const APP_VERSION_CODE = 72;
+  const APP_VERSION = '3.9.0';
+  const APP_VERSION_CODE = 73;
 
   const $ = s => document.querySelector(s);
   const $$ = s => Array.from(document.querySelectorAll(s));
@@ -572,6 +572,7 @@
     countdown: { title: '倒数日', large: '倒数日' },
     gpa: { title: '绩点模拟', large: '绩点模拟' },
     oracle: { title: '灵感签', large: '灵感签' },
+    nfc: { title: 'NFC 诊断', large: 'NFC 诊断' },
     ykt: { title: '雨课堂', large: '雨课堂' },
     yktclass: { title: '课堂', large: '课堂' },
     yktcheckin: { title: '签到记录', large: '签到记录' },
@@ -633,7 +634,7 @@
     exams: 'portal', lib: 'portal', xg: 'portal',
     xgjj: 'xg', xgtz: 'xg', xgxx: 'xg', xgqj: 'xg', xgzs: 'xg',
     xgzc: 'xg', xgjxj: 'xg', xgry: 'xg', xgkns: 'xg', xgqgzx: 'xg', xgdk: 'xg',
-    focus: 'home', countdown: 'home', gpa: 'home', oracle: 'home',
+    focus: 'home', countdown: 'home', gpa: 'home', oracle: 'home', nfc: 'home',
     ykt: 'home', yktclass: 'ykt', yktcheckin: 'ykt', yktrefs: 'ykt', yktstatus: 'ykt',
     onboarding: 'home', obhuixin: 'onboarding', obportal: 'obhuixin',
     obykt: 'obportal', oblife: 'obykt', obdone: 'oblife'
@@ -803,6 +804,11 @@
     }
     if (tab !== 'timetable') ttRolloverStop();   // 离开课表页即停跨天跟随
     if (tab !== 'scan') stopScanSession();   // 离开扫一扫页即停相机与识别循环
+    if (currentTab === 'nfc' && tab !== 'nfc' && window.HXNative) {
+      if (HXNative.nfcStop) try { HXNative.nfcStop(); } catch (e) {}
+      if (HXNative.hceStop) try { HXNative.hceStop(); } catch (e) {}
+      hceActive = false;   // 离开 NFC 页即释放 HCE 组件，避免长期占用 AID 路由
+    }
     if (tab !== 'yktclass' && window.YktUI) YktUI.cleanupClassroom();
     currentTab = tab;
     markActiveTab(tab);
@@ -841,7 +847,7 @@
     const map = {
       home: renderHome, agenda: renderAgenda, overview: renderOverview, trend: renderTrend, records: renderRecords,
       recharge: renderRecharge, settings: renderSettings, me: renderMe,
-      appearance: p => Appearance.render(p,{setupSeg,applyTheme,serviceGrid,confirmAction}),
+      appearance: p => Appearance.render(p,{setupSeg,applyTheme,serviceGrid,confirmAction,toast}),
       washer: p2 => renderFeeService(p2, 'washer'), bath: p2 => renderFeeService(p2, 'bath'),
       bills: renderBills,
       paycode: p2 => renderCodePage(p2, 'paycode'),
@@ -874,6 +880,7 @@
       }),
       gpa: p2 => CampusTools.renderGpaPage(p2, { I, setupSeg, toast }),
       oracle: p2 => CampusTools.renderOraclePage(p2, { I, setupSeg, toast }),
+      nfc: renderNfc,
       ykt: p2 => YktUI.renderHub(p2, yktCtx()),
       yktclass: p2 => YktUI.renderClassroom(p2, yktCtx()),
       yktcheckin: p2 => YktUI.renderCheckin(p2, yktCtx()),
@@ -2693,6 +2700,7 @@
         ${window.OnboardingUI ? row('meGuide','spark','账号配置向导',(() => { const sm = OnboardingUI.accountSummary(obCtx()); return `${sm.doneCount} / ${sm.total} 已配置`; })()) : ''}
       </div>
       <div class="group">
+        ${row('meLook','tune','外观与主题',Appearance.label())}
         ${!quickbar().includes('messages') ? row('meMessages','message','我的消息') : ''}
         ${row('meFeedback','doc','意见反馈')}
         ${row('meAbout','apps','关于工大盒子',(() => { const u = window.AppUpdater?.getCached(APP_VERSION); return u ? '新版本 v' + u.version : 'v' + APP_VERSION; })())}
@@ -2701,6 +2709,7 @@
     const handlers = {
       meAccount:() => UI.openAccountSheet(), meRoom:() => UI.openAccountSheet(true),
       mePortal:() => switchTab('portal'), meYkt:() => switchTab('ykt'), meProfile:() => switchTab('profile'),
+      meLook:() => switchTab('appearance'),
       meMessages:() => switchTab('messages'), meFeedback:() => switchTab('feedback'),
       meWasherPhone:() => UI.openPhoneSheet('washer'), meBathPhone:() => UI.openPhoneSheet('bath'),
       meGuide:() => switchTab('onboarding'),
@@ -5288,6 +5297,419 @@
     });
   }
 
+  /* =========================================================
+   * NFC 贴卡协议诊断（仅 Android 原生只读探针）
+   * + HCE 食堂 POS 嗅探探针（HostApduService：真卡档案应答 + 原始 APDU 抓包）
+   * ========================================================= */
+  let lastNfcScan = null;
+  let hceLog = [];
+  let hceActive = false;
+  let hceDrawTimer = null;
+
+  function hexSpaced(s) {
+    const h = String(s || '').replace(/\s+/g, '').toUpperCase();
+    return h ? h.replace(/(..)/g, '$1 ').trim() : '';
+  }
+
+  function hceStatusInfo() {
+    if (!(window.HXNative && HXNative.hceStatus)) return null;
+    try { return JSON.parse(HXNative.hceStatus() || '{}'); } catch (e) { return null; }
+  }
+
+  function loadHceLog() {
+    hceLog = [];
+    if (!(window.HXNative && HXNative.hceGetLog)) return;
+    try {
+      const arr = JSON.parse(HXNative.hceGetLog() || '[]');
+      if (Array.isArray(arr)) hceLog = arr;
+    } catch (e) { hceLog = []; }
+  }
+
+  /** 根据 POS 发来的 APDU 序列判断联机只读型（分支 A）还是硬件加密认证型（分支 B） */
+  function hceBranchOf(entries) {
+    const cmds = (entries || []).map(e => String(e.cmd || '').replace(/\s+/g, '').toUpperCase());
+    const authNames = {
+      '0088': '00 88 内部认证', '0082': '00 82 外部认证', '0084': '00 84 取随机数',
+      '8050': '80 50 消费初始化', '80A8': '80 A8 应用初始化', '8052': '80 52 消费扣款',
+      '805C': '80 5C 读余额'
+    };
+    const hit = cmds.find(c => Object.prototype.hasOwnProperty.call(authNames, c.slice(0, 4)));
+    if (hit) {
+      const label = authNames[hit.slice(0, 4)];
+      return {
+        branch: 'B',
+        headline: '分支 B：PSAM / 硬件加密认证型 POS',
+        detail: `已捕获「${label}」指令：密文/报文由真卡安全芯片内部密钥实时计算，单机 HCE 无法离线伪造；下一步应改为「宿舍副机贴真卡 + 主力机 HCE 实时中继 APDU」。`
+      };
+    }
+    if (cmds.some(c => /^(00A4|00B0|00B2)/.test(c))) {
+      return {
+        branch: 'A',
+        headline: '暂只捕获到 SELECT / READ 指令',
+        detail: '尚未出现 00 88 / 80 50 等加密指令。若多次贴卡始终只有公开文件读取，则接近分支 A（联机只读卡号型 POS），可直接用真卡公开文件 HCE 单机应答。'
+      };
+    }
+    return null;
+  }
+
+  function formatHceReport() {
+    const lines = ['=== HFUTBox HCE 食堂 POS 嗅探日志 ==='];
+    const info = hceStatusInfo();
+    const profile = info && info.profile;
+    if (profile) {
+      const labels = Array.from(new Set((profile.aids || []).map(a => a.label))).join(' / ');
+      lines.push(`真卡档案: ${profile.updatedAt ? new Date(profile.updatedAt).toLocaleString() : '—'} · AID ${labels || '—'} · SFI ${(profile.sfis || []).join(', ') || '—'}`);
+    }
+    lines.push(`捕获 APDU: ${hceLog.length} 条`);
+    const p2 = n => String(n).padStart(2, '0');
+    hceLog.forEach((e, i) => {
+      const t = new Date(e.ts || Date.now());
+      const ts = `${p2(t.getHours())}:${p2(t.getMinutes())}:${p2(t.getSeconds())}.${String(t.getMilliseconds()).padStart(3, '0')}`;
+      lines.push(`[${i + 1}] ${ts}  ${e.kind || 'APDU'}`);
+      lines.push(`  POS > ${hexSpaced(e.cmd)}`);
+      lines.push(`  HCE < ${hexSpaced(e.resp)}`);
+      if (e.note) lines.push(`  说明: ${e.note}`);
+    });
+    const br = hceBranchOf(hceLog);
+    if (br) lines.push(`\n--- 判定 ---\n${br.headline}\n${br.detail}`);
+    return lines.join('\n');
+  }
+
+  function hceSectionHtml() {
+    const info = hceStatusInfo();
+    if (!info) return '';
+    const profile = info.profile || null;
+    const aidLabels = profile ? Array.from(new Set((profile.aids || []).map(a => a.label))) : [];
+    const profileTxt = info.hasProfile
+      ? `${aidLabels.join(' / ') || '真卡'}${profile && (profile.sfis || []).length ? ` · SFI ${profile.sfis.join(', ')}` : ''}${profile && profile.recordCount ? ` · 记录 ${profile.recordCount}` : ''}`
+      : '未载入';
+    const br = hceBranchOf(hceLog);
+    const shown = hceLog.slice(-40).reverse();
+    const p2 = n => String(n).padStart(2, '0');
+    const timeStr = ts => {
+      const t = new Date(ts || Date.now());
+      return `${p2(t.getHours())}:${p2(t.getMinutes())}:${p2(t.getSeconds())}.${String(t.getMilliseconds()).padStart(3, '0')}`;
+    };
+    return `
+      <div class="section-title">HCE 食堂 POS 嗅探探针</div>
+      <section class="card nfc-hce">
+        <div class="nfc-hce-head">
+          <div>
+            <h3>${hceActive ? '嗅探已开启' : '抓取食堂 POS 的原始 APDU'}</h3>
+            <p>${hceActive
+              ? '现在请把手机背面贴近食堂刷卡机：本机用真卡 FCI 与公开文件应答，并实时记录 POS 发来的每一条 APDU。'
+              : '使用上次贴卡诊断导出的真卡应答档案模拟 SYNJONES / 1PAY；只做协议应答与记录，不发起也不完成扣款。'}</p>
+          </div>
+          <span class="nfc-hce-state ${hceActive ? 'on' : ''}">${hceActive ? 'ON' : 'OFF'}</span>
+        </div>
+        <div class="info-rows">
+          <div class="info-row"><span class="ik">真卡应答档案</span><span class="iv">${info.hasProfile ? escHtml(profileTxt) : '未载入 · 请先在上方贴一次实体卡'}</span></div>
+          <div class="info-row"><span class="ik">HCE 与 NFC</span><span class="iv">${info.supported ? '支持 HCE' : '不支持 HCE'}${info.nfcEnabled === false ? ' · NFC 未开启' : ''}</span></div>
+          <div class="info-row"><span class="ik">已捕获 APDU</span><span class="iv"><b>${hceLog.length}</b> 条</span></div>
+        </div>
+        ${hceLog.length ? `
+          <div class="nfc-hce-log">
+            ${shown.map(e => `<div class="nfc-hce-item">
+              <div class="nfc-hce-item-head"><span class="nfc-hce-kind">${escHtml(e.kind || 'APDU')}</span><span class="nfc-hce-time">${timeStr(e.ts)}</span></div>
+              <div class="nfc-hce-line"><span>POS</span><code>${escHtml(hexSpaced(e.cmd))}</code></div>
+              <div class="nfc-hce-line"><span>HCE</span><code>${escHtml(hexSpaced(e.resp))}</code></div>
+              ${e.note ? `<div class="nfc-hce-note">${escHtml(e.note)}</div>` : ''}
+            </div>`).join('')}
+          </div>
+          ${hceLog.length > 40 ? `<div class="nfc-hce-more">仅展示最近 40 条，完整日志请点“复制 APDU 日志”。</div>` : ''}` : `
+          <div class="nfc-hce-empty">尚未捕获 APDU。开启嗅探后把手机贴近食堂 POS 刷卡机，即可看到 POS 发来的原始指令。</div>`}
+        ${br ? `<div class="nfc-hce-verdict is-${br.branch === 'B' ? 'b' : 'a'}">
+          <b>${escHtml(br.headline)}</b>
+          <p>${escHtml(br.detail)}</p>
+        </div>` : ''}
+        <div class="nfc-hce-actions">
+          <button type="button" class="btn primary" id="hceToggle">${hceActive ? '停止 HCE 嗅探' : '开启 HCE 嗅探'}</button>
+          <button type="button" class="btn ghost" id="hceCopyLog">${I.copy} 复制 APDU 日志</button>
+          <button type="button" class="btn ghost" id="hceClearLog">清空日志</button>
+        </div>
+        ${info.hasProfile ? '' : `<div class="nfc-hce-tip">提示：先在上方完成一次贴卡诊断，原生探针会自动扫描 SYNJONES 全 SFI 并把真卡 FCI / 公开文件存成应答档案。</div>`}
+      </section>`;
+  }
+
+  function formatNfcReport(d) {
+    if (!d) return '';
+    const lines = [
+      '=== HFUTBox NFC 卡片诊断报告 ===',
+      `卡型判定: ${d.kindLabel || d.cardKind || '未知'}`,
+      `UID: ${d.uidHex || '—'} (${d.uidLen || 0}B)`
+    ];
+    if (d.uidDecBe) lines.push(`物理卡号: BE=${d.uidDecBe} / LE=${d.uidDecLe}`);
+    if (d.atqa || d.sakHex) lines.push(`ATQA: ${d.atqa || '—'}  SAK: ${d.sakHex || '—'}`);
+    if (Array.isArray(d.techs)) lines.push(`TechList: ${d.techs.join(', ')}`);
+    if (d.isoDep) {
+      const iso = d.isoDep;
+      lines.push('--- CPU / ISO-DEP ---');
+      if (iso.historical) lines.push(`HistoricalBytes: ${iso.historical}`);
+      if (iso.epBalance != null) lines.push(`电子钱包余额(EP): ¥${Number(iso.epBalance).toFixed(2)} (${iso.balanceSource || ''})`);
+      if (iso.edBalance != null) lines.push(`电子存折余额(ED): ¥${Number(iso.edBalance).toFixed(2)}`);
+      const hits = iso.hits || [];
+      lines.push(`命中目录/AID (${hits.length}): ${hits.map(h => h.name).join(' | ') || '无'}`);
+      hits.forEach(h => { if (h.fci) lines.push(`  [${h.name}] FCI=${h.fci.slice(0, 80)}`); });
+      (iso.efReads || []).forEach(e => lines.push(`  EF ${e.sfi} (${e.adf}): ${e.len}B head=${e.headHex}`));
+      if (iso.sfiScan) {
+        const s = iso.sfiScan;
+        lines.push(`--- SYNJONES 全 SFI 扫描 (${s.from || '0x01'}–${s.to || '0x1E'}，共探测 ${s.probed || 0} 个) ---`);
+        (s.hits || []).forEach(x => lines.push(`  SFI ${x.sfi} ${x.method} ${x.len}B head=${x.headHex}`));
+        if (!(s.hits || []).length) lines.push('  0x01–0x1E 未发现免密可读文件');
+        if (s.partial) lines.push('  （贴卡中断，仅完成部分扫描）');
+      }
+      if (iso.hceProfileSaved) lines.push('HCE 真卡应答档案: 已更新');
+      if ((iso.txList || []).length) {
+        lines.push(`最近脱机交易 (${iso.txList.length}笔):`);
+        iso.txList.forEach(t => lines.push(`  #${t.seq} ${t.time || ''} ${t.type} ¥${Number(t.yuan).toFixed(2)} term=${t.terminal}`));
+      }
+      if (iso.error) lines.push(`ISO-DEP 提示: ${iso.error}`);
+    }
+    if (d.mifare) {
+      const m = d.mifare;
+      lines.push('--- MIFARE Classic (M1) ---');
+      if (!m.hardwareSupported) {
+        lines.push(`硬件说明: ${m.note || '当前机型不支持 M1 扇区读写'}`);
+      } else {
+        lines.push(`扇区统计: 共 ${m.sectorCount || 0} 扇区 | 默认密钥 ${m.openSectors || 0} | 自定义加密 ${m.lockedSectors || 0}${m.partial ? ' (贴卡中断，仅部分扫描)' : ''}`);
+        if (m.block0) lines.push(`Block 0: ${m.block0}`);
+        const lockedIds = (m.sectors || []).filter(s => !s.open).map(s => s.s);
+        const openIds = (m.sectors || []).filter(s => s.open).map(s => `${s.s}(${s.keyA || s.keyB})`);
+        if (openIds.length) lines.push(`开放扇区: ${openIds.join(', ')}`);
+        if (lockedIds.length) lines.push(`加密扇区: ${lockedIds.join(', ')}`);
+      }
+      if (m.error) lines.push(`M1 提示: ${m.error}`);
+    }
+    if (d.verdict) {
+      lines.push('--- 结论 ---');
+      lines.push(d.verdict.headline || '');
+      if (d.verdict.summary) lines.push(d.verdict.summary);
+      if (d.verdict.nextStep) lines.push('可行路线: ' + d.verdict.nextStep);
+    }
+    return lines.join('\n');
+  }
+
+  function renderNfc(p) {
+    const native = !!(window.HXNative && HXNative.nfcStatus);
+    let stInfo = { supported: false, enabled: false };
+    if (native) {
+      try { stInfo = JSON.parse(HXNative.nfcStatus() || '{}'); } catch {}
+    }
+
+    const heroHtml = () => {
+      if (!native) {
+        return `<section class="card nfc-hero is-off">
+          <div class="nfc-icon">${I.nfc}</div>
+          <h2>仅支持 Android 客户端</h2>
+          <p>请在手机端安装并打开工大盒子 APK，再将实体校园卡贴在手机背面 NFC 感应区进行协议诊断。</p>
+        </section>`;
+      }
+      if (!stInfo.supported) {
+        return `<section class="card nfc-hero is-off">
+          <div class="nfc-icon">${I.nfc}</div>
+          <h2>当前设备未配备 NFC</h2>
+          <p>系统未检测到可用的 NFC 硬件模块。</p>
+        </section>`;
+      }
+      if (!stInfo.enabled) {
+        return `<section class="card nfc-hero is-warn">
+          <div class="nfc-icon">${I.nfc}</div>
+          <h2>手机 NFC 未开启</h2>
+          <p>请先开启系统 NFC，再返回本页将实体校园卡贴在手机背面。</p>
+          <button type="button" class="btn primary" id="nfcOpenSet" style="margin-top:12px">前往开启 NFC</button>
+        </section>`;
+      }
+      return `<section class="card nfc-hero is-ready">
+        <div class="nfc-icon">${I.nfc}</div>
+        <h2>请将校园卡贴近手机背面</h2>
+        <p>保持不动约 2 秒以完成 CPU 全 SFI 与 M1 扇区探测 · 严格只读，绝不改动卡内数据</p>
+      </section>`;
+    };
+
+    const resultHtml = d => {
+      if (!d) return '';
+      const v = d.verdict || {};
+      const iso = d.isoDep || null;
+      const m1 = d.mifare || null;
+      const hits = iso && Array.isArray(iso.hits) ? iso.hits : [];
+      const efReads = iso && Array.isArray(iso.efReads) ? iso.efReads : [];
+      const txList = iso && Array.isArray(iso.txList) ? iso.txList : [];
+      const sfiScan = iso && iso.sfiScan ? iso.sfiScan : null;
+      const sectors = m1 && Array.isArray(m1.sectors) ? m1.sectors : [];
+      return `
+        <section class="card nfc-verdict nfc-lv-${escHtml(v.level || 'other')}">
+          <div class="nfc-v-badge">${escHtml(d.kindLabel || '卡片诊断')}</div>
+          <h3>${escHtml(v.headline || '已完成贴卡读取')}</h3>
+          ${v.summary ? `<p class="nfc-v-sum">${escHtml(v.summary).replace(/\n/g, '<br>')}</p>` : ''}
+          ${v.nextStep ? `<div class="nfc-v-next"><b>技术路径：</b>${escHtml(v.nextStep)}</div>` : ''}
+        </section>
+
+        <div class="section-title">物理层参数</div>
+        <div class="info-rows">
+          <div class="info-row"><span class="ik">卡型</span><span class="iv">${escHtml(d.kindLabel || '—')}</span></div>
+          <div class="info-row"><span class="ik">UID (Hex)</span><span class="iv mono">${escHtml(d.uidHex || '—')}</span></div>
+          ${d.uidDecBe ? `<div class="info-row"><span class="ik">10位卡号</span><span class="iv mono">正 ${escHtml(d.uidDecBe)} / 反 ${escHtml(d.uidDecLe)}</span></div>` : ''}
+          ${d.atqa ? `<div class="info-row"><span class="ik">ATQA / SAK</span><span class="iv mono">${escHtml(d.atqa)} / ${escHtml(d.sakHex || '—')}</span></div>` : ''}
+          <div class="info-row"><span class="ik">协议栈</span><span class="iv mono">${escHtml((d.techs || []).join(', ') || '—')}</span></div>
+        </div>
+
+        ${iso ? `
+          <div class="section-title">CPU / ISO-DEP 探测</div>
+          <div class="info-rows">
+            <div class="info-row"><span class="ik">电子钱包 (EP)</span><span class="iv">${iso.epBalance != null ? `<b>¥${Number(iso.epBalance).toFixed(2)}</b>` : '未读到或需密钥'}</span></div>
+            ${iso.edBalance != null ? `<div class="info-row"><span class="ik">电子存折 (ED)</span><span class="iv"><b>¥${Number(iso.edBalance).toFixed(2)}</b></span></div>` : ''}
+            <div class="info-row"><span class="ik">命中目录/AID</span><span class="iv">${hits.length ? escHtml(hits.map(h => h.name).join('、')) : '无标准目录命中'}</span></div>
+            ${iso.historical ? `<div class="info-row"><span class="ik">历史字节</span><span class="iv mono">${escHtml(iso.historical)}</span></div>` : ''}
+            ${efReads.length ? `<div class="info-row"><span class="ik">免密公开文件</span><span class="iv mono">${escHtml(efReads.map(e => `${e.sfi}(${e.len}B)`).join(', '))}</span></div>` : ''}
+            ${iso.hceProfileSaved ? `<div class="info-row"><span class="ik">HCE 应答档案</span><span class="iv">已更新（可用于下方嗅探探针）</span></div>` : ''}
+          </div>
+          ${sfiScan ? `
+            <div class="section-title">SYNJONES 全 SFI 免密扫描</div>
+            <div class="card nfc-sfi-card">
+              <div class="info-rows">
+                <div class="info-row"><span class="ik">范围 / 命中</span><span class="iv mono">${escHtml(`${sfiScan.from || '0x01'}–${sfiScan.to || '0x1E'}`)} · 探测 ${sfiScan.probed || 0} 个 · 命中 <b>${(sfiScan.hits || []).length}</b>${sfiScan.partial ? '（贴卡中断）' : ''}</span></div>
+              </div>
+              ${(sfiScan.hits || []).length ? `<div class="nfc-sfi-list">${(sfiScan.hits || []).map(x => `<div class="nfc-sfi-row">
+                <span class="nfc-sfi-tag">SFI ${escHtml(x.sfi)}</span>
+                <span class="nfc-sfi-method">${escHtml(x.method)}</span>
+                <span class="nfc-sfi-len">${x.len}B</span>
+                <code class="nfc-sfi-hex">${escHtml(x.headHex)}</code>
+              </div>`).join('')}</div>` : `<div class="nfc-hce-tip">0x01–0x1E 均未返回免密文件（6A82 / 6A83）。</div>`}
+            </div>` : ''}
+          ${txList.length ? `
+            <div class="section-title">芯片内脱机交易记录（证实 CPU 扣款）</div>
+            <div class="info-rows">
+              ${txList.map(t => `<div class="info-row">
+                <span class="ik">${escHtml(t.time || ('#' + t.seq))} · ${escHtml(t.type)}</span>
+                <span class="iv mono"><b>¥${Number(t.yuan).toFixed(2)}</b></span>
+              </div>`).join('')}
+            </div>` : ''}
+          ${iso.error ? `<div class="err-banner">${I.warn}<span>${escHtml(iso.error)}</span></div>` : ''}
+        ` : ''}
+
+        ${m1 ? `
+          <div class="section-title">MIFARE Classic (M1) 扇区审计</div>
+          ${!m1.hardwareSupported ? `<div class="card nfc-note">${escHtml(m1.note || '当前机型不支持 M1 扇区检测')}</div>` : `
+            <div class="info-rows">
+              <div class="info-row"><span class="ik">容量 / 扇区</span><span class="iv">${m1.size || 0} B · ${m1.sectorCount || 0} 扇区</span></div>
+              <div class="info-row"><span class="ik">密钥分布</span><span class="iv">默认密钥 <b>${m1.openSectors || 0}</b> · 自定义加密 <b>${m1.lockedSectors || 0}</b>${m1.partial ? '（中断）' : ''}</span></div>
+              ${m1.block0 ? `<div class="info-row"><span class="ik">Block 0</span><span class="iv mono">${escHtml(m1.block0)}</span></div>` : ''}
+            </div>
+            ${sectors.length ? `<div class="card nfc-sec-card">
+              <div class="nfc-sec-legend"><span><i class="open"></i>默认密钥</span><span><i class="lock"></i>自定义加密</span></div>
+              <div class="nfc-sec-grid">${sectors.map(s => `<span class="nfc-sec ${s.open ? 'open' : 'lock'}">S${s.s}</span>`).join('')}</div>
+            </div>` : ''}`}
+          ${m1.error ? `<div class="err-banner">${I.warn}<span>${escHtml(m1.error)}</span></div>` : ''}
+        ` : ''}
+
+        ${d.error ? `<div class="err-banner">${I.warn}<span>${escHtml(d.error)}</span></div>` : ''}
+        <button type="button" class="btn primary" id="nfcCopyReport">${I.copy} 复制诊断报告</button>
+        <button type="button" class="btn ghost" id="nfcClearReport" style="margin-top:10px">清空结果</button>`;
+    };
+
+    const drawHce = () => {
+      if (currentTab !== 'nfc' || !p.isConnected) return;
+      const root = p.querySelector('#hceRoot');
+      if (!root) return;
+      root.innerHTML = hceSectionHtml();
+      wireHce();
+    };
+
+    const scheduleHceDraw = () => {
+      if (hceDrawTimer) return;
+      hceDrawTimer = setTimeout(() => { hceDrawTimer = null; drawHce(); }, 30);
+    };
+
+    const toggleHce = () => {
+      if (!window.HXNative || !HXNative.hceStart) return;
+      if (hceActive) {
+        try { HXNative.hceStop(); } catch (e) {}
+        hceActive = false;
+        try { HXNative.nfcStart('window.__nfcTagCB('); } catch (e) {}
+        drawHce();
+        toast('已停止 HCE 嗅探');
+        return;
+      }
+      if (!stInfo.supported || !stInfo.enabled) { toast('请先开启系统 NFC', false); return; }
+      const info = hceStatusInfo() || {};
+      if (!info.supported) { toast('当前机型不支持 HCE 卡模拟', false); return; }
+      if (!info.hasProfile) { toast('请先贴一次实体卡完成诊断，载入真卡应答档案', false); return; }
+      try { HXNative.nfcStop(); } catch (e) {}   // 停止 ReaderMode，避免与 HCE 争用 NFC
+      let ok = false;
+      try { ok = !!HXNative.hceStart('window.__hceApduCB('); } catch (e) {}
+      if (!ok) {
+        toast('HCE 启动失败，请确认 NFC 已开启', false);
+        try { HXNative.nfcStart('window.__nfcTagCB('); } catch (e) {}
+        return;
+      }
+      hceActive = true;
+      drawHce();
+      toast('HCE 嗅探已开启，请贴近食堂 POS 刷卡机');
+    };
+
+    const wireHce = () => {
+      const root = p.querySelector('#hceRoot');
+      if (!root) return;
+      const toggle = root.querySelector('#hceToggle');
+      if (toggle) toggle.onclick = toggleHce;
+      const copyLog = root.querySelector('#hceCopyLog');
+      if (copyLog) copyLog.onclick = () => copyText(formatHceReport());
+      const clear = root.querySelector('#hceClearLog');
+      if (clear) clear.onclick = () => {
+        try { HXNative.hceClearLog && HXNative.hceClearLog(); } catch (e) {}
+        hceLog = [];
+        drawHce();
+        toast('已清空 HCE 日志');
+      };
+    };
+
+    const draw = () => {
+      if (currentTab !== 'nfc' || !p.isConnected) return;
+      p.innerHTML = heroHtml() + `<div id="nfcResult">${resultHtml(lastNfcScan)}</div><div id="hceRoot">${hceSectionHtml()}</div>`;
+      const openSet = p.querySelector('#nfcOpenSet');
+      if (openSet) openSet.onclick = () => HXNative.openNfcSettings();
+      const copyBtn = p.querySelector('#nfcCopyReport');
+      if (copyBtn) copyBtn.onclick = () => copyText(formatNfcReport(lastNfcScan));
+      const clrBtn = p.querySelector('#nfcClearReport');
+      if (clrBtn) clrBtn.onclick = () => { lastNfcScan = null; draw(); };
+      wireHce();
+    };
+
+    window.__nfcTagCB = data => {
+      if (currentTab !== 'nfc') return;
+      lastNfcScan = data;
+      if (navigator.vibrate) navigator.vibrate(50);
+      draw();
+      toast('已读取卡片：' + (data.kindLabel || data.uidHex || '完成'));
+    };
+    window.__nfcStatusCB = s => {
+      if (currentTab !== 'nfc') return;
+      stInfo = s || stInfo;
+      draw();
+    };
+    window.__hceApduCB = entry => {
+      if (!entry) return;
+      hceLog.push(entry);
+      if (hceLog.length > 200) hceLog.shift();
+      if (currentTab === 'nfc') scheduleHceDraw();
+    };
+    window.__hceStatusCB = () => {
+      if (currentTab !== 'nfc') return;
+      loadHceLog();
+      draw();
+    };
+
+    loadHceLog();
+    const hceSt = hceStatusInfo();
+    if (hceSt && hceSt.active && !hceActive && window.HXNative && HXNative.hceStop) {
+      try { HXNative.hceStop(); } catch (e) {}   // 清理上次异常退出残留的 HCE 路由
+    }
+    draw();
+    if (native && stInfo.supported && stInfo.enabled && !hceActive) {
+      try { HXNative.nfcStart('window.__nfcTagCB('); } catch (e) {}
+    }
+  }
+
   /* ---------- 门户入口页 ---------- */
   async function renderPortal(p) {
     p.innerHTML = `<div class="group">
@@ -7154,6 +7576,7 @@
         HXNative.setStatusBarIcons(!dark);
       } catch (e) { /* 原生桥未就绪时用 CSS 默认值 */ }
     }
+    $('.page.active canvas.chart')?.chartInstance?.draw();
   }
   try {
     const mq = matchMedia('(prefers-color-scheme: dark)');

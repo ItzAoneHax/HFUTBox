@@ -1156,4 +1156,97 @@ html[data-theme=dark] .tt-block:not(.tt-exam):not(.tt-event) b { filter:brightne
 .xl-dev-actions svg { width:15px; height:15px; }
 .ok-timer-tip { margin-top:10px; font-size:0.8125rem; color:var(--ios-label2); }
 .ok-timer-tip .text-link { margin:0 0 0 6px; font-size:0.8125rem; }
+
+/* ================= NFC 贴卡协议诊断 ================= */
+.nfc-hero { text-align:center; padding:22px 18px; margin-bottom:14px; border:1px solid transparent; }
+.nfc-hero.is-ready { border-color:rgba(36,121,174,.28); }
+.nfc-hero.is-warn { border-color:rgba(245,138,7,.32); }
+.nfc-icon {
+  width:52px; height:52px; margin:0 auto 10px; border-radius:16px;
+  display:flex; align-items:center; justify-content:center;
+  background:var(--soft); color:var(--ios-blue);
+}
+.nfc-hero.is-warn .nfc-icon { background:rgba(245,138,7,.14); color:var(--ac-deep); }
+.nfc-hero.is-off .nfc-icon { background:var(--ios-fill); color:var(--ios-label3); }
+.nfc-icon svg { width:28px; height:28px; }
+.nfc-hero h2 { margin:0 0 6px; font-size:1.0625rem; font-weight:700; color:var(--ios-label); }
+.nfc-hero p { margin:0; font-size:0.8125rem; color:var(--ios-label3); line-height:1.55; }
+
+.nfc-verdict { padding:16px; margin-bottom:14px; }
+.nfc-v-badge {
+  display:inline-block; font-size:0.75rem; font-weight:700; padding:3px 9px; border-radius:99px;
+  background:var(--soft); color:var(--ios-blue); margin-bottom:8px;
+}
+.nfc-lv-cpu .nfc-v-badge { background:rgba(56,102,219,.13); color:var(--ios-blue); }
+.nfc-lv-m1 .nfc-v-badge { background:rgba(245,138,7,.15); color:var(--ac-deep); }
+.nfc-verdict h3 { margin:0 0 8px; font-size:1.03125rem; font-weight:700; color:var(--ios-label); line-height:1.35; }
+.nfc-v-sum { margin:0 0 10px; font-size:0.84375rem; color:var(--ios-label2); line-height:1.6; }
+.nfc-v-next {
+  padding:10px 12px; border-radius:12px; background:var(--ios-fill);
+  font-size:0.8125rem; color:var(--ios-label); line-height:1.55;
+}
 .info-row .iv.mono { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:0.8125rem; }
+.nfc-note { padding:13px 15px; margin-bottom:14px; font-size:0.84375rem; color:var(--ios-label2); line-height:1.5; }
+.nfc-sec-card { padding:12px 14px; margin-bottom:14px; }
+.nfc-sec-legend { display:flex; gap:14px; margin-bottom:10px; font-size:0.75rem; color:var(--ios-label3); }
+.nfc-sec-legend span { display:inline-flex; align-items:center; gap:5px; }
+.nfc-sec-legend i { width:10px; height:10px; border-radius:3px; display:inline-block; }
+.nfc-sec-legend i.open { background:rgba(31,169,77,.28); border:1px solid var(--light-deep); }
+.nfc-sec-legend i.lock { background:var(--danger-soft-bg); border:1px solid var(--danger-soft-text); }
+.nfc-sec-grid { display:grid; grid-template-columns:repeat(8,1fr); gap:6px; }
+.nfc-sec {
+  text-align:center; padding:5px 0; border-radius:7px; font-size:0.71875rem; font-weight:700;
+  font-variant-numeric:tabular-nums;
+}
+.nfc-sec.open { background:rgba(31,169,77,.14); color:var(--light-deep); }
+.nfc-sec.lock { background:var(--danger-soft-bg); color:var(--danger-soft-text); }
+
+/* SYNJONES 全 SFI 免密扫描结果 */
+.nfc-sfi-card { padding:12px 14px; margin-bottom:14px; }
+.nfc-sfi-list { display:flex; flex-direction:column; gap:6px; margin-top:8px; }
+.nfc-sfi-row { display:flex; align-items:center; gap:7px; flex-wrap:wrap; font-size:0.75rem; }
+.nfc-sfi-tag { font-weight:700; color:var(--ios-blue); font-variant-numeric:tabular-nums; }
+.nfc-sfi-method { color:var(--ios-label3); }
+.nfc-sfi-len { color:var(--ios-label3); font-variant-numeric:tabular-nums; }
+.nfc-sfi-hex {
+  flex-basis:100%; color:var(--ios-label2); word-break:break-all; line-height:1.45;
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+
+/* HCE 食堂 POS 嗅探探针 */
+.nfc-hce { padding:14px 15px; margin-bottom:14px; }
+.nfc-hce-head { display:flex; align-items:flex-start; justify-content:space-between; gap:10px; margin-bottom:10px; }
+.nfc-hce-head h3 { margin:0 0 4px; font-size:0.96875rem; font-weight:700; color:var(--ios-label); }
+.nfc-hce-head p { margin:0; font-size:0.8125rem; color:var(--ios-label3); line-height:1.55; }
+.nfc-hce-state {
+  flex:none; font-size:0.71875rem; font-weight:700; padding:3px 8px; border-radius:99px;
+  background:var(--ios-fill); color:var(--ios-label3);
+}
+.nfc-hce-state.on { background:rgba(31,169,77,.14); color:var(--light-deep); }
+.nfc-hce-log { margin:10px 0 4px; display:flex; flex-direction:column; gap:8px; max-height:360px; overflow:auto; }
+.nfc-hce-item { padding:9px 10px; border-radius:10px; background:var(--ios-fill); }
+.nfc-hce-item-head { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:5px; }
+.nfc-hce-kind { font-size:0.78rem; font-weight:700; color:var(--ios-label); }
+.nfc-hce-time { font-size:0.6875rem; color:var(--ios-label3); font-variant-numeric:tabular-nums; }
+.nfc-hce-line { display:flex; gap:6px; align-items:flex-start; margin-top:3px; font-size:0.71875rem; }
+.nfc-hce-line span { flex:none; width:30px; color:var(--ios-label3); font-weight:600; }
+.nfc-hce-line code {
+  flex:1; min-width:0; word-break:break-all; line-height:1.45; color:var(--ios-label2);
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+.nfc-hce-note { margin-top:4px; font-size:0.71875rem; color:var(--ac-deep); line-height:1.45; }
+.nfc-hce-more { font-size:0.71875rem; color:var(--ios-label3); margin-top:2px; }
+.nfc-hce-empty { margin-top:8px; font-size:0.8125rem; color:var(--ios-label3); line-height:1.55; }
+.nfc-hce-verdict {
+  margin-top:10px; padding:10px 12px; border-radius:11px; background:var(--ios-fill);
+  font-size:0.8125rem; line-height:1.55;
+}
+.nfc-hce-verdict b { color:var(--ios-label); }
+.nfc-hce-verdict p { margin:4px 0 0; color:var(--ios-label2); }
+.nfc-hce-verdict.is-b { background:var(--danger-soft-bg); }
+.nfc-hce-verdict.is-b b { color:var(--danger-soft-text); }
+.nfc-hce-verdict.is-a { background:rgba(31,169,77,.12); }
+.nfc-hce-verdict.is-a b { color:var(--light-deep); }
+.nfc-hce-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+.nfc-hce-actions .btn { margin-top:0; flex:1 1 auto; }
+.nfc-hce-tip { margin-top:10px; font-size:0.75rem; color:var(--ios-label3); line-height:1.5; }

@@ -370,6 +370,92 @@ public class Bridge {
     pool.execute(() -> Notifier.cancelWasherAlarm(ctx));
   }
 
+  /* ---- NFC 贴卡协议诊断（只读） ---- */
+  @JavascriptInterface
+  public String nfcStatus() {
+    return NfcProbe.status(ctx).toString();
+  }
+
+  @JavascriptInterface
+  public void nfcStart(final String jsCallback) {
+    if (!(ctx instanceof MainActivity)) return;
+    main.post(() -> ((MainActivity) ctx).startNfcProbe(jsCallback));
+  }
+
+  @JavascriptInterface
+  public void nfcStop() {
+    if (!(ctx instanceof MainActivity)) return;
+    main.post(() -> ((MainActivity) ctx).stopNfcProbe());
+  }
+
+  @JavascriptInterface
+  public void openNfcSettings() {
+    if (!(ctx instanceof Activity)) return;
+    main.post(() -> NfcProbe.openSettings((Activity) ctx));
+  }
+
+  /* ---- HCE 食堂 POS 嗅探探针（仅嗅探期间启用 HostApduService） ---- */
+  private volatile boolean hceActive = false;
+  private volatile String hceCallback = null;
+
+  private void deliverHceApdu(JSONObject entry) {
+    final String cb = hceCallback;
+    if (cb == null) return;
+    try {
+      final String js = cb + entry.toString() + ")";
+      main.post(() -> web.evaluateJavascript(js, null));
+    } catch (Exception ignored) {}
+  }
+
+  @JavascriptInterface
+  public String hceStatus() {
+    return HceProbe.status(ctx).toString();
+  }
+
+  @JavascriptInterface
+  public boolean hceStart(final String jsCallback) {
+    if (!HceProbe.start(ctx)) return false;
+    hceCallback = jsCallback;
+    hceActive = true;
+    HceProbe.setListener(this::deliverHceApdu);
+    return true;
+  }
+
+  @JavascriptInterface
+  public void hceStop() {
+    hceActive = false;
+    hceCallback = null;
+    HceProbe.setListener(null);
+    HceProbe.stop(ctx);
+  }
+
+  @JavascriptInterface
+  public String hceGetLog() {
+    return HceProbe.readLog(ctx).toString();
+  }
+
+  @JavascriptInterface
+  public void hceClearLog() {
+    HceProbe.clearLog(ctx);
+  }
+
+  /** 应用退后台时暂挂 HCE 组件，回前台恢复；离开 NFC 页由页面调 hceStop 彻底释放 */
+  void onHostPause() {
+    if (hceActive) HceProbe.setComponent(ctx, false);
+  }
+
+  void onHostResume() {
+    if (hceActive && hceCallback != null) HceProbe.setComponent(ctx, true);
+    try {
+      final String st = HceProbe.status(ctx).toString();
+      main.post(() -> web.evaluateJavascript("window.__hceStatusCB&&window.__hceStatusCB(" + st + ")", null));
+    } catch (Exception ignored) {}
+  }
+
+  void onHostDestroy() {
+    if (hceActive) hceStop();
+  }
+
   /* ---- 桌面小组件：网页把「自今天起 21 天」的课表快照（含考试/自定义日程
    * 叠加与课程配色）推送落盘，随后立即刷新全部小组件实例 ---- */
   @JavascriptInterface
