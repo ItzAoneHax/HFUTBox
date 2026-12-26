@@ -23,7 +23,9 @@
 .ykt-acc-btn {
   width: 100%; text-align: left; display: flex; align-items: center; gap: 13px;
   padding: 16px; background: linear-gradient(110deg, var(--soft), transparent);
+  transition: opacity .15s var(--ease-out);
 }
+.ykt-acc-btn:active { transform: none; opacity: .84; }
 .ykt-acc-avatar {
   width: 48px; height: 48px; border-radius: 16px; flex: none; overflow: hidden;
   display: grid; place-items: center; color: #fff;

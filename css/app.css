@@ -1006,8 +1006,9 @@ html[data-theme=dark] .svc-ico { color:color-mix(in srgb,var(--ink) 48%,white); 
 .menu-row { width:100%; text-align:left; font-size:0.9375rem; min-height:54px; }
 .menu-row .row-value { font-size:0.875rem; max-width:54%; white-space:normal; overflow-wrap:anywhere; }
 .menu-icon svg { width:21px; height:21px; color:var(--ios-blue); display:block; }
-.profile-block { padding:0; }
-#meAccount { width:100%; text-align:left; display:flex; gap:14px; align-items:center; padding:22px 18px; font-size:1.125rem; }
+.profile-block { padding:0; overflow:hidden; isolation:isolate; }
+#meAccount { width:100%; text-align:left; display:flex; gap:14px; align-items:center; padding:22px 18px; font-size:1.125rem; transition:opacity .15s var(--ease-out); }
+#meAccount:active { transform:none; opacity:.84; }
 #meAccount .chev { margin-left:auto; }
 .avatar { display:grid; place-items:center; color:white; background:linear-gradient(140deg,var(--end),var(--start)); width:54px; height:54px; border-radius:50%; }
 .avatar svg { width:30px; }

@@ -16,7 +16,7 @@
 
 面向合肥工业大学（合肥校区 / 宣城校区）学生的综合校园服务工具，基于原生 HTML、CSS 与 JavaScript 构建，支持浏览器桌面/移动端运行以及打包为独立 Android 客户端（WebView + 原生能力桥接）。
 
-当前版本：`v3.9.0`（`versionCode: 73`）  
+当前版本：`v3.9.1`（`versionCode: 74`）  
 开源仓库：[ItzAoneHax/HFUTBox](https://github.com/ItzAoneHax/HFUTBox)
 
 ## 界面预览
@@ -111,9 +111,9 @@ adb install -r android/HFUTBox-debug.apk
 版本号唯一来源为 `js/app.js` 顶部的 `APP_VERSION` 与 `APP_VERSION_CODE`，打包脚本会自动回写至 `android/AndroidManifest.xml`。
 
 ### 发布新版本（触发自动更新）
-1. 递增 `js/app.js` 中的 `APP_VERSION`（如 `3.9.0`）与 `APP_VERSION_CODE`。
+1. 递增 `js/app.js` 中的 `APP_VERSION`（如 `3.9.1`）与 `APP_VERSION_CODE`。
 2. 执行 `python android/build_apk.py` 生成新 APK。
-3. 在 GitHub Releases 创建对应标签 `v3.9.0` 并上传 APK 附件，已安装的客户端即可检测到新版本并完成应用内更新。
+3. 在 GitHub Releases 创建对应标签 `v3.9.1` 并上传 APK 附件，已安装的客户端即可检测到新版本并完成应用内更新。
 
 ## 回归测试
 
