@@ -30,10 +30,11 @@ const errors = [];
 
     // 1. Home Hero Live Pill, Bento Grid, Focus Card (no AI quote)
     await p.goto(url);
-    assert.match(await p.innerText('#heroLivePill'), /进行中.*马克思主义基本原理/);
+    assert.match(await p.innerText('.campus-event.leading'), /马克思主义基本原理[\s\S]*上课中/);
     assert.equal(await p.locator('#heroQuote').count(), 0);
     assert.equal(await p.locator('#heroQuoteNext').count(), 0);
-    assert(await p.locator('.bento-item').count() >= 8);
+    assert.equal(await p.locator('.campus-links button').count(),5);
+    assert.equal(await p.locator('.day-preview').getByText('马克思主义基本原理').count(),0);
     await shot('v35-home-mobile');
 
     // Desktop wide & dark screenshots
@@ -58,11 +59,11 @@ const errors = [];
     await p.click('#clearDoneTasks');
     await p.waitForTimeout(360);
     assert.equal(await p.locator('#page-home .task-row').count(), 0);
-    console.log('Hero live pill, quote, bento & task undo passed');
+    console.log('Live schedule, shortcuts & task undo passed');
 
     // 3. Focus Pomodoro: Home quick start -> Focus page -> finish & weekly check-in
     await p.click('#fwToggle');
-    assert.match(await p.innerText('#heroLivePill'), /专注中/);
+    assert.match(await p.innerText('[data-widget=focus]'), /专注中/);
     await p.click('[data-widget=focus]');
     await p.waitForSelector('#fcClock');
     await shot('v35-focus');
@@ -128,7 +129,8 @@ const errors = [];
 
     // 6. Oracle (3D Book of Answers + Meal Decider)
     await p.click('[data-tab=home]');
-    await p.click('#page-home [data-act=oracle]');
+    await p.click('#page-home [data-act=services]');
+    await p.click('#page-services [data-act=oracle]');
     await p.waitForSelector('#orFlip');
     await p.click('#orFlip');
     await p.waitForTimeout(300);
@@ -159,19 +161,21 @@ const errors = [];
     await p.click('[data-tab=home]');
     await p.waitForSelector('.bal-cell');
     await shot('v35-home-bound');
-    await p.click('.bal-cell[data-bal-act=elec]');
+    await p.click('#page-home [data-act=elec]');
     await p.waitForSelector('.meter-card[data-meter=ac]');
     await p.click('.meter-card[data-meter=ac]');
     await p.waitForSelector('.mp-item.sel-ac');
     assert.equal(await p.getAttribute('.mp-item[data-meter=ac]', 'aria-pressed'), 'true');
 
     await p.click('[data-tab=home]');
-    await p.click('#page-home [data-act=cardpwd]');
+    await p.click('#page-home [data-act=services]');
+    await p.click('#page-services [data-act=cardpwd]');
     await p.waitForSelector('#cpDots_old');
     assert.equal(await p.innerText('#cpDots_old'), '');
 
     await p.click('[data-tab=home]');
-    await p.click('#page-home [data-act=merc]');
+    await p.click('#page-home [data-act=services]');
+    await p.click('#page-services [data-act=merc]');
     await p.waitForSelector('#mcOpen');
     assert.equal(await p.locator('#page-merc img').count(), 0);
     console.log('Bound strip, meter-to-recharge, cardpwd empty dots & merc XSS fix passed');
@@ -186,7 +190,7 @@ const errors = [];
       await p.goto(url + '?ov=' + tab + '#' + tab);
       await p.waitForTimeout(80);
       const overflow = await p.evaluate(() => {
-        const nodes = document.querySelectorAll('.page.active, .page.active :is(.card,.group,.bento-grid,.bento-item,.campus-banner,.focus-widget,.cd-hero,.gpa-pair,.oracle-card,.seg,.btn)');
+        const nodes = document.querySelectorAll('.page.active, .page.active :is(.card,.group,.campus-links,.campus-event,.campus-wallet,.focus-widget,.cd-hero,.gpa-pair,.oracle-card,.seg,.btn)');
         return [...nodes].filter(el => el.scrollWidth > el.clientWidth + 2).map(el => el.id || el.className);
       });
       assert.deepEqual(overflow, [], `Overflow on ${tab}: ${JSON.stringify(overflow)}`);

@@ -184,6 +184,7 @@ window.Appearance = (() => {
       '--deep': c4,
       '--ios-bg': bg
     };
+    if (window.HXDesktop) window.chrome.webview.postMessage(dark ? 'dark' : 'light');
     Object.assign(root.dataset, prefs, { theme: dark ? 'dark' : 'light' });
     for (const [k, v] of Object.entries(vars)) root.style.setProperty(k, v);
     document.querySelectorAll('meta[name="theme-color"]').forEach(meta => { meta.content = bg; });
@@ -208,28 +209,21 @@ window.Appearance = (() => {
     }
   }
 
-  function swatchDotHtml(stops) {
-    return stops.map(c => `<i style="background:${c}"></i>`).join('');
-  }
 
   function inspectorHtml(t) {
-    const I = window.CampusIcons || {};
-    return `
-      <div class="pi-head">
-        <div class="pi-meta">
-          <div class="pi-title"><b>${esc(t.name)}</b><span>${esc(t.en)}</span></div>
-          <small>${esc(t.desc)}</small>
-        </div>
-        <button type="button" class="pi-shuffle" id="shuffleTheme" title="随机切换一套色板">
-          ${I.refresh || ''}<span>换一套</span>
-        </button>
-      </div>
-      <div class="pi-chips" role="group" aria-label="当前主题四色色号">
-        ${t.stops.map(hex => `
-          <button type="button" class="hex-chip" data-copy-hex="${hex}" title="复制 ${hex}">
-            <i style="background:${hex}"></i><span>${hex}</span>
-          </button>`).join('')}
-      </div>`;
+    return `<summary>${esc(t.name)} · 主题详情</summary>
+      <div class="theme-detail" style="background:${filmGradientCss(t.stops)}"></div>
+      ${t.stops.map((hex,i)=>`<button type="button" data-copy-hex="${hex}" title="复制 ${hex}">${['高光','辅色','主调','暗部'][i]}<code>${hex}</code></button>`).join('')}`;
+  }
+
+  function samples(keys, attr = 'data-accent-key') {
+    const prefs = get(), I = window.CampusIcons;
+    return keys.map(k => {
+      const t = themes[k];
+      return `<button type="button" class="theme-choice" ${attr}="${k}" aria-pressed="${k === prefs.accent}">
+        <span style="background:${filmGradientCss(t.stops)}"><i>${I.tick}</i></span>${esc(t.name)}
+      </button>`;
+    }).join('');
   }
 
   function render(p, { setupSeg, applyTheme, serviceGrid, confirmAction, toast }) {
@@ -247,70 +241,25 @@ window.Appearance = (() => {
         </div>
       </div>`;
     const today = new Date();
-    const filmCards = filmKeys.map(k => {
-      const t = themes[k];
-      return `
-        <button type="button" class="film-card" data-accent-key="${k}" aria-pressed="${k === prefs.accent}" title="${esc(t.name)} · ${esc(t.en)}" aria-label="${esc(t.name)}">
-          <span class="film-swatch" style="background:${filmGradientCss(t.stops)}">
-            <span class="film-tick" aria-hidden="true">${I.tick || ''}</span>
-          </span>
-          <span class="film-info">
-            <span class="film-name">${esc(t.name)}</span>
-            <span class="film-dots" aria-hidden="true">${swatchDotHtml(t.stops)}</span>
-          </span>
-          <span class="film-en">${esc(t.en)}</span>
-        </button>`;
-    }).join('');
-    const classicSwatches = classicKeys.map(k => {
-      const t = themes[k];
-      return `
-        <button type="button" data-accent-key="${k}" aria-pressed="${k === prefs.accent}" title="${esc(t.name)}" aria-label="${esc(t.name)}" style="--swatch:${t.solid};--night:${t.night};--first:${t.start};--last:${t.end}">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12l4 4 8-8" stroke="white" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.6"/></svg>
-        </button>`;
-    }).join('');
 
     p.innerHTML = `
       <div class="customize">
         <div class="look-preview-col">
-          <section class="look-sample" inert aria-hidden="true">
-            <div class="campus-banner">
-              <div class="banner-date">${today.getMonth() + 1} 月 ${today.getDate()} 日　周${'日一二三四五六'[today.getDay()]}</div>
-              <h2>合肥工业大学</h2>
-              <div class="look-banner-tag" id="lookBannerTag">${esc(cur.name)}</div>
-            </div>
-            ${serviceGrid(Campus.groups[0].items)}
-            <div class="look-mini-row">
-              <span class="look-mini-pill">进行中</span>
-              <b>高等数学A（上）</b>
-              <small>翠七教304</small>
-            </div>
+          <section class="scene-preview" inert aria-hidden="true">${CampusUI.scene(today)}
+            <b><img src="favicon.png" alt="">工大盒子</b>
           </section>
-          <section class="card palette-inspector" id="paletteInspector">
-            ${inspectorHtml(cur)}
-          </section>
+          <details id="paletteInspector">${inspectorHtml(cur)}</details>
         </div>
-
         <div class="look-controls">
           <section class="group">
             ${seg('theme', '模式')}
-            <div class="palette-block">
-              <div class="palette-subhead">
-                <span>精选色板</span>
-                <small>10 组四色主题</small>
-              </div>
-              <div class="film-grid" role="group" aria-label="精选四色主题">
-                ${filmCards}
-              </div>
-            </div>
-            <div class="style-line palette-line">
-              <span>经典色</span>
-              <div class="swatches" role="group" aria-label="经典校园与自定义主题色">
-                ${classicSwatches}
-                <button type="button" class="swatch-custom" data-accent-key="custom" aria-pressed="${prefs.accent === 'custom'}" title="自定义双色" aria-label="自定义配色" style="--swatch:${cur.solid};--night:${cur.night};--first:${custom.primary};--last:${custom.secondary}">
-                  ${I.edit || ''}
-                </button>
-              </div>
-            </div>
+            <h2>经典校园</h2>
+            <div class="theme-choices classics">${samples(classicKeys)}</div>
+            <h2>电影光影<button type="button" class="text-link" id="shuffleTheme">${I.refresh} 换一套</button></h2>
+            <div class="theme-choices">${samples(filmKeys)}</div>
+            <button type="button" class="swatch-custom" data-accent-key="custom" aria-pressed="${prefs.accent==='custom'}" style="--first:${custom.primary};--last:${custom.secondary}">
+              ${I.edit} 自定义配色
+            </button>
             <div class="custom-builder" id="customBuilder" ${prefs.accent === 'custom' ? '' : 'hidden'}>
               <div class="cb-row">
                 <label class="cb-pick">
@@ -329,7 +278,6 @@ window.Appearance = (() => {
                 </label>
               </div>
               <div class="cb-foot">
-                <small>已按 WCAG 标准自动校准日夜对比度</small>
                 <button type="button" class="text-link cb-swap" id="cbSwap">互换双色</button>
               </div>
             </div>
@@ -352,7 +300,6 @@ window.Appearance = (() => {
       </div>`;
 
     const inspector = p.querySelector('#paletteInspector');
-    const bannerTag = p.querySelector('#lookBannerTag');
     const customBox = p.querySelector('#customBuilder');
     const customBtn = p.querySelector('.swatch-custom');
     const cbPrimary = p.querySelector('#cbPrimary');
@@ -365,13 +312,12 @@ window.Appearance = (() => {
       inspector.querySelectorAll('[data-copy-hex]').forEach(btn => {
         btn.onclick = () => copyHex(btn.dataset.copyHex, toast);
       });
-      const sh = inspector.querySelector('#shuffleTheme');
+      const sh = p.querySelector('#shuffleTheme');
       if (sh) sh.onclick = () => {
         const curKey = get().accent;
         const pool = filmKeys.filter(k => k !== curKey);
         const nextKey = pool[Math.floor(Math.random() * pool.length)] || filmKeys[0];
         selectAccent(nextKey);
-        if (toast) toast('已切换至 ' + themes[nextKey].name);
       };
     };
 
@@ -379,7 +325,6 @@ window.Appearance = (() => {
       const next = activeTheme();
       const key = get().accent;
       accentBtns.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.accentKey === key)));
-      if (bannerTag) bannerTag.textContent = next.name;
       if (inspector) {
         inspector.innerHTML = inspectorHtml(next);
         wireInspector();
@@ -459,7 +404,7 @@ window.Appearance = (() => {
   }
 
   return {
-    apply, render, label, palettes, themes, filmKeys, classicKeys,
+    apply, render, samples, label, palettes, themes, filmKeys, classicKeys,
     choices, get, activeTheme, filmGradientCss
   };
 })();

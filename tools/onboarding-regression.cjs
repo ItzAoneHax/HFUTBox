@@ -147,9 +147,10 @@ const errors = [];
     await p.click('#navBack');
     await p.waitForSelector('#page-me.active');
 
-    // Re-entry from Settings -> 新用户引导
     await p.click('#meSettings');
-    await p.click('#setGuide');
+    assert.equal(await p.locator('#setGuide,#meAppearance,#meQuickbar').count(),0);
+    await p.click('#navBack');
+    await p.click('#meGuide');
     await p.waitForSelector('#page-onboarding.active');
     await p.click('#navObSkip');
     await p.waitForSelector('#page-home.active');
@@ -182,7 +183,7 @@ const errors = [];
     await pSkip.route(/^https?:/, r => r.abort());
     await pSkip.goto(url);
     await pSkip.waitForSelector('#page-onboarding.active');
-    await pSkip.click('#obSkipAll');
+    await pSkip.click('#navObSkip');
     await pSkip.waitForSelector('#page-home.active');
     await pSkip.reload();
     await pSkip.waitForSelector('#page-home.active');

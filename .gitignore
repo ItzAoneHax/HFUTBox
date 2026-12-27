@@ -32,3 +32,10 @@ android/make_*_apk.py
 .emu_shots/
 reference/
 vibe_images/
+
+# Windows
+windows/bin/
+windows/obj/
+windows/cache/
+windows/dist/
+windows/debug.log

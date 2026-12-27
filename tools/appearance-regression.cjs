@@ -27,6 +27,12 @@ const errors = [];
   const paint = accent=>p.click('[data-accent-key="'+accent+'"]');
   await go('appearance');
   assert(await p.evaluate(()=>document.fonts.check('600 16px Campus','校')));
+  assert.equal(await p.locator('.theme-choice').count(),16);
+  assert(await p.locator('.theme-choice>span').evaluateAll(nodes=>nodes.every(n=>getComputedStyle(n).backgroundImage.includes('gradient'))));
+  assert.equal(await p.locator('[data-copy-hex]:visible').count(),0);
+  await p.click('#paletteInspector summary');
+  assert.equal(await p.locator('[data-copy-hex]:visible').count(),4);
+  await p.click('#paletteInspector summary');
   await paint('jade');
   await set('scene','lake');
   await shot('appearance');
@@ -93,7 +99,7 @@ const errors = [];
     for (const tab of tabs) {
       await go(tab);
       const overflow = await p.evaluate(()=>{
-        const nodes = document.querySelectorAll('.page.active,.page.active :is(.group,.card,.seg,.seg-item,.svc-grid,.style-line,.campus-banner,.menu-row,.btn,.week-heading,.day-list,.film-card,.hex-chip,.palette-inspector,.custom-builder), .tab-item,.navbar-inner,.nav-title,.tabbar');
+        const nodes = document.querySelectorAll('.page.active,.page.active :is(.group,.card,.seg,.seg-item,.svc-grid,.style-line,.campus-banner,.menu-row,.btn,.week-heading,.day-list,.theme-choice,.campus-wallet,.campus-links,.campus-event,#paletteInspector,.custom-builder), .tab-item,.navbar-inner,.nav-title,.tabbar');
         return [...nodes].filter(el=>el.scrollWidth>el.clientWidth+2).map(el=>el.id||el.className);
       });
       if (overflow.length) errors.push([w,tab,overflow]);

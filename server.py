@@ -40,7 +40,7 @@ _YKT_WS_TICKETS = {}
 _YKT_WS_LOCK = threading.Lock()
 # webvpn：信息门户（课程表/教务/图书馆/学工），路径必须以 / 开头（站内绝对路径）
 WEBVPN_UPSTREAM = 'https://webvpn.hfut.edu.cn'
-WEBVPN_JAR = os.path.join(ROOT, '.webvpn_cookies.json')
+WEBVPN_JAR = os.path.join(os.getenv('HFUTBOX_PROFILE', ROOT), '.webvpn_cookies.json')
 # CAS 经 webvpn 的改写前缀（/http/ 方案，验证码恒强制）
 WEBVPN_CAS = '/http/77726476706e69737468656265737421f3f652d22f367d44300d8db9d6562d/cas'
 
@@ -60,7 +60,7 @@ class WebVpnSession:
         self.opener = urllib.request.build_opener(
             _NoRedirect,
             urllib.request.HTTPCookieProcessor(self.jar),
-            urllib.request.HTTPSHandler(context=ssl._create_unverified_context()))
+            urllib.request.HTTPSHandler(context=ssl.create_default_context()))
         self._jar_mtime = 0
         self._load()
 
@@ -84,7 +84,7 @@ class WebVpnSession:
             self.opener = urllib.request.build_opener(
                 _NoRedirect,
                 urllib.request.HTTPCookieProcessor(self.jar),
-                urllib.request.HTTPSHandler(context=ssl._create_unverified_context()))
+                urllib.request.HTTPSHandler(context=ssl.create_default_context()))
         except Exception:
             pass
 
@@ -353,7 +353,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         folder, name = os.path.split(relative)
         if (relative in ('.', 'index.html', 'favicon.png')
                 or (folder == 'js' and name.endswith('.js'))
-                or (folder == 'css' and (name == 'OFL.txt' or name.endswith(('.css', '.svg', '.woff2'))))
+                or (folder == 'css' and (name == 'OFL.txt' or name.endswith(('.css', '.svg', '.woff2', '.webp'))))
                 or (folder == 'tools' and name.endswith(('_test.html', '_shot.html')))):
             return super().send_head()
         self.send_error(404)
@@ -449,7 +449,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
         try:
             with urllib.request.urlopen(req, timeout=25,
-                                        context=ssl._create_unverified_context()) as resp:
+                                        context=ssl.create_default_context()) as resp:
                 self._json(200, xl_json(resp))
         except urllib.error.HTTPError as e:
             out = {'status': e.code, 'body': self._decode(e)}
@@ -535,7 +535,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             else:
                 data = str(b).encode('utf-8')
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
-        ctx = ssl._create_unverified_context()
+        ctx = ssl.create_default_context()
 
         def pack_resp(status, resp_headers, raw_bytes):
             sc = resp_headers.get_all('Set-Cookie') if hasattr(resp_headers, 'get_all') else []
@@ -592,7 +592,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         host, cookie, _ = entry
         try:
             raw_up = socket.create_connection((host, 443), timeout=15)
-            up = ssl._create_unverified_context().wrap_socket(raw_up, server_hostname=host)
+            up = ssl.create_default_context().wrap_socket(raw_up, server_hostname=host)
             up_key = base64.b64encode(secrets.token_bytes(16)).decode('ascii')
             req_lines = [
                 'GET /wsapp/ HTTP/1.1',

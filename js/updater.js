@@ -11,7 +11,8 @@
   const RELEASE_API = `https://api.github.com/repos/${REPO}/releases/latest`;
   const RELEASES_URL = `https://github.com/${REPO}/releases`;
   const REPO_URL = `https://github.com/${REPO}`;
-  const CACHE_KEY = 'hfutbox-update-v1';
+  const desktop = window.HXDesktop && window.chrome.webview;
+  const CACHE_KEY = desktop ? 'hfutbox-win-update-v1' : 'hfutbox-update-v1';
   const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
   let cbSeq = 0;
@@ -167,15 +168,30 @@
     }
   }
 
+
+  function desktopCheck() {
+    return new Promise(resolve=>{
+      function finish(info) {
+        clearTimeout(timer);
+        desktop.removeEventListener('message',listen);
+        resolve(info);
+      }
+      const listen = e=>{ if (e.data?.type==='check') finish(e.data); };
+      const timer = setTimeout(()=>finish({ok:false,error:'检查更新超时'}),35000);
+      desktop.addEventListener('message',listen);
+      desktop.postMessage('check');
+    });
+  }
   async function check(currentVersion, opts = {}) {
     const { force = false, silent = false } = opts;
+    if (desktop && (state.downloading || state.ready)) return state.latest;
     if (state.checking) return { ok: false, busy: true };
     // 非原生 file:// 环境（如本地回归测试）跳过自动静默检查
     if (silent && !window.HXNative?.checkUpdate && location.protocol === 'file:') {
       return { ok: false, skipped: true };
     }
     const cache = readCache();
-    if (!force && cache.ts && Date.now() - cache.ts < CHECK_INTERVAL_MS && cache.info) {
+    if (!force && !(desktop && cache.info?.hasUpdate) && cache.ts && Date.now() - cache.ts < CHECK_INTERVAL_MS && cache.info) {
       const info = cache.info;
       const hasUpdate = !!info.version && compareVersions(info.version, currentVersion) > 0;
       const out = { ...info, ok: true, hasUpdate, currentVersion, cached: true };
@@ -188,7 +204,7 @@
 
     state.checking = true;
     try {
-      const res = window.HXNative?.checkUpdate
+      const res = desktop ? await desktopCheck() : window.HXNative?.checkUpdate
         ? await nativeCheck(currentVersion)
         : await webCheck(currentVersion);
       if (res?.ok) {
@@ -226,7 +242,7 @@
       openUrl(info?.htmlUrl || RELEASES_URL);
       return;
     }
-    if (!window.HXNative?.downloadUpdate) {
+    if (!desktop && !window.HXNative?.downloadUpdate) {
       openUrl(info.assetUrl || info.htmlUrl || RELEASES_URL);
       return;
     }
@@ -266,6 +282,16 @@
       if (onEvent) onEvent(ev);
     };
     try {
+      if (desktop) {
+        const listen = e=>{
+          if (e.data?.type!=='download') return;
+          if (e.data.state!=='progress') desktop.removeEventListener('message',listen);
+          cbs[id]?.(e.data);
+        };
+        desktop.addEventListener('message',listen);
+        desktop.postMessage('download');
+        return;
+      }
       HXNative.downloadUpdate(JSON.stringify({
         url: info.assetUrl,
         fileName: info.assetName || `HFUTBox-${info.version || 'update'}.apk`,
@@ -281,10 +307,15 @@
   }
 
   function cancel() {
+    if (desktop) {
+      state.ready = false;
+      desktop.postMessage('cancel');
+    }
     if (window.HXNative?.cancelUpdate) HXNative.cancelUpdate();
   }
 
   function installPending() {
+    if (desktop) desktop.postMessage('install');
     if (window.HXNative?.installPendingUpdate) HXNative.installPendingUpdate();
   }
 

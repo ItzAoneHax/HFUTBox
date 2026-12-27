@@ -144,8 +144,7 @@ const SLIDES_FIXTURE = [
 
     // Verify Home Hero Live Pill AND dynamic live-lesson card on Home
     await p.click('[data-tab=home]');
-    await p.waitForSelector('#heroLivePill');
-    assert.match(await p.innerText('#heroLivePill'), /雨课堂[\s\S]*计算机网络/);
+    assert.equal(await p.locator('#heroLivePill').count(),0);
     await p.waitForSelector('#hmYktCard');
     assert.equal(await p.locator('#hmYktCard [data-hmykt]').count(), 2);
     assert.match(await p.innerText('#hmYktCard'), /雨课堂 · 正在上课/);
@@ -198,7 +197,7 @@ const SLIDES_FIXTURE = [
     }, SLIDES_FIXTURE);
 
     // Enter classroom via Home Hero Live Pill
-    await p.click('#heroLivePill');
+    await p.click('#hmYktCard [data-hmykt="0"]');
     await p.waitForSelector('#yktStageBox');
     await p.waitForTimeout(80);
 
@@ -497,12 +496,12 @@ const SLIDES_FIXTURE = [
     await p.fill('#evDate', await p.evaluate(() => addDays(fmtDate(new Date()), 1)));
     await p.fill('#evTitle', '高等数学研讨课');
     await p.click('#evSave');
-    await p.waitForSelector('#page-home .next-line.no-room');
+    await p.waitForSelector('#page-home .campus-event.leading');
     assert.equal(await p.locator('#hmYktCard').count(), 0); // hidden when no live lessons
     const align = await p.evaluate(() => {
-      const row = document.querySelector('#page-home .next-line.no-room');
+      const row = document.querySelector('#page-home .campus-event.leading');
       const sp = row.querySelector('span').getBoundingClientRect();
-      const b = row.querySelector('b').getBoundingClientRect();
+      const b = row.querySelector('.event-detail').getBoundingClientRect();
       return {
         spMid: (sp.top + sp.bottom) / 2,
         bMid: (b.top + b.bottom) / 2,

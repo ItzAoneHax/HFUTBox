@@ -1126,7 +1126,8 @@ window.YKT = (() => {
         const j = await tkRes.json();
         if (j && j.ticket) {
           const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-          wsUrl = `${proto}//${location.host}/ykt_ws?ticket=${encodeURIComponent(j.ticket)}`;
+          const host = window.HXDesktop ? `ws://127.0.0.1:${HXDesktop.port}` : `${proto}//${location.host}`;
+          wsUrl = `${host}/ykt_ws?ticket=${encodeURIComponent(j.ticket)}`;
         }
       }
     } catch {}

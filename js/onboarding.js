@@ -244,16 +244,12 @@ window.OnboardingUI = (() => {
     const primaryLabel = summary.doneCount > 0 ? '继续配置账号' : '开始配置账号';
 
     p.innerHTML = wrapShell(0, ctx, `
-      <section class="campus-banner ob-hero">
-        <div class="ob-hero-top">
-          <img class="ob-hero-logo" src="favicon.png" alt="">
-          <h2>欢迎使用工大盒子</h2>
-        </div>
-        <p>依次登录你的常用校园账号，首页即可呈现课表、校园卡、宿舍电费与雨课堂。每一步均可跳过，稍后随时可在「我的」中补充。</p>
+      <section class="scene-preview welcome-cover">
+        ${CampusUI.scene(new Date())}<b><img src="favicon.png" alt="">工大盒子</b>
       </section>
 
       <section class="card">
-        <div class="ob-label" style="margin-bottom:10px"><span>所在校区</span><span>用于自动匹配电费与浴室接口</span></div>
+        <div class="ob-label" style="margin-bottom:10px"><span>所在校区</span></div>
         <div class="ob-campus-grid" role="group" aria-label="选择所在校区">
           <button class="ob-campus-btn" data-ob-campus="hf" aria-pressed="${curCampus !== 'xc'}">
             <b>合肥校区</b>
@@ -266,17 +262,16 @@ window.OnboardingUI = (() => {
         </div>
       </section>
 
-      <div class="section-title">接下来可以配置的账号</div>
+      <div class="section-title">校园账号</div>
       ${accountChecklistHtml(summary, ctx)}
 
       <div class="ob-privacy">
         ${I.lock}
-        <span>所有账号密码与业务缓存均保存在你的设备本地，直接请求学校与官方服务接口，不经第三方服务器中转。</span>
+        <span>账号与密码仅保存在本机。</span>
       </div>
 
       <div class="ob-actions">
         <button class="btn primary" id="obStart">${esc(primaryLabel)} ${ctx.TT_CHEV_R}</button>
-        <button class="ob-text-skip" id="obSkipAll">暂不配置，直接进入首页</button>
       </div>`);
 
     wireShell(p, 0, ctx);
@@ -299,7 +294,6 @@ window.OnboardingUI = (() => {
       btn.onclick = () => ctx.switchTab(btn.dataset.obGo, true, false);
     });
     p.querySelector('#obStart').onclick = () => ctx.switchTab(nextUnconfiguredRoute(summary), true, false);
-    p.querySelector('#obSkipAll').onclick = () => ctx.finishOnboarding();
   }
 
   /* =========================================================
@@ -337,7 +331,6 @@ window.OnboardingUI = (() => {
           <div class="ob-metric"><small>空调电表</small><strong>${esc(unitText('ac'))}</strong></div>
         </div>
         <div class="ob-bound-foot">
-          <span>后续可在首页直接同步与充值</span>
           <button class="text-link" id="obHxEdit">修改账号 / 宿舍</button>
         </div>
       </div>
@@ -635,7 +628,6 @@ window.OnboardingUI = (() => {
           <span class="ykt-pill ok">已保存</span>
         </div>
         <div class="ob-bound-foot">
-          <span>进入首页后即可查看课表、成绩与学工服务</span>
           <button class="text-link" id="obPtEdit">切换账号</button>
         </div>
       </div>
@@ -827,7 +819,6 @@ window.OnboardingUI = (() => {
         <span class="ob-step-ico" style="--ob-ink:#3866db">${I.rain}</span>
         <div class="ob-step-txt">
           <h2>雨课堂</h2>
-          <p>绑定雨课堂后，首页状态胶囊将实时提示正在进行的课堂，支持自动签到与随堂课件。</p>
         </div>
       </div>
       <div class="ob-cap-list">
@@ -1358,33 +1349,16 @@ window.OnboardingUI = (() => {
     const I = ctx.I;
     const summary = accountSummary(ctx);
     const prefs = window.Appearance?.get ? Appearance.get() : { theme: 'auto', accent: 'sky' };
-    const themes = window.Appearance?.themes || {};
-    const filmKeys = window.Appearance?.filmKeys || [];
-    const classicKeys = window.Appearance?.classicKeys || Object.keys(window.Appearance?.palettes || {});
-    const gradCss = window.Appearance?.filmGradientCss || (s => `linear-gradient(120deg,${s[2]},${s[1]})`);
+    const {classicKeys, filmKeys} = Appearance;
     const themeChoices = window.Appearance?.choices?.theme || { auto: '跟随系统', light: '浅色', dark: '深色' };
     const hasNativeNotify = !!(window.HXNative && HXNative.hasNotificationPermission);
     const needNotify = hasNativeNotify && !HXNative.hasNotificationPermission();
 
-    const heading = summary.doneCount > 0 ? '配置完成，准备出发' : '已准备好体验工大盒子';
-    const subText = summary.doneCount === summary.total
-      ? '全部常用校园服务都已连接就绪，进入首页即可直接查看。'
-      : summary.doneCount > 0
-      ? '已关联部分校园服务，未配置项可点下方列表立即补充，或稍后在「我的」中设置。'
-      : '你可以先体验课表工具、专注番茄钟与倒数日，随时在「我的」或「设置 → 新手引导」登录账号。';
-
     p.innerHTML = wrapShell(5, ctx, `
-      <section class="card ob-done-hero">
-        <div class="ob-done-badge">${I.tick}</div>
-        <h2>${heading}</h2>
-        <p>${subText}</p>
-        <div class="ob-done-count">已配置 ${summary.doneCount} / ${summary.total} 项账号服务</div>
-      </section>
-
-      <div class="section-title">账号配置汇总</div>
+      <div class="section-title ob-done-count">校园账号　${summary.doneCount} / ${summary.total}</div>
       ${accountChecklistHtml(summary, ctx, '去配置')}
 
-      <div class="section-title">挑选喜欢的界面风格</div>
+      <div class="section-title">外观</div>
       <section class="card ob-look-card">
         <div class="style-line">
           <span>模式</span>
@@ -1394,34 +1368,10 @@ window.OnboardingUI = (() => {
             ).join('')}
           </div>
         </div>
-        ${filmKeys.length ? `
-          <div class="palette-block ob-film-block">
-            <div class="palette-subhead">
-              <span>精选色板</span>
-              <small>10 组四色主题</small>
-            </div>
-            <div class="ob-film-grid" role="group" aria-label="精选四色主题">
-              ${filmKeys.map(k => {
-                const t = themes[k];
-                return `<button type="button" class="ob-film-pill" data-ob-accent="${k}" aria-pressed="${k === prefs.accent}" title="${esc(t.name)} · ${esc(t.en)}" aria-label="${esc(t.name)}">
-                  <span class="ob-film-bar" style="background:${gradCss(t.stops)}"></span>
-                  <span class="ob-film-name">${esc(t.name)}</span>
-                </button>`;
-              }).join('')}
-            </div>
-          </div>` : ''}
-        <div class="style-line palette-line">
-          <span>经典色</span>
-          <div class="swatches" role="group" aria-label="经典校园主题色">
-            ${classicKeys.map(k => {
-              const t = themes[k];
-              if (!t) return '';
-              return `<button type="button" data-ob-accent="${k}" aria-pressed="${k === prefs.accent}" title="${esc(t.name)}" aria-label="${esc(t.name)}" style="--swatch:${t.solid};--night:${t.night};--first:${t.start};--last:${t.end}">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12l4 4 8-8" stroke="white" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.6"/></svg>
-              </button>`;
-            }).join('')}
-          </div>
-        </div>
+        <h3>经典校园</h3>
+        <div class="theme-choices classics">${Appearance.samples(classicKeys,'data-ob-accent')}</div>
+        <h3>电影光影</h3>
+        <div class="theme-choices">${Appearance.samples(filmKeys,'data-ob-accent')}</div>
       </section>
 
       ${needNotify ? `
@@ -1432,7 +1382,6 @@ window.OnboardingUI = (() => {
 
       <div class="ob-actions">
         <button class="btn primary" id="obEnterApp">进入工大盒子</button>
-        <button class="ob-text-skip" id="obDonePrev">返回上一步</button>
       </div>`);
 
     wireShell(p, 5, ctx);
@@ -1464,7 +1413,6 @@ window.OnboardingUI = (() => {
     }
 
     p.querySelector('#obEnterApp').onclick = () => ctx.finishOnboarding();
-    p.querySelector('#obDonePrev').onclick = () => ctx.switchTab('oblife', true, true);
   }
 
   return {

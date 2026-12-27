@@ -42,7 +42,7 @@
         autoCheckUpdate: true,
         onboardingDone: false, // 首次安装引导完成标记（旧版升级自动置 true）
         theme: 'auto',       // 外观：auto(跟随系统) | light | dark
-        pinned: []           // 首页置顶应用（act 顺序数组，见 renderHome 的 pinCatalog）
+        pinned: ['elec','ykt','grades','washer']           // 首页置顶应用（act 顺序数组，见 renderHome 的 pinCatalog）
       },
       balances: { ac: null, light: null, room: null },   // 元
       meters: { ac: null, light: null },   // 最近一次电表读数（度）

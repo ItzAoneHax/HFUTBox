@@ -326,7 +326,8 @@ const errors = [];
     };
 
     // 1. 从首页进入学工桌面 Hub + 内置服务图标样式校验 + 智能路由拦截 + 搜索
-    await click('#page-home [data-act="xg"]');
+    await click('#page-home [data-act=services]');
+    await click('#page-services [data-act="xg"]');
     await p.waitForSelector('#xgAppGrid [data-xgurl]');
     assert.match(await p.innerText('#page-xg'), /测试同学/);
     assert.match(await p.innerText('#page-xg'), /关于元旦放假离返校登记的通知/);

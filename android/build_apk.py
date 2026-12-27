@@ -68,7 +68,7 @@ def prepare_assets():
     if os.path.exists(os.path.join(WEB, 'favicon.png')):
         shutil.copy2(os.path.join(WEB, 'favicon.png'), assets)
     shutil.copy2(os.path.join(WEB, 'css', 'OFL.txt'), os.path.join(assets, 'css'))
-    for d, exts in (('css', ('.css', '.svg', '.woff2')), ('js', ('.js',))):
+    for d, exts in (('css', ('.css', '.svg', '.woff2', '.webp')), ('js', ('.js',))):
         for f in os.listdir(os.path.join(WEB, d)):
             if f.lower().endswith(exts):
                 shutil.copy2(os.path.join(WEB, d, f), os.path.join(assets, d, f))

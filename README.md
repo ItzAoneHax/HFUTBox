@@ -14,9 +14,9 @@
 
 # HFUTBox（工大盒子）
 
-面向合肥工业大学（合肥校区 / 宣城校区）学生的综合校园服务工具，基于原生 HTML、CSS 与 JavaScript 构建，支持浏览器桌面/移动端运行以及打包为独立 Android 客户端（WebView + 原生能力桥接）。
+面向合肥工业大学（合肥校区 / 宣城校区）学生的综合校园服务工具，基于原生 HTML、CSS 与 JavaScript 构建，支持浏览器、Android 和 Windows x64。
 
-当前版本：`v3.10.0`（`versionCode: 75`）  
+当前版本：`v4.0.0`（`versionCode: 76`）
 开源仓库：[ItzAoneHax/HFUTBox](https://github.com/ItzAoneHax/HFUTBox)
 
 ## 界面预览
@@ -34,8 +34,8 @@
 ## 主要功能
 
 ### 首页与日程管理
-- **新用户引导（多页账号向导）**：首次安装自动进入 6 步全屏向导（欢迎与校区预选 → 慧新易校与宿舍双表电费 → 信息门户统一认证 → 雨课堂节点/扫码/短信/密码与自动签到 → 智慧笑联洗衣机与凯路水控浴室手机号 → 外观速配与配置汇总），支持跨步骤学号/手机号联动、任一步骤跳过、老版本升级自动免打扰，以及在「我的 / 设置」随时重进补配。
-- **首页仪表盘**：实时状态胶囊（当前/下节课程、专注计时或进行中雨课堂），余额汇总（校园卡、电费、洗衣机、浴室），常用服务与首页卡片可自由增删、排序、放入快捷栏。
+- **新用户引导（多页账号向导）**：首次安装自动进入 6 步全屏向导（欢迎与校区预选 → 慧新易校与宿舍双表电费 → 信息门户统一认证 → 雨课堂节点/扫码/短信/密码与自动签到 → 智慧笑联洗衣机与凯路水控浴室手机号 → 外观速配与配置汇总），支持跨步骤学号/手机号联动、任一步骤跳过、老版本升级自动免打扰，以及在「我的 → 账号配置向导」中补配。
+- **首页** 优先显示当前或下一项日程，按时段和深浅模式显示校园封面。通过「全部服务 → 编辑」管理首页常用、卡片和快捷栏。
 - **课程表与日程**：支持周历/月历切换、左右滑动翻页，教务课表与考试安排缓存叠加自建日程；支持时长预设、冲突提示与复制到次日。
 - **全局搜索**：本地检索未来 31 天内的课程、考试和日程，绑定门户后可主动提交校内搜索；电脑端支持 `Ctrl / ⌘ + K` 快捷打开。
 - **待办清单**：本机持久化，支持撤销删除与一键清除已完成事项。
@@ -66,7 +66,8 @@
 ### 应用内自动更新
 - 基于 GitHub Releases（`ItzAoneHax/HFUTBox`）检查最新版本：
   - 启动后静默检查一次（默认每 24 小时最多请求一次，可在「设置 → 版本与更新」中关闭）。
-  - 可在「我的 → 关于工大盒子 → 检查更新」或「设置 → 版本与更新 → 检查更新」随时手动检查。
+  - 在「我的 → 设置 → 版本与更新 → 检查更新」手动检查。
+  - Windows 默认后台下载对应版本的 x64 安装包，核对来源、大小和 SHA-256 后在退出时安装。可选择立即重启安装，或关闭自动更新。
   - Android 客户端内直接下载 APK（限定 HTTPS GitHub 域名、校对文件大小与 SHA-256 摘要），通过私有 `UpdateFileProvider` 拉起系统安装器（Android 8.0+ 首次会引导开启“安装未知应用”权限，授权返回后自动继续安装）。
   - 浏览器端检查到新版本时展示更新日志并提供 Releases 下载入口；支持「忽略此版本」。
 
@@ -79,6 +80,12 @@
 - 预览包名：`com.hfutbox.app.preview`（可与正式版并存，数据独立）
 - 若需后台定时采集电费，请在系统设置中允许应用自启动/后台运行。
 - 卸载应用将清除全部本地数据与登录态。
+
+### Windows 客户端
+
+使用 `HFUTBox-v版本号-win-x64-Setup.exe` 安装到当前用户。安装包包含 .NET 和 Python 运行环境，需系统提供 Microsoft Edge WebView2 Runtime。首次打开时，窗口在鼠标所在显示器居中，宽高各取一半。支持边缘缩放、双击标题栏最大化或还原、Ctrl+K 搜索、Ctrl+数字切换标签和 Esc 返回。
+
+升级和卸载均保留 `%LOCALAPPDATA%\HFUTBox` 中的本机数据。公用电脑请先在应用中退出账号并清空本机数据。
 
 ### 本地浏览器运行
 要求 Python 3.8+。
@@ -110,14 +117,24 @@ adb install -r android/HFUTBox-debug.apk
 
 版本号唯一来源为 `js/app.js` 顶部的 `APP_VERSION` 与 `APP_VERSION_CODE`，打包脚本会自动回写至 `android/AndroidManifest.xml`。
 
+## 从源码构建 Windows 安装包
+
+在 Windows 上安装 .NET 8 SDK、Python、Pillow 与 PowerShell 7 后运行以下命令。构建脚本会校验下载的依赖，输出到 `windows/dist`。测试脚本使用独立安装目录和离线账号环境。
+
+```powershell
+pwsh -File windows/build.ps1
+pwsh -File windows/test.ps1
+```
+
 ### 发布新版本（触发自动更新）
-1. 递增 `js/app.js` 中的 `APP_VERSION`（如 `3.10.0`）与 `APP_VERSION_CODE`。
+1. 递增 `js/app.js` 中的 `APP_VERSION`（如 `4.0.0`）与 `APP_VERSION_CODE`。
 2. 执行 `python android/build_apk.py` 生成新 APK。
-3. 在 GitHub Releases 创建对应标签 `v3.10.0` 并上传 APK 附件，已安装的客户端即可检测到新版本并完成应用内更新。
+3. 在 GitHub Releases 创建对应标签（如 `v4.0.0`）并上传 APK。发布后，`windows.yml` 工作流会构建同版本的 Windows 安装包并附加到该 Release。手动运行工作流仅生成构建产物。
 
 ## 回归测试
 
 ```powershell
+node tools/desktop-regression.cjs
 node tools/store-regression.cjs
 node tools/onboarding-regression.cjs
 node tools/campus-regression.cjs
