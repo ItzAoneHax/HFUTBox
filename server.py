@@ -328,9 +328,8 @@ def _webvpn_auth(payload):
                 _WEBVPN = session
         return result
 
-# 验证码自动识别（ddddocr，离线模型）：懒加载，未安装/加载失败一律返回 None，
-# 前端拿不到 ocr 字段即降级为手动输入弹窗，功能不劣化。实测工大 CAS 4 位
-# 小写字母数字码 3/3 识别正确（2026-10-02，假密码真值法验证）
+# 安装版复用 Android 的离线模型，开发服务器仍可使用可选的 ddddocr。
+# 加载或识别失败时不返回 ocr 字段，前端改用手动输入。
 _OCR = {'eng': None, 'tried': False}
 _OCR_LOCK = __import__('threading').Lock()
 
@@ -340,8 +339,12 @@ def _captcha_ocr(png_bytes):
         with _OCR_LOCK:   # ThreadingHTTPServer 并发首调：防 tried 先置位而 eng 未就绪
             if not _OCR['tried']:
                 try:
-                    import ddddocr
-                    _OCR['eng'] = ddddocr.DdddOcr(show_ad=False)
+                    if os.path.isfile(os.path.join(ROOT, 'desktop_ocr.py')):
+                        from desktop_ocr import DesktopOcr
+                        _OCR['eng'] = DesktopOcr()
+                    else:
+                        import ddddocr
+                        _OCR['eng'] = ddddocr.DdddOcr(show_ad=False)
                 except Exception:
                     _OCR['eng'] = None
                 finally:

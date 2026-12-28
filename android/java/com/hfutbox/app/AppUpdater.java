@@ -150,9 +150,9 @@ public class AppUpdater {
       JSONObject rel = new JSONObject(body);
       String tag = rel.optString("tag_name", "");
       String latestVer = normalizeVersion(tag);
-      boolean hasUpdate = !latestVer.isEmpty() && compareVersions(latestVer, currentVersion) > 0;
       JSONObject asset = pickApkAsset(rel.optJSONArray("assets"),
           ctx.getPackageName().endsWith(".preview"));
+      boolean hasUpdate = asset != null && !latestVer.isEmpty() && compareVersions(latestVer, currentVersion) > 0;
       res.put("ok", true);
       res.put("hasUpdate", hasUpdate);
       res.put("tag", tag);
@@ -182,17 +182,15 @@ public class AppUpdater {
 
   private static JSONObject pickApkAsset(JSONArray assets, boolean isPreview) {
     if (assets == null) return null;
-    JSONObject fallback = null;
     for (int i = 0; i < assets.length(); i++) {
       JSONObject a = assets.optJSONObject(i);
       if (a == null) continue;
       String name = a.optString("name", "").toLowerCase(Locale.ROOT);
-      if (!name.endsWith(".apk")) continue;
+      if (!name.endsWith(".apk") || !isAllowedHttpsUrl(a.optString("browser_download_url", ""))) continue;
       boolean assetPreview = name.contains("preview");
       if (isPreview == assetPreview) return a;
-      if (fallback == null) fallback = a;
     }
-    return fallback;
+    return null;
   }
 
   static void cancelDownload() {

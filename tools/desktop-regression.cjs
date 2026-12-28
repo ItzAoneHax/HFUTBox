@@ -45,7 +45,8 @@ async function checkPortal(p) {
         await paused;
         return route.fulfill({json:{error:'模拟取图失败'}});
       }
-      return route.fulfill({json:{execution:'same',challenge:'image'+id,captcha:image}});
+      return route.fulfill({json:{execution:'same',challenge:'image'+id,captcha:image,
+        ocr:id===5 ? '2468' : undefined}});
     }
     if (req.action === 'login') {
       logins.push([req.challenge,req.capcha]);
@@ -55,12 +56,12 @@ async function checkPortal(p) {
   });
   await p.evaluate(()=>HXOpenTab('portal'));
   await p.waitForSelector('#vpnStatus:text-is("未登录")');
-  async function start() {
+  async function start(manual = true) {
     await p.click('#wvSetPwd');
     await p.fill('#wvUser','fixture');
     await p.fill('#wvPwd','fixture');
     await p.click('#wvSave');
-    await p.waitForSelector('#wvCapCode:enabled');
+    if (manual) await p.waitForSelector('#wvCapCode:enabled');
   }
   await start();
   await p.fill('#wvCapCode','old');
@@ -83,11 +84,10 @@ async function checkPortal(p) {
   await p.keyboard.press('Escape');
   await p.waitForSelector('#vpnStatus:text-is("已取消登录")');
   assert.equal(logins.length,1);
-  await start();
-  await p.fill('#wvCapCode','test');
-  await p.click('#wvCapGo');
+  await start(false);
   await p.waitForSelector('#vpnStatus:text-is("已登录")');
-  assert.deepEqual(logins[1],['image5','test']);
+  assert.deepEqual(logins.slice(1),[['image5','2468']]);
+  assert.equal(await p.locator('#wvCapCode').count(),0);
   assert.equal(await p.evaluate(()=>Store.state.settings.webvpnUser),'fixture');
   await p.unroute('**/webvpn_proxy');
 }

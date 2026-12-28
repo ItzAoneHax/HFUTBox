@@ -14,6 +14,8 @@ New-DesktopInstaller -Version $version -Smoke
 function Install-TestPackage([string]$Options) {
     $process = Start-Process "$cache/smoke-setup.exe" -ArgumentList "/S $Options /D=$dest" -WindowStyle Hidden -PassThru -Wait
     if ($process.ExitCode) { throw "Test install failed $($process.ExitCode)" }
+    & "$dest/runtime/python.exe" -B "$PSScriptRoot/test_ocr.py"
+    if ($LASTEXITCODE) { throw 'Installed OCR check failed' }
     foreach ($file in 'HFUTBox.exe','HFUTBox.dll','runtime/python.exe','ui/index.html','ui/js/app.js','ui/css/campus-ui.css','ui/css/desktop.css') {
         if ((Get-FileHash "$cache/publish/$file").Hash -ne (Get-FileHash "$dest/$file").Hash) { throw "Unexpected file $file" }
     }

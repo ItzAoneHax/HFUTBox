@@ -78,14 +78,16 @@
 
   function pickApkAsset(assets) {
     if (!Array.isArray(assets)) return null;
-    let fallback = null;
     for (const a of assets) {
       const name = String(a?.name || '').toLowerCase();
-      if (!name.endsWith('.apk')) continue;
-      if (!name.includes('preview')) return a;
-      if (!fallback) fallback = a;
+      if (name.endsWith('.apk') && !name.includes('preview') && a.browser_download_url) return a;
     }
-    return fallback;
+    return null;
+  }
+
+  // 旧缓存也可能只有桌面版的标签。每个入口都要检查本平台的下载地址。
+  function available(info, currentVersion) {
+    return !!info?.assetUrl && !!info.version && compareVersions(info.version, currentVersion) > 0;
   }
 
   function nativeCheck(currentVersion) {
@@ -137,8 +139,8 @@
       const rel = await resp.json();
       const tag = String(rel.tag_name || '');
       const latestVer = normalizeVersion(tag);
-      const hasUpdate = !!latestVer && compareVersions(latestVer, currentVersion) > 0;
       const asset = pickApkAsset(rel.assets);
+      const hasUpdate = !!asset && !!latestVer && compareVersions(latestVer, currentVersion) > 0;
       const digest = String(asset?.digest || '');
       const sha256 = digest.toLowerCase().startsWith('sha256:') ? digest.slice(7).trim().toLowerCase() : '';
       return {
@@ -193,7 +195,7 @@
     const cache = readCache();
     if (!force && !(desktop && cache.info?.hasUpdate) && cache.ts && Date.now() - cache.ts < CHECK_INTERVAL_MS && cache.info) {
       const info = cache.info;
-      const hasUpdate = !!info.version && compareVersions(info.version, currentVersion) > 0;
+      const hasUpdate = available(info, currentVersion);
       const out = { ...info, ok: true, hasUpdate, currentVersion, cached: true };
       state.latest = out;
       if (silent && (!hasUpdate || cache.skippedVersion === info.version)) {
@@ -208,6 +210,7 @@
         ? await nativeCheck(currentVersion)
         : await webCheck(currentVersion);
       if (res?.ok) {
+        res.hasUpdate = !!res.hasUpdate && available(res, currentVersion);
         state.latest = res;
         writeCache({ ts: Date.now(), info: res });
         if (silent && res.hasUpdate && cache.skippedVersion === res.version) {
@@ -225,8 +228,7 @@
   function getCached(currentVersion) {
     const cache = readCache();
     const info = state.latest || cache.info;
-    if (!info || !info.version) return null;
-    if (compareVersions(info.version, currentVersion) <= 0) return null;
+    if (!available(info, currentVersion)) return null;
     if (cache.skippedVersion && cache.skippedVersion === info.version) return null;
     return info;
   }

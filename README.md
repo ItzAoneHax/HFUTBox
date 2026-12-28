@@ -16,7 +16,7 @@
 
 面向合肥工业大学（合肥校区 / 宣城校区）学生的综合校园服务工具，基于原生 HTML、CSS 与 JavaScript 构建，支持浏览器、Android 和 Windows x64。
 
-当前版本：`v4.1.0`（`versionCode: 77`）
+当前版本：`v4.1.1`（`versionCode: 78`）
 开源仓库：[ItzAoneHax/HFUTBox](https://github.com/ItzAoneHax/HFUTBox)
 
 ## 界面预览
@@ -48,7 +48,7 @@
 - **校园卡服务**：付款码、认证码、卡包选卡、消费账单明细、挂失/解挂、卡片密码修改（安全键盘）、绑定卡片、商户流水与学校侧缴费记录筛选。
 
 ### 教务与雨课堂
-- **信息门户（WebVPN）**：统一认证登录、端侧离线验证码识别（Android 内置 ONNX Runtime + ddddocr 模型）、成绩单筛选排序、考试安排倒计时、图书馆与校方日程。
+- **信息门户（WebVPN）**：统一认证登录、端侧离线验证码识别（Windows 和 Android 内置 ONNX Runtime 与 ddddocr 模型）、成绩单筛选排序、考试安排倒计时、图书馆与校方日程。
 - **学工系统（原生内置）**：内置学工桌面及全部 11 个站内子页——节假日离返校（支持新建/修改多段去向、回家住址回填、地区检索、审核流程、撤回与延期返校）、通知公告（栏目筛选、搜索、正文安全渲染、附件下载与已读/已办理）、学工消息与平台检索、学生请假（含学风请假申请/审核流/撤回/删除）、宿舍住宿、综合测评（指标与班均对比条及公示）、奖学金、荣誉称号、困难生认定、勤工助学（含薪资明细与空余时间配置）与助学贷款。
 - **雨课堂**：支持长江版、通用版、荷塘 Pro 与黄河版四节点切换与延迟测速；微信扫码、短信与密码登录及多账号切换；实时课堂 WebSocket 联动、免扫码与动态二维码签到、自动签到、课件随堂跟页与导出 PDF、全题型答题与补交、主观题多图上传、随堂点名提醒、历史回放、出勤统计、本地 OpenAI 兼容 AI 随堂参考、题库校准与错题重练。
 
@@ -127,6 +127,8 @@ pwsh -File windows/build.ps1
 pwsh -File windows/test.ps1
 ```
 
+Windows 构建复用 `android/libs` 中的模型和字符集。打包前、安装后和覆盖更新后，脚本都会使用内置 Python 离线验证图片识别和手动输入回退。无需在用户电脑上安装 Python 或 OCR 依赖。
+
 若工作区带有 Windows 低完整性标记，构建脚本会在同盘的普通权限上级目录临时生成副本，核对哈希后移入 `windows/dist`，并检查最终安装包的完整性级别。仅测试安装和覆盖更新可运行 `pwsh -File windows/test.ps1 -InstallerOnly`。
 
 ### 发布新版本（触发自动更新）
@@ -138,6 +140,7 @@ pwsh -File windows/test.ps1
 
 ```powershell
 node tools/desktop-regression.cjs
+node tools/updater-regression.cjs
 node tools/store-regression.cjs
 node tools/onboarding-regression.cjs
 node tools/campus-regression.cjs
