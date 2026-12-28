@@ -121,8 +121,11 @@ internal sealed partial class Desktop
             cmd=e.TryGetWebMessageAsString();
             switch (cmd)
             {
-                case "dark": case "light":
-                    dark=cmd=="dark"; BackColor=dark?Color.FromArgb(17,30,44):Color.White; Invalidate(); break;
+                case string frame when System.Text.RegularExpressions.Regex.IsMatch(frame, @"\A(dark|light):#[0-9a-fA-F]{6}\z"):
+                    dark = frame.StartsWith("dark:", StringComparison.Ordinal);
+                    BackColor = ColorTranslator.FromHtml(frame[^7..]);
+                    Invalidate();
+                    break;
                 case "check":
                     if (downloading==null && pending==null) await Check();
                     else Reply(new {type="check",ok=false,error="更新已在处理中"});

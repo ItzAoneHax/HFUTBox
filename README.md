@@ -16,7 +16,7 @@
 
 面向合肥工业大学（合肥校区 / 宣城校区）学生的综合校园服务工具，基于原生 HTML、CSS 与 JavaScript 构建，支持浏览器、Android 和 Windows x64。
 
-当前版本：`v4.0.0`（`versionCode: 76`）
+当前版本：`v4.1.0`（`versionCode: 77`）
 开源仓库：[ItzAoneHax/HFUTBox](https://github.com/ItzAoneHax/HFUTBox)
 
 ## 界面预览
@@ -36,7 +36,8 @@
 ### 首页与日程管理
 - **新用户引导（多页账号向导）**：首次安装自动进入 6 步全屏向导（欢迎与校区预选 → 慧新易校与宿舍双表电费 → 信息门户统一认证 → 雨课堂节点/扫码/短信/密码与自动签到 → 智慧笑联洗衣机与凯路水控浴室手机号 → 外观速配与配置汇总），支持跨步骤学号/手机号联动、任一步骤跳过、老版本升级自动免打扰，以及在「我的 → 账号配置向导」中补配。
 - **首页** 优先显示当前或下一项日程，按时段和深浅模式显示校园封面。通过「全部服务 → 编辑」管理首页常用、卡片和快捷栏。
-- **课程表与日程**：支持周历/月历切换、左右滑动翻页，教务课表与考试安排缓存叠加自建日程；支持时长预设、冲突提示与复制到次日。
+- **课程表** 支持整周总览、单日时间线和宽屏双栏。可查看下一节课、考试和冲突安排，从空闲时段新建日程，或在本地调整单次课程的时间和教室。
+- **日程** 支持周历与月历切换、左右滑动翻页、时长预设、冲突提示和复制到次日。
 - **全局搜索**：本地检索未来 31 天内的课程、考试和日程，绑定门户后可主动提交校内搜索；电脑端支持 `Ctrl / ⌘ + K` 快捷打开。
 - **待办清单**：本机持久化，支持撤销删除与一键清除已完成事项。
 
@@ -126,10 +127,12 @@ pwsh -File windows/build.ps1
 pwsh -File windows/test.ps1
 ```
 
+若工作区带有 Windows 低完整性标记，构建脚本会在同盘的普通权限上级目录临时生成副本，核对哈希后移入 `windows/dist`，并检查最终安装包的完整性级别。仅测试安装和覆盖更新可运行 `pwsh -File windows/test.ps1 -InstallerOnly`。
+
 ### 发布新版本（触发自动更新）
-1. 递增 `js/app.js` 中的 `APP_VERSION`（如 `4.0.0`）与 `APP_VERSION_CODE`。
+1. 递增 `js/app.js` 中的 `APP_VERSION`（如 `4.1.0`）与 `APP_VERSION_CODE`。
 2. 执行 `python android/build_apk.py` 生成新 APK。
-3. 在 GitHub Releases 创建对应标签（如 `v4.0.0`）并上传 APK。发布后，`windows.yml` 工作流会构建同版本的 Windows 安装包并附加到该 Release。手动运行工作流仅生成构建产物。
+3. 在 GitHub Releases 创建对应标签（如 `v4.1.0`）并上传 APK。若未附带同版本 Windows 安装包，发布后 `windows.yml` 会自动构建并上传。手动运行工作流仅生成构建产物。
 
 ## 回归测试
 
@@ -138,6 +141,8 @@ node tools/desktop-regression.cjs
 node tools/store-regression.cjs
 node tools/onboarding-regression.cjs
 node tools/campus-regression.cjs
+node tools/timetable-regression.cjs
+python tools/webvpn-regression.py
 node tools/appearance-regression.cjs
 node tools/workflows-regression.cjs
 node tools/dashboard-regression.cjs

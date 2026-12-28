@@ -6,8 +6,8 @@
   'use strict';
 
   /* 版本号唯一出处：改这里，build_apk.py 会解析后注入 APK 的 versionCode/Name */
-  const APP_VERSION = '4.0.0';
-  const APP_VERSION_CODE = 76;
+  const APP_VERSION = '4.1.0';
+  const APP_VERSION_CODE = 77;
 
   const $ = s => document.querySelector(s);
   const $$ = s => Array.from(document.querySelectorAll(s));
@@ -733,6 +733,11 @@
       switchTab('gpa');
       if (n) toast(`已导入 ${n} 门课程`);
     });
+    if (tab === 'timetable') {
+      action(right,'navFit','整周总览',I.expand,()=>toggleWeekFit?.());
+      $('#navFit').setAttribute('aria-pressed',!!st().settings.weekFit);
+      $('#navFit').hidden=!toggleWeekFit;
+    }
     if (tab === 'timetable' && !quickbar().includes('agenda'))
       action(right,'navAgenda','日程',I.records,() => openService('agenda'));
     if (tab === 'ykt' && window.YktUI) {
@@ -984,15 +989,17 @@
           </button>`;
         }).join('')}
       </div>
-      <div class="section-head"><h2>近 7 天用电</h2><button class="text-link" data-goto="trend">用电趋势 ${TT_CHEV_R}</button></div>
-      <div class="usage-key"><span>照明</span><span>空调</span><small>单位 · 度</small></div>
-      <div class="power-bars">
-        <div class="bar-scale">${[1,.75,.5,.25,0].map(k=>`<span>${+(step*k).toFixed(2)}</span>`).join('')}</div>
-        ${week.map((d,i)=>`<button data-day="${d.date}" aria-label="${d.date} ${recorded.has(d.date)?ms.map(m=>usage(d,m)).join('，'):'未记录'}">
-          <span>${recorded.has(d.date)?ms.map(m=>`<i style="height:${100*d[m.key]/step}%"></i>`).join(''):'—'}</span>${i===6?'今天':Number(d.date.slice(-2))+'日'}
-        </button>`).join('')}
-      </div>
-      <output class="power-readout" aria-live="polite"></output>
+      <section class="weekly-usage">
+        <div class="section-head"><h2>近 7 天用电</h2><button class="text-link" data-goto="trend">用电趋势 ${TT_CHEV_R}</button></div>
+        <div class="usage-key"><span>照明</span><span>空调</span><small>单位 · 度</small></div>
+        <div class="power-bars">
+          <div class="bar-scale">${[1,.75,.5,.25,0].map(k=>`<span>${+(step*k).toFixed(2)}</span>`).join('')}</div>
+          ${week.map((d,i)=>`<button data-day="${d.date}" aria-label="${d.date} ${recorded.has(d.date)?ms.map(m=>usage(d,m)).join('，'):'未记录'}">
+            <span>${recorded.has(d.date)?ms.map(m=>`<i style="height:${100*d[m.key]/step}%"></i>`).join(''):'—'}</span>${i===6?'今天':Number(d.date.slice(-2))+'日'}
+          </button>`).join('')}
+        </div>
+        <output class="power-readout" aria-live="polite"></output>
+      </section>
       <div class="month-usage">
         <div class="section-head"><h2>本月预估电费</h2><b>${monthKnown?'¥'+money(monthCost):'—'}</b></div>
         ${budget>0 ? `<div class="budget"><progress max="${budget}" value="${monthCost}"></progress>
@@ -1331,24 +1338,28 @@
   function renderSettings(p) {
     const s = st().settings;
     p.innerHTML = `
-      <div class="section-title">宿舍用电</div>
-      <div class="group">
-        ${!isReal() ? `<button class="menu-row group-row clickable" id="meModeSw" role="switch" aria-checked="${s.mode === 'manual'}">
-          <span class="menu-icon">${I.meter}</span><span class="row-main">手动抄表</span><span class="ios-switch ${s.mode === 'manual' ? 'on' : ''}"></span></button>` : ''}
-        ${menuRow('mePrice','zap','电价','¥' + s.acPrice + ' / ¥' + s.lightPrice)}
-        ${menuRow('meBudget','trend','每月电费预算',s.monthlyBudget ? '¥' + s.monthlyBudget : '未设置')}
-        ${menuRow('meThreshold','warn','低余额提醒',s.lowThreshold ? '¥' + s.lowThreshold : '关闭')}
+      <div class="settings-column">
+        <div class="section-title">宿舍用电</div>
+        <div class="group">
+          ${!isReal() ? `<button class="menu-row group-row clickable" id="meModeSw" role="switch" aria-checked="${s.mode === 'manual'}">
+            <span class="menu-icon">${I.meter}</span><span class="row-main">手动抄表</span><span class="ios-switch ${s.mode === 'manual' ? 'on' : ''}"></span></button>` : ''}
+          ${menuRow('mePrice','zap','电价','¥' + s.acPrice + ' / ¥' + s.lightPrice)}
+          ${menuRow('meBudget','trend','每月电费预算',s.monthlyBudget ? '¥' + s.monthlyBudget : '未设置')}
+          ${menuRow('meThreshold','warn','低余额提醒',s.lowThreshold ? '¥' + s.lowThreshold : '关闭')}
+        </div>
       </div>
-      <div class="section-title">版本与更新</div>
-      <div class="group">
-        <button class="menu-row group-row clickable" id="meAutoUpdSw" role="switch" aria-checked="${s.autoCheckUpdate !== false}">
-          <span class="menu-icon">${I.refresh}</span><span class="row-main">${window.HXDesktop?'自动更新':'启动时自动检查更新'}</span><span class="ios-switch ${s.autoCheckUpdate !== false ? 'on' : ''}"></span>
-        </button>
-        ${menuRow('meCheckUpd','apps','检查更新',(() => { const u = window.AppUpdater?.getCached(APP_VERSION); return u ? '新版本 v' + u.version : 'v' + APP_VERSION; })())}
-      </div>
-      <div class="section-title">本机数据</div>
-      <div class="group">
-        ${menuRow('meReset','trash','清空本机数据','',true)}
+      <div class="settings-column">
+        <div class="section-title">版本与更新</div>
+        <div class="group">
+          <button class="menu-row group-row clickable" id="meAutoUpdSw" role="switch" aria-checked="${s.autoCheckUpdate !== false}">
+            <span class="menu-icon">${I.refresh}</span><span class="row-main">${window.HXDesktop?'自动更新':'启动时自动检查更新'}</span><span class="ios-switch ${s.autoCheckUpdate !== false ? 'on' : ''}"></span>
+          </button>
+          ${menuRow('meCheckUpd','apps','检查更新',(() => { const u = window.AppUpdater?.getCached(APP_VERSION); return u ? '新版本 v' + u.version : 'v' + APP_VERSION; })())}
+        </div>
+        <div class="section-title">本机数据</div>
+        <div class="group">
+          ${menuRow('meReset','trash','清空本机数据','',true)}
+        </div>
       </div>`;
     $('#meAutoUpdSw').onclick = () => {
       const next = st().settings.autoCheckUpdate === false;
@@ -2423,7 +2434,9 @@
     const elecLow = acLow || lightLow;
     const elecLowSub = acLow && lightLow ? '双表余额偏低' : acLow ? '空调余额偏低' : lightLow ? '照明余额偏低' : '';
     const amount = v => hidden ? '••••' : v == null ? '—' : '¥' + money(v);
-    const [day,tomorrow] = scheduleDays(today,2);
+    const showAgenda = s.settings.homeCards.includes('agenda');
+    const days = scheduleDays(today,showAgenda ? 7 : 2);
+    const [day,tomorrow] = days;
     const time = now.getHours() * 100 + now.getMinutes();
     const upcoming = day.courses.filter(c => c.t !== 'stop' && c.e > time);
     const preview = upcoming.length ? upcoming : tomorrow.courses.filter(c=>c.t !== 'stop');
@@ -2434,7 +2447,6 @@
     const washLeftMs = wash ? wash.endAt - Date.now() : 0;
     const yktLiveList = window.YktUI ? YktUI.getLiveLessons() : [];
 
-    const showAgenda = s.settings.homeCards.includes('agenda');
     const minutes = t => Math.floor(t / 100) * 60 + t % 100;
     const eventLine = (c, first) => {
       const live = showing === day && c.s <= time;
@@ -2510,6 +2522,10 @@
             <div class="section-head"><h2>${showing===day?'今日安排':'明日安排'}</h2>
               ${quick.includes('agenda')?'':`<button id="allAgenda" class="text-link">全部日程 ${TT_CHEV_R}</button>`}
             </div>
+            <div class="home-week">
+              ${days.map(d => `<button data-agenda-date="${d.date}" aria-label="${d.date} ${d.wk} ${d.courses.length}项"
+                ${d === day ? 'aria-current="date"' : ''}>${d.wk}<strong>${+d.date.slice(-2)}</strong>${d.courses.length ? '<i></i>' : ''}</button>`).join('')}
+            </div>
             ${preview.length>1 ? preview.slice(1,4).map(c=>eventLine(c,false)).join('') :
               `<div class="campus-empty">${next?'暂无其他安排':day.holiday ? escHtml(day.holiday.label) : day.courses.length?'今天的安排已结束':'今天暂无安排'}<button id="newEvent" class="text-link">添加日程</button></div>`}
           </section>
@@ -2518,6 +2534,7 @@
     wireServices(p);
     p.querySelectorAll('[data-bal-act]').forEach(b => b.onclick = () => openService(b.dataset.balAct));
     p.querySelectorAll('.campus-event,#allAgenda').forEach(b=>b.onclick=()=>openAgenda(showing.date));
+    p.querySelectorAll('[data-agenda-date]').forEach(b=>b.onclick=()=>openAgenda(b.dataset.agendaDate));
     const add = p.querySelector('#newEvent');
     if (add) add.onclick = () => editEvent({date:showing.date});
     const timer = p.querySelector('#heroLivePill');
@@ -2609,22 +2626,26 @@
           <b>${bound ? escHtml(r.studentId) : '绑定校园账号'}</b><small>${bound ? campusName() : '慧新易校'}</small></span><i class="chev"></i></button>
         ${bound ? row('meRoom','pin','宿舍',r.campus === 'xc' ? r.xcBuilding + ' 号楼 ' + r.xcRoom : r.hf.base + ' ' + r.hf.roomName) : ''}
       </section>
-      <div class="section-title">账号与服务</div>
-      <div class="group">
-        ${row('mePortal','portal','统一认证',s.webvpnUser || '未设置')}
-        ${row('meYkt','rain','雨课堂',(() => { const ys = window.YKT && YKT.getSession(); return ys ? `${ys.name || ys.school_number || '已登录'} · ${YKT.serverOf(ys.server).short}` : '未登录'; })())}
-        ${bound ? row('meProfile','user','个人信息') + row('meDevices','lock','设备管理') : ''}
-        ${row('meWasherPhone','washer','洗衣机手机号',s.washerPhone || '未设置')}
-        ${row('meBathPhone','droplet','浴室手机号',s.bathPhone || '未设置')}
-        ${window.OnboardingUI ? row('meGuide','flag','账号配置向导',(() => { const sm = OnboardingUI.accountSummary(obCtx()); return `${sm.doneCount} / ${sm.total} 已配置`; })()) : ''}
+      <div class="settings-column accounts">
+        <div class="section-title">账号与服务</div>
+        <div class="group">
+          ${row('mePortal','portal','统一认证',s.webvpnUser || '未设置')}
+          ${row('meYkt','rain','雨课堂',(() => { const ys = window.YKT && YKT.getSession(); return ys ? `${ys.name || ys.school_number || '已登录'} · ${YKT.serverOf(ys.server).short}` : '未登录'; })())}
+          ${bound ? row('meProfile','user','个人信息') + row('meDevices','lock','设备管理') : ''}
+          ${row('meWasherPhone','washer','洗衣机手机号',s.washerPhone || '未设置')}
+          ${row('meBathPhone','droplet','浴室手机号',s.bathPhone || '未设置')}
+          ${window.OnboardingUI ? row('meGuide','flag','账号配置向导',(() => { const sm = OnboardingUI.accountSummary(obCtx()); return `${sm.doneCount} / ${sm.total} 已配置`; })()) : ''}
+        </div>
       </div>
-      <div class="group">
-        ${row('meLook','tune','外观与主题',Appearance.label())}
-        ${!quickbar().includes('messages') ? row('meMessages','message','我的消息') : ''}
-        ${row('meFeedback','doc','意见反馈')}
-        ${row('meAbout','apps','关于工大盒子','v' + APP_VERSION)}
-      </div>
-      ${bound ? `<div class="group">${row('meUnbind','user','解除绑定','',true)}</div>` : ''}`;
+      <div class="settings-column">
+        <div class="group">
+          ${row('meLook','tune','外观与主题',Appearance.label())}
+          ${!quickbar().includes('messages') ? row('meMessages','message','我的消息') : ''}
+          ${row('meFeedback','doc','意见反馈')}
+          ${row('meAbout','apps','关于工大盒子','v' + APP_VERSION)}
+        </div>
+        ${bound ? `<div class="group">${row('meUnbind','user','解除绑定','',true)}</div>` : ''}
+      </div>`;
     const handlers = {
       meAccount:() => UI.openAccountSheet(), meRoom:() => UI.openAccountSheet(true),
       mePortal:() => switchTab('portal'), meYkt:() => switchTab('ykt'), meProfile:() => switchTab('profile'),
@@ -5160,39 +5181,58 @@
       <div class="sheet-title">验证码</div>
       <div class="sheet-sub">统一认证要求输入图形验证码</div>
       <div style="text-align:center;margin:6px 0 12px">
-        <img id="wvCapImg" src="data:image/jpeg;base64,${b64}" alt="验证码"
-             style="width:180px;height:64px;border-radius:10px;background:#fff;cursor:pointer;transition:opacity .15s">
-        <div style="font-size:0.71875rem;color:var(--ios-label3);margin-top:6px">看不清？点击图片换一张</div>
+        <button id="wvCapRefresh" aria-label="更换验证码">
+          <img id="wvCapImg" alt="验证码" style="display:block;width:180px;height:64px;object-fit:contain;border-radius:10px;background:#fff">
+          <span hidden>重新获取验证码</span>
+        </button>
+        <div id="wvCapHint" role="status" style="font-size:0.8125rem;color:var(--ios-label3);margin-top:6px">看不清？点击图片换一张</div>
       </div>
-      <input class="ios-input" id="wvCapCode" placeholder="输入验证码（不区分大小写）" autocomplete="off" maxlength="8" inputmode="text">
-      <button class="btn primary" id="wvCapGo" style="margin-top:14px">确定</button>`);
+      <form id="wvCapForm">
+        <input class="ios-input" id="wvCapCode" placeholder="输入图片验证码" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="8" inputmode="text">
+        <button class="btn primary" id="wvCapGo" style="margin-top:14px">确定</button>
+      </form>`);
     sheet.onDismiss = () => reject(new Error('已取消登录'));
     const img = sheet.querySelector('#wvCapImg');
     const input = sheet.querySelector('#wvCapCode');
-    setTimeout(() => input.focus(), 350);
-    sheet.querySelector('#wvCapGo').onclick = () => {
-      const code = input.value.trim();
+    const change = sheet.querySelector('#wvCapRefresh');
+    const hint = sheet.querySelector('#wvCapHint');
+    const submit = sheet.querySelector('#wvCapGo');
+    sheet.querySelector('#wvCapForm').onsubmit = event => {
+      event.preventDefault();
+      if (submit.disabled || sheet.inert) return;
+      const code = input.value.normalize('NFKC').trim();
       if (!code) return toast('请输入验证码', false);
+      submit.disabled = true;
       resolve(code);
       closeSheet();
     };
-    img.onclick = async () => {
-      if (typeof refresh !== 'function') {   // 兼容旧调用方：关层重开
-        closeSheet();
-        reject(new Error('__refresh__'));
-        return;
-      }
-      img.style.opacity = '.4';
+    async function showImage(first) {
+      change.disabled = input.disabled = submit.disabled = true;
+      change.querySelector('span').hidden = true;
+      img.style.display = 'block';
+      img.style.visibility = 'hidden';
+      input.value = '';
+      hint.textContent = '正在获取验证码…';
       try {
-        const nb = await refresh();
-        img.src = 'data:image/jpeg;base64,' + nb;
-        input.value = '';
-        toast('已换一张验证码');
-      } catch (e) {
-        toast(e.message || '刷新验证码失败', false);
+        const data = first || await refresh();
+        img.src = 'data:image/jpeg;base64,' + data;
+        await img.decode();
+        if (!sheet.isConnected || sheet.inert) return;
+        img.style.visibility = '';
+        input.disabled = submit.disabled = false;
+        hint.textContent = '看不清？点击图片换一张';
+        input.focus({ preventScroll:true });
+      } catch (err) {
+        hint.textContent = (err.name === 'EncodingError' ? '验证码图片加载失败' : err.message) + '，点击重试';
+        img.style.display = 'none';
+        img.removeAttribute('src');
+        change.querySelector('span').hidden = false;
+      } finally {
+        change.disabled = false;
       }
-      img.style.opacity = '';
-    };
+    }
+    change.onclick = () => showImage();
+    showImage(b64);
   });
   WebVpn.hooks.toast = toast;
 
@@ -5633,14 +5673,16 @@
   async function renderPortal(p) {
     p.innerHTML = `<div class="group">
       ${menuRow('wvSetPwd','portal','统一认证',st().settings.webvpnUser || '登录')}
-      <div class="info-row"><span class="ik">连接状态</span><span id="vpnStatus">检查中…</span></div>
+      <div class="info-row"><span class="ik">连接状态</span><span id="vpnStatus" class="iv" role="status">检查中…</span></div>
       </div>${serviceGrid(['grades','exams','lib','xg'].map(Campus.find))}`;
     wireServices(p);
     const status = p.querySelector('#vpnStatus');
     const btn = p.querySelector('#wvSetPwd');
+    let loginStarted = false;
     btn.onclick = async () => {
       const credentials = await WebVpn.hooks.passwordPrompt();
       if (!credentials) return;
+      loginStarted = true;
       btn.disabled = true;
       status.textContent = '登录中…';
       try {
@@ -5648,26 +5690,20 @@
         if (window.XgUI && XgUI.clearCache) XgUI.clearCache();
         if (currentTab === 'portal') renderPortal(p);
       } catch (e) {
-        status.textContent = '未登录';
-        toast(e.message,false);
+        status.textContent = e.message;
       } finally { btn.disabled = false; }
     };
     try {
       const result = await WebVpn.check();
-      if (!btn.disabled) status.textContent = result.ok ? '已登录' : result.error ? '暂不可用' : '未登录';
-    } catch { status.textContent = '暂不可用'; }
+      if (!loginStarted) status.textContent = result.ok ? '已登录' : result.error ? '暂不可用' : '未登录';
+    } catch { if (!loginStarted) status.textContent = '暂不可用'; }
   }
 
   /* ---------- 课程表（原生周视图） ---------- */
-  /* 马卡龙色板：[标题色, 块底色]，柔和但保正文字对比度（14 色） */
+  /* 课表与桌面小组件共享课程色，周视图按主题生成底色和文字色。 */
   const TT_COLORS = [
-    ['#F27BAD', 'rgba(242,123,173,.16)'], ['#F8924C', 'rgba(248,146,76,.15)'],
-    ['#E9BC37', 'rgba(233,188,55,.17)'],  ['#A6CF4D', 'rgba(166,207,77,.16)'],
-    ['#2FC9AE', 'rgba(47,201,174,.15)'],  ['#38C2DA', 'rgba(56,194,218,.15)'],
-    ['#3D9DF2', 'rgba(61,157,242,.15)'],  ['#7D8CF5', 'rgba(125,140,245,.15)'],
-    ['#AD85F0', 'rgba(173,133,240,.16)'], ['#F58282', 'rgba(245,130,130,.16)'],
-    ['#3FCF74', 'rgba(63,207,116,.15)'],  ['#CE9260', 'rgba(206,146,96,.15)'],
-    ['#FB8E6C', 'rgba(251,142,108,.15)'], ['#D973C9', 'rgba(217,115,201,.16)']
+    '#F27BAD', '#F8924C', '#E9BC37', '#A6CF4D', '#2FC9AE', '#38C2DA', '#3D9DF2',
+    '#7D8CF5', '#AD85F0', '#F58282', '#3FCF74', '#CE9260', '#FB8E6C', '#D973C9'
   ];
   const WEEKDAY_CN = ['', '周一', '周二', '周三', '周四', '周五', '周六', '周日'];
   const TT_CHEV_L = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg>';
@@ -5945,8 +5981,18 @@
   /* 调课条目与教务记录的"同一天同一门课"匹配：
    * 周课按 weekIndex+weekday；缺 weekIndex 的单次课按显式日期 */
   function ttSameDay(sc, e) {
+    if (sc.semStart && e.semStart && sc.semStart!==e.semStart) return false;
     if (sc.weekIndex != null) return +sc.weekIndex === +e.weekIndex && +sc.weekday === +e.weekday;
     return e.weekIndex == null && sc.date === e.date;
+  }
+  // 旧版停课记录没有起始时间，继续按当天匹配。
+  function ttCancelled(sc,c) {
+    return c.lessonId===sc.lessonId && ttSameDay(sc,c) && (c.startTime==null || +c.startTime===+sc.startTime);
+  }
+  function ttSemesterAdjustments(start) {
+    const {moves,cancels}=ttNotes().adjust;
+    const inTerm=it=>!it.semStart || it.semStart===start;
+    return {moves:moves.filter(inTerm),cancels:cancels.filter(inTerm)};
   }
   /* 挪课原记录是否已从教务消失（教务删课/改时段/正式调课）→ 该条调整失效待核对 */
   function ttMoveStale(list, m) {
@@ -5956,6 +6002,8 @@
   /* 教务是否已把该课正式排到挪入位置（与教务同步，本地条目可清理） */
   function ttMoveSynced(list, semStartDate, m) {
     const wk = ttWeekNo(semStartDate, m.newDate), wd = ttWeekday(m.newDate);
+    if (m.roomOnly) return list.some(sc=>sc.lessonId===m.lessonId && ttSameDay(sc,m) &&
+      +sc.startTime===+m.startTime && ttRoom(sc)===m.room);
     return list.some(sc => sc.lessonId === m.lessonId && +sc.startTime === +m.newStart
       && sc.weekIndex != null && +sc.weekIndex === wk && +sc.weekday === wd);
   }
@@ -5972,7 +6020,7 @@
     const rest = ttRestOf(dateStr);
     const notice = cal.notice[dateStr] || null;
     const school = ttSchoolOf(dateStr);
-    const adj = ttNotes().adjust;
+    const adj = ttSemesterAdjustments(semStartDate);
     const list = (table && table.scheduleList) || [];
     const week = ttWeekNo(semStartDate, dateStr);
     const courses = [], stops = [];
@@ -5980,9 +6028,10 @@
       if (sc.weekIndex != null) {
         if (+sc.weekIndex !== week || sc.weekday == null || +sc.weekday !== school.asWeekday) return;
       } else if (sc.date !== dateStr) return;
-      if (adj.moves.some(m => m.lessonId === sc.lessonId && +m.startTime === +sc.startTime && ttSameDay(sc, m)))
+      if (adj.moves.some(m => m.lessonId === sc.lessonId && +m.startTime === +sc.startTime && ttSameDay(sc, m)
+        && !(m.roomOnly && ttRoom(sc)===m.room)))
         return;   // 本地已挪走：原位不显示
-      if (adj.cancels.some(c => c.lessonId === sc.lessonId && ttSameDay(sc, c)))
+      if (adj.cancels.some(c => ttCancelled(sc,c)))
         stops.push(sc);   // 停课一次：灰显保留位置
       else courses.push(sc);
     });
@@ -5995,7 +6044,7 @@
    * stale=原记录已消失（待用户核对，keep=true 后不再报） */
   function ttAdjustHealth(table, semStartDate) {
     const list = (table && table.scheduleList) || [];
-    const adj = ttNotes().adjust;
+    const adj = ttSemesterAdjustments(semStartDate);
     const synced = [], stale = [];
     adj.moves.forEach(m => {
       if (m.keep === true) return;
@@ -6004,7 +6053,7 @@
     });
     adj.cancels.forEach(c => {
       if (c.keep === true) return;
-      if (!list.some(sc => sc.lessonId === c.lessonId && ttSameDay(sc, c)))
+      if (!list.some(sc => ttCancelled(sc,c)))
         stale.push(Object.assign({ _k: 'cancel' }, c));
     });
     return { synced, stale };
@@ -6027,24 +6076,32 @@
     });
     if (cols.length === 2) root.insertAdjacentHTML('beforeend', '<div class="tp-band"></div>');
     const idx = cols.map(() => 0);
-    let timer = null;
-    wheels.forEach((el, ci) => el.addEventListener('scroll', () => {
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        idx[ci] = Math.round(el.scrollTop / ROW);
-        onChange && onChange(idx.slice());
-      }, 90);
-    }, { passive: true }));
-    const placeSoon = (el, i, tries) => {
-      el.scrollTop = i * ROW;
-      if (Math.abs(el.scrollTop - i * ROW) > 1 && tries > 0)
-        requestAnimationFrame(() => placeSoon(el, i, tries - 1));
+    const commit = () => {
+      const next = wheels.map((el,i)=>Math.max(0,Math.min(cols[i].vals.length-1,Math.round(el.scrollTop/ROW))));
+      if (next.every((v,i)=>v===idx[i])) return;
+      next.forEach((v,i)=>idx[i]=v);
+      onChange?.(next);
     };
+    wheels.forEach((el,ci)=>{
+      el.tabIndex=0;
+      el.setAttribute('aria-label',cols[ci].label);
+      el.addEventListener('scroll',commit,{passive:true});
+      el.onclick = e=>{
+        const opt = e.target.closest('.tp-opt');
+        if (opt) { el.scrollTop=([...el.children].indexOf(opt)-1)*ROW; commit(); }
+      };
+      el.onkeydown = e=>{
+        if (!['ArrowUp','ArrowDown'].includes(e.key)) return;
+        e.preventDefault();
+        el.scrollTop+=e.key==='ArrowUp'?-ROW:ROW;
+        commit();
+      };
+    });
     return {
-      el: root,
+      el:root,commit,
       set: vals => vals.forEach((v, ci) => {
-        idx[ci] = v;   // 逻辑值先行：视觉定位失败（动画期间被吞）也不能让回调读到旧值
-        placeSoon(wheels[ci], v, 10);
+        idx[ci] = v;
+        wheels[ci].scrollTop = v*ROW;
       })
     };
   }
@@ -6087,6 +6144,92 @@
     return color;
   }
 
+  const ttMinutes = t => Math.floor(t/100)*60 + t%100;
+  const ttShortDate = date => `${+date.slice(5,7)}/${+date.slice(8)}`;
+  const ttDuration = minutes => minutes<60 ? `${minutes} 分钟` :
+    `${Math.floor(minutes/60)} 小时${minutes%60?' '+minutes%60+' 分':''}`;
+  const ttRoom = sc => sc.customPlace || sc.room?.nameZh || sc.roomName || '';
+  const ttTeachers = (sc,lesson) => [...new Set([sc.personName,...(lesson?.teacherAssignmentList || []).map(t=>t?.name)].filter(Boolean))].join('、');
+
+  // 教务节次是时间轴的锚点。仅在早晚或课间确实有安排时才加入对应的时段。
+  function ttTimeAxis(units, entries, rowHeight) {
+    const rows = [];
+    function gap(startTime,endTime) {
+      if (startTime >= endTime) return;
+      const used = entries.filter(e=>e.start<endTime && e.end>startTime &&
+        (e.start>=startTime || e.end<=endTime));
+      if (!used.length) return;
+      rows.push({
+        startTime: Math.max(startTime,Math.min(...used.map(e=>e.start))),
+        endTime: Math.min(endTime,Math.max(...used.map(e=>e.end))),
+        extra:true
+      });
+    }
+    let prev = 0;
+    units.forEach((u,i)=>{
+      gap(prev,u.startTime);
+      rows.push({...u,number:i+1});
+      prev = u.endTime;
+    });
+    if (units.length) gap(prev,2359);
+    else {
+      // 无学校节次的空课表使用真实起止时间，不虚构节次或把全天压成一行。
+      const starts = [...new Set(entries.map(e=>e.start))].sort((a,b)=>a-b);
+      const last = Math.max(...entries.map(e=>e.end));
+      starts.forEach((s,i)=>gap(s,starts[i+1] ?? last));
+    }
+    let top = 0;
+    rows.forEach(row=>{
+      row.top=top;
+      row.height=row.extra && ttMinutes(row.endTime)-ttMinutes(row.startTime)<45 ? Math.min(54,rowHeight) : rowHeight;
+      top+=row.height;
+    });
+    return rows;
+  }
+
+  function ttY(rows,time) {
+    for (const row of rows) {
+      if (time<=row.startTime) return row.top;
+      if (time<row.endTime) return row.top+row.height*(ttMinutes(time)-ttMinutes(row.startTime))/
+        (ttMinutes(row.endTime)-ttMinutes(row.startTime));
+    }
+    const last=rows.at(-1);
+    return last ? last.top+last.height : 0;
+  }
+
+  // 分开处理真实冲突与短日程最小点击高度造成的视觉重叠。
+  function ttPlaceDay(items,rows) {
+    const groups = [];
+    const maxTop = Math.max(0,ttY(rows,2400)-30);
+    for (const item of items) {
+      item.conflict = !item.stopped && items.some(o=>o!==item && !o.stopped && o.start<item.end && item.start<o.end);
+      const top = Math.min(ttY(rows,item.start),maxTop);
+      const bottom = Math.max(ttY(rows,item.end),top+30);
+      const last = groups.at(-1);
+      if (last && top<last.bottom) {
+        last.bottom = Math.max(bottom,last.bottom);
+        last.items.push(item);
+      } else groups.push({top,bottom,items:[item]});
+    }
+    return groups;
+  }
+
+  // 合并占用区间，避免连堂、嵌套冲突和已经停掉的课产生虚假空档。
+  function ttFreeTimes(items,start,end) {
+    const result = [];
+    const add = until => {
+      const minutes = ttMinutes(until)-ttMinutes(start);
+      if (minutes>=30) result.push({start,end:until,minutes});
+    };
+    for (const item of items) {
+      if (item.stopped || item.end<=start || item.start>=end) continue;
+      add(item.start);
+      start = Math.max(start,item.end);
+    }
+    add(end);
+    return result;
+  }
+
   /* ---------- 桌面小组件（APK）：推送今日起 21 天课表 ----------
    * 纯离线计算：只读 localStorage 缓存（学期元信息 / 课表 / 考试 / 自定义日程），
    * 不发任何网络请求；原生侧按当天日期现取现渲染，跨天翻转不依赖应用存活。
@@ -6125,8 +6268,8 @@
           courses.push({
             n:(lesson?.courseName || '课程') + (moved ? '（调入）' : stop ? '（停课）' : ''),
             s:+(moved ? sc.newStart : sc.startTime), e:+(moved ? sc.newEnd : sc.endTime),
-            r:stop ? '' : moved ? sc.room || '' : sc.roomName || sc.room?.nameZh || sc.customPlace || '',
-            c:stop ? '#8E8E93' : TT_COLORS[(colors[sc.lessonId] || 0) % TT_COLORS.length][0], t
+            r:stop ? '' : moved ? sc.room || '' : ttRoom(sc),
+            c:stop ? '#8E8E93' : TT_COLORS[(colors[sc.lessonId] || 0) % TT_COLORS.length], t
           });
         }
         dv.courses.forEach(sc => add(sc,'course'));
@@ -6268,8 +6411,10 @@
 
 
   /* 跨天自动跟随（页内「今天/本周」随日期翻转，不依赖网络刷新）：全局一份 */
-  let ttRolloverTimer = null;
+  let ttRolloverTimer = null, ttResize = null, toggleWeekFit = null;
   function ttRolloverStop() {
+    ttResize?.disconnect();
+    ttResize = toggleWeekFit = null;
     clearInterval(ttRolloverTimer); ttRolloverTimer = null;
     if (window.__ttMouseUp) {
       window.removeEventListener('mouseup',window.__ttMouseUp);
@@ -6283,10 +6428,11 @@
 
   async function renderTimetable(p) {
     ttRolloverStop();   // 重新进入先停掉上一份监听，避免旧闭包盖掉新界面
-    const rowHeight = st().settings.density==='compact' ? 70 : 84;
+    const normalHeight = st().settings.density==='compact' ? 70 : 84;
     const generation = p.generation = (p.generation || 0) + 1;
     const active = () => currentTab === 'timetable' && p.generation === generation;
-    const state = { semId: null, week: null, weekPinned: false, semPinned: false,
+    $('#navFit').hidden=true;
+    const state = { semId: null, week: null, weekPinned: false, semPinned: false, followToday:true, single:false,
                     table: null, meta: null, refreshing: false, refreshFailed: false,
                     exams: WebVpn.E5.cachedExams(), examsLoading: false, weekExamCount: 0 };
 
@@ -6297,8 +6443,10 @@
     } catch (e) {
       if (!active()) return;
       p.innerHTML = `<div class="empty-hint">${I.warn}<br>${escHtml(e.message || '课表获取失败')}</div>
-        <button class="btn ghost" style="margin-top:10px" id="ttRetryTop">重试</button>`;
+        <div class="event-actions"><button id="ttRetryTop">${I.refresh}重试</button>
+          <button id="ttLocal">${I.calendar}日程</button></div>`;
       p.querySelector('#ttRetryTop').onclick = () => renderTimetable(p);
+      p.querySelector('#ttLocal').onclick = () => openAgenda(fmtDate(new Date()));
       return;
     }
 
@@ -6308,7 +6456,7 @@
     const hit = state.meta.semesters.find(s => s.startDate <= today && s.endDate >= today);
     state.semId = (hit || state.meta.semesters[0]).id;
     loadExams();
-    await loadAndDraw(true);
+    await loadAndDraw();
     if (!active()) return;
 
     /* 跨天自动跟随：日期一变就重算「今天/本周」并重绘，全程本地计算——
@@ -6323,7 +6471,10 @@
       const sem = state.meta.semesters.find(s => s.id === state.semId);
       if (!sem) return;
       const w = ttNowWeek(state.table, sem);
-      if (!state.weekPinned && state.table.weeks.includes(w)) state.week = w;
+      if (!state.weekPinned && state.table.weeks.includes(w)) {
+        state.week = w;
+        state.followToday = true;
+      }
       draw();
     };
     ttRolloverTimer = setInterval(dayTick, 30000);
@@ -6341,6 +6492,36 @@
         .finally(() => { state.examsLoading = false; });
     }
 
+    function pickSemester() {
+      portalPicker('选择学期',state.meta.semesters.map(s=>({name:s.nameZh || s.nameEn,id:s.id})),it=>{
+        if (it.id===state.semId) return;
+        state.semPinned=true;
+        state.weekPinned=false;
+        changeSemester(it.id);
+      });
+    }
+
+    function changeSemester(id) {
+      $('#navFit').hidden=true;
+      state.semId=id;
+      state.table=state.rows=state.day=null;
+      state.followToday=true;
+      p.innerHTML='<div class="tt-empty">正在获取课表…</div>';
+      loadAndDraw();
+    }
+
+    function setTable(table) {
+      // 教务可能只下发有课的周，考试周和自建日程仍要可以到达。
+      const sem = state.meta.semesters.find(s=>s.id===state.semId);
+      const total = ttWeekNo(sem.startDate,sem.endDate);
+      const range = new Set((table.weeks || []).map(Number).filter(Number.isInteger));
+      for (let i=1;i<=Math.min(total,54);i++) range.add(i);
+      if (!range.size) range.add(1);
+      const weeks = [...range].sort((a,b)=>a-b);
+      state.table = {...table,weeks,currentWeek:+table.currentWeek};
+      if (!state.weekPinned || !weeks.includes(state.week)) pickDefaultWeek();
+    }
+
     function pickDefaultWeek() {
       const t = state.table;
       const sem = state.meta.semesters.find(s => s.id === state.semId);
@@ -6349,7 +6530,7 @@
     }
 
     /* 缓存优先：本地有则秒出，网络只在后台刷新；无缓存则等一次在线拉取 */
-    async function loadAndDraw(pickWeek) {
+    async function loadAndDraw() {
       /* 节假日在线校准（TTL 7 天，静默失败）：拿到新数据后重绘并复查调休提醒 */
       const sem0 = state.meta.semesters.find(s => s.id === state.semId);
       if (sem0) {
@@ -6363,9 +6544,8 @@
       state.refreshing = false;
       const cached = WebVpn.E5.cachedTable(semId);
       if (cached) {
-        state.table = cached;
+        setTable(cached);
         state.refreshFailed = false;
-        if (pickWeek) pickDefaultWeek();
         draw();
         refresh(true);
         return;
@@ -6373,18 +6553,19 @@
       try {
         const loaded = await WebVpn.E5.courseTable(semId, { fresh: true });
         if (!active() || state.semId !== semId) return;
-        state.table = loaded;
-        if (pickWeek) pickDefaultWeek();
+        setTable(loaded);
         state.refreshFailed = false;
         draw();
         refreshMetaQuietly();
       } catch (e) {
         if (!active() || state.semId !== semId) return;
-        const el = p.querySelector('#ttBody') || p;
+        const el = p;
         el.innerHTML = `<div class="empty-hint">${I.warn}<br>${escHtml(e.message || '课表获取失败')}</div>
-          <button class="btn ghost" style="margin-top:10px" id="ttRetry0">重试</button>`;
+          <button class="btn ghost" style="margin-top:10px" id="ttRetry0">重试</button>
+          <button class="btn ghost" id="ttOtherSem">选择学期</button>`;
+        el.querySelector('#ttOtherSem').onclick = pickSemester;
         const rb = p.querySelector('#ttRetry0');
-        if (rb) rb.onclick = () => loadAndDraw(pickWeek);
+        if (rb) rb.onclick = () => loadAndDraw();
       }
     }
 
@@ -6400,8 +6581,7 @@
         if (!active() || state.semId !== semId) return;
         state.refreshing = false;
         if (currentTab !== 'timetable') return;
-        state.table = t;
-        if (!state.weekPinned) pickDefaultWeek();
+        setTable(t);
         draw();
         refreshMetaQuietly();
       } catch (e) {
@@ -6421,7 +6601,7 @@
         state.meta = m;
         const t2 = fmtDate(new Date());
         const hit2 = m.semesters.find(s => s.startDate <= t2 && s.endDate >= t2) || m.semesters[0];
-        if (hit2 && hit2.id !== state.semId) { state.semId = hit2.id; loadAndDraw(true); return; }
+        if (hit2 && hit2.id !== state.semId) { changeSemester(hit2.id); return; }
         if (currentTab === 'timetable') draw();
       }).catch(() => { /* 元信息刷新失败不影响课表展示 */ });
     }
@@ -6431,279 +6611,382 @@
       return l ? (l.courseName || l.nameZh || l.name || ('课程' + lid)) : ('课程' + lid);
     }
 
-    /* 本周考试叠加：日期落在本周的考试按真实起止时间比例定位到节次网格——
-     * 节次区间内线性插值，节次间隙跨接，不吸附整格（19:00 开考但没有节次
-     * 从 19:00 开始时，块从间隙里的 19:00 处起、高度=实际时长） */
-    function rowPos(units, t) {
-      const mins = v => Math.floor(v / 100) * 60 + v % 100;   // hhmm 数字非线性，先换算分钟
-      const tm = mins(t);
-      if (tm <= mins(units[0].startTime)) return 0;
-      for (let i = 0; i < units.length; i++) {
-        const us = mins(units[i].startTime), ue = mins(units[i].endTime);
-        if (tm <= ue) {
-          if (tm <= us) {
-            const prevEnd = i > 0 ? mins(units[i - 1].endTime) : us;
-            return prevEnd >= us ? i : i - 1 + (tm - prevEnd) / (us - prevEnd);
-          }
-          return ue > us ? i + (tm - us) / (ue - us) : i;
+    function fitHeight(count) {
+      if (!st().settings.weekFit || !count) return normalHeight;
+      const tabbar=$('#tabbar').getBoundingClientRect(), pages=pagesEl.getBoundingClientRect();
+      const bottom=tabbar.top>pages.top ? Math.min(pages.bottom,tabbar.top) : pages.bottom;
+      const sideRail=tabbar.top<=pages.top;
+      const controls=sideRail && pages.width>=540 ? 118 : 148;
+      return Math.max(30,Math.min(normalHeight,Math.floor((bottom-pages.top-controls)/count)));
+    }
+
+    function weekItems(t,dates,views) {
+      const nd = ttNotes(), colors = ttAssignColors(t);
+      const perDay = views.map((dv,i)=>{
+        const date = dates[i], items = [];
+        function course(sc,stopped=false) {
+          const id = sc.lessonId, start = +sc.startTime, end = +sc.endTime || ttAddMin(start,45);
+          const key = sc.__move?.date || sc.date || date;
+          items.push({sc,stopped,date,start,end,name:lessonName(id),room:ttRoom(sc),
+            teacher:ttTeachers(sc,t.lessonMap?.[id]), note:nd.once[`${key}|${id}`] || nd.lesson[id] || '',
+            color:stopped ? '#8E8E93' : TT_COLORS[colors[id] ?? 0],
+            type:stopped ? '停课' : sc.__move?.roomOnly ? '换教室' : sc.__move ? '调入' : ''});
+        }
+        dv.courses.forEach(sc=>course(sc));
+        dv.stops.forEach(sc=>course(sc,true));
+        dv.movedIn.forEach(m=>course({lessonId:m.lessonId,weekday:i+1,startTime:m.newStart,endTime:m.newEnd,
+          date:m.date,weekIndex:m.weekIndex,roomName:m.room || '',__move:m}));
+        for (const ev of nd.events) if (ev.date===date)
+          items.push({ev,date,start:+ev.start,end:+ev.end,name:ev.title,room:ev.note || '',color:'#00b5aa',type:'日程'});
+        return items;
+      });
+      for (const ex of state.exams || []) {
+        const tm = ttParseExamTime(ex.time);
+        const day = tm && perDay[dates.indexOf(tm.date)];
+        if (day) day.push({ex,tm,date:tm.date,start:tm.start,end:tm.end,name:ex.name,room:ex.room || ex.building || '',
+          note:nd.exam[`${tm.date}|${tm.start}-${tm.end}`] || '',color:'#ff9f0a',type:'考试'});
+      }
+      return perDay.map(items=>items.sort((a,b)=>a.start-b.start || b.end-a.end));
+    }
+
+    function openItem(item) {
+      if (item.ev) return openEventEditor(null,item.ev,afterEvent);
+      if (item.ex) return showExamSheet(item);
+      showBlockSheet(item);
+    }
+
+    function afterEvent(date) {
+      if (date) {
+        const sem=state.meta.semesters.find(s=>s.id===state.semId);
+        const w=ttWeekNo(sem.startDate,date);
+        if (state.table.weeks.includes(w)) {
+          state.week=w;
+          state.day=ttWeekDates(sem.startDate,w).indexOf(date);
+          state.followToday=false;
+          state.weekPinned=!state.dates.includes(date) || state.weekPinned;
+        } else {
+          toast('日程已保存',true,{label:'查看',fn:()=>openAgenda(date)});
         }
       }
-      return units.length;   // 晚于末节结束
+      draw();
     }
 
-    function clockLine() {
-      const line = p.querySelector('.tt-grid:not(.out) .tt-clock');
-      const units = state.units;
-      if (!line || !units?.length) return;
+    function entryLine(item,time,lead=false) {
+      const {start,end,name,room,note,teacher,type,color,conflict} = item;
+      const live = !item.stopped && start<=time && time<end;
+      const progress = live ? 100*(ttMinutes(time)-ttMinutes(start))/(ttMinutes(end)-ttMinutes(start)) : 0;
+      const left = ttMinutes(live ? end : start)-ttMinutes(time);
+      const when = live ? `剩 ${ttDuration(left)}` : lead ? (left<=60 ? `${left} 分钟后` : '下一项') : '';
+      const detail = [room,teacher].filter(Boolean).join(' · ');
+      return `<button class="campus-event tt-entry${lead?' leading':''}" data-item="${item.index}"
+        style="--dot:${color};--elapsed:${progress}%">
+        <span class="event-time">${hhmm(start)}<small>${hhmm(end)}</small></span><i></i>
+        <span class="event-detail"><b>${type ? `<em>${type}</em> `:''}${escHtml(name)}</b>
+          <small>${when ? `<em>${when}</em> `:''}${conflict?'<strong>时间重叠</strong> ':''}${escHtml(detail)}</small>
+          ${note ? `<small>${escHtml(note)}</small>` : ''}</span>${TT_CHEV_R}</button>`;
+    }
+
+    function dayStatus(day) {
+      const {rest,notice,school} = state.views[day];
+      if (notice) return `按${WEEKDAY_CN[school.asWeekday]}`;
+      if (rest) return rest.name;
+      return school.source==='official-workday' ? '补班' : '';
+    }
+
+    function dayPanel(time) {
+      const {day,dates,perDay,units,views} = state;
+      const date = dates[day], items = perDay[day], status = dayStatus(day);
+      const isToday = date===fmtDate(new Date());
+      const now = isToday ? time : -1;
+      const first = units[0]?.startTime || 800, last = units.at(-1)?.endTime || 2200;
+      const isRest = views[day].rest && !views[day].notice;
+      const busy = isRest ? items.filter(item=>!item.sc || item.sc.__move) : items;
+      const next = isToday && busy.find(item=>!item.stopped && item.end>now);
+      const gaps = ttFreeTimes(busy,Math.max(first,now),last);
+      const selected = p.querySelector('.tt-panel');
+      const active = selected.querySelector(':focus');
+      const focusKey = active && (active.id ? '#'+active.id : active.matches('summary,[data-from]') ?
+        'summary' : `[data-item="${active.dataset.item}"]`);
+      selected.innerHTML = `<div class="tt-panel-head">
+        <h2>${+date.slice(5,7)}月${+date.slice(8)}日 <small>${WEEKDAY_CN[day+1]}</small></h2>
+        <button id="ttAdjust" aria-label="假期与调休">${escHtml(status || '调休')}${I.down}</button>
+        <button id="ttAdd" aria-label="新建日程">${I.plus}</button>
+      </div>
+      ${items.length ? `<div class="tt-lines">${items.map(item=>entryLine(item,busy.includes(item)?now:-1,item===next)).join('')}</div>` :
+        `<div class="tt-empty">${I.calendar}当天暂无安排</div>`}
+      ${gaps.length && date>=fmtDate(new Date()) ? `<details class="tt-free"${state.free?' open':''}>
+        <summary>空闲时段 <small>${gaps.length}</small>${I.down}</summary>
+        ${gaps.map(g=>`<button data-from="${g.start}" data-until="${g.end}">
+          ${hhmm(g.start)} – ${hhmm(g.end)}<small>${ttDuration(g.minutes)}</small>${I.plus}</button>`).join('')}
+      </details>`:''}`;
+      if (focusKey) selected.querySelector(focusKey)?.focus({preventScroll:true});
+      const add = (start,end)=>openEventEditor({date,start,end},null,afterEvent);
+      selected.querySelector('#ttAdjust').onclick = ()=>showDaySheet(date);
+      selected.querySelector('#ttAdd').onclick = ()=>{
+        const next = ttAddMin(time,15-(time%100)%15);
+        const s = isToday ? Math.min(2300,Math.max(first,next)) : first;
+        add(s, Math.min(2359,ttAddMin(s,60)));
+      };
+      selected.querySelectorAll('[data-from]').forEach(b=>b.onclick=()=>add(+b.dataset.from,+b.dataset.until));
+      const free = selected.querySelector('.tt-free');
+      if (free) free.ontoggle = ()=>{ if (free.isConnected) state.free=free.open; };
+    }
+
+    function clockLine(force=false) {
+      if (!active() || !state.rows) return;
       const now = new Date(), time = now.getHours()*100+now.getMinutes();
-      line.hidden = time<units[0].startTime || time>units[units.length-1].endTime;
-      if (!line.hidden) line.style.top = rowPos(units,time)*rowHeight+'px';
+      if (!force && time===state.time) return;
+      state.time = time;
+      const line = p.querySelector('.tt-grid:not(.out) .tt-clock'), rows = state.rows;
+      if (line && rows.length) {
+        line.hidden = time<rows[0].startTime || time>=rows.at(-1).endTime;
+        if (!line.hidden) line.style.top = ttY(rows,time)+'px';
+      }
+      const day = state.dates.indexOf(fmtDate(now));
+      const current = state.views[day];
+      const next = state.perDay[day]?.find(it=>!it.stopped && it.end>time &&
+        !(it.sc && !it.sc.__move && current.rest && !current.notice));
+      const lead = p.querySelector('.tt-lead');
+      const html = next ? entryLine(next,time,true) : '';
+      if (lead.innerHTML || html) lead.innerHTML = html;
+      if (force || state.day===day) dayPanel(time);
     }
 
-    function weekExams(units, dates) {
-      if (!state.exams || !units.length) return [];
-      const inWeek = new Set(dates);
-      return state.exams.map(ex => {
-        const tm = ttParseExamTime(ex.time);
-        if (!tm || !inWeek.has(tm.date)) return null;
-        const p1 = Math.min(rowPos(units, tm.start), units.length - 0.4);   // 钳制在网格内
-        let p2 = Math.max(rowPos(units, tm.end), p1 + 22 / rowHeight);             // 最小可见高度 22px
-        p2 = Math.min(p2, units.length);
-        if (p2 <= p1) return null;
-        /* +2/-2：与白格可见顶端对齐（格子有 2px 上边缝），底端与格子齐平 */
-        return { ex, tm, top: p1 * rowHeight + 2, h: (p2 - p1) * rowHeight - 2 };
-      }).filter(Boolean);
+    function block(item,style) {
+      const {sc,ev,ex,type,name,room,note,start,end} = item;
+      const cls = ev ? 'tt-event' : ex ? 'tt-exam' : item.stopped ? 'tt-stop' : sc.__move ? 'tt-moved' : '';
+      const sub = item.stopped ? '停课一次' : [ex?'考试':'',room].filter(Boolean).join(' ');
+      const title=escHtml([type,name,hhmm(start)+'–'+hhmm(end),room,note].filter(Boolean).join(' '));
+      return `<button class="tt-block ${cls}" data-item="${item.index}" style="--tt-color:${item.color};${style}"
+        aria-label="${title}" title="${title}">
+        ${sc?.__move ? `<i class="tt-mv">${sc.__move.roomOnly?'换教室':'调入'}</i>`:''}
+        <b>${escHtml(name)}</b><span>${escHtml(sub)}</span>${note && !item.stopped?`<span>${escHtml(note)}</span>`:''}</button>`;
     }
 
-    /* 自定义日程叠加：与考试同款比例定位 */
-    function weekEvents(units, dates) {
-      if (!units.length) return [];
-      const inWeek = new Set(dates);
-      return ttNotes().events.filter(ev => inWeek.has(ev.date)).map(ev => {
-        const tm = { date: ev.date, start: +ev.start, end: +ev.end, weekday: ttWeekday(ev.date) };
-        const p1 = Math.min(rowPos(units, tm.start), units.length - 0.4);
-        let p2 = Math.max(rowPos(units, tm.end), p1 + 22 / rowHeight);
-        p2 = Math.min(p2, units.length);
-        if (p2 <= p1) return null;
-        return { ev, tm, top: p1 * rowHeight + 2, h: (p2 - p1) * rowHeight - 2 };
-      }).filter(Boolean);
+    function weekBlocks() {
+      const {perDay,rows} = state;
+      const regular = [], overlays = [];
+      perDay.forEach((day,col)=>{
+        for (const {top,bottom,items} of ttPlaceDay(day,rows)) {
+          const h = bottom-top, item = items[0];
+          const style = `grid-column:${col+1} / span 1;top:${top}px;--duration:${h}px`;
+          if (items.length===1) {
+            const startRow = rows.findIndex(r=>r.top===top);
+            const endRow = rows.findIndex(r=>r.top+r.height===bottom);
+            if (item.sc && startRow>=0 && endRow>=startRow) {
+              regular.push(block(item,`grid-column:${col+2};grid-row:${startRow+1} / ${endRow+2}`));
+            } else overlays.push(block(item,style));
+          } else if (items.length===2 && h>=68 && !items.some(it=>it.sc?.__move)) {
+            overlays.push(`<div class="tt-stack${item.conflict?' clash':''}" style="${style}">${items.map(it=>block(it,'')).join('')}</div>`);
+          } else {
+            const conflict = items.some(it=>it.conflict);
+            const exam = items.find(it=>it.ex);
+            const name = (exam || item).name;
+            const title = escHtml(items.map(it=>hhmm(it.start)+' '+it.name).join('、'));
+            overlays.push(`<button class="tt-block tt-bundle" data-bundle="${items.map(it=>it.index).join(',')}"
+              title="${title}" style="${style};--tt-color:${conflict?'#e98d48':item.color}">
+              <b>${escHtml(name)}</b><span>${exam?'考试 ':''}${items.length} 项${conflict?'重叠':''}</span></button>`);
+          }
+        }
+      });
+      return {regular:regular.join(''),overlays:overlays.join('')};
+    }
+
+    function updateSelection() {
+      const {day,single} = state;
+      p.querySelector('.tt-workspace').classList.toggle('single',single);
+      const mode = p.querySelector('#ttMode');
+      mode.innerHTML = single ? `${I.calendar}周表` : `${I.records}单日`;
+      mode.setAttribute('aria-label',single?'切换到周表':'切换到单日');
+      p.querySelectorAll('.tt-day').forEach((el,i)=>el.setAttribute('aria-pressed',i===day));
+      p.querySelectorAll('.tt-slot').forEach(el=>el.classList.toggle('selected',el.dataset.date===state.dates[day]));
+    }
+
+    function chooseDay(i,single) {
+      state.day = i;
+      state.single = single;
+      state.followToday = false;
+      updateSelection();
+      dayPanel(state.time);
+      if (getComputedStyle(p.querySelector('.tt-wrap')).display==='none')
+        pagesEl.scrollTop=0;
+    }
+
+    function weekPicker() {
+      const sem = state.meta.semesters.find(s=>s.id===state.semId);
+      const today = fmtDate(new Date());
+      const sheet = openSheet(`<div class="sheet-title">选择周次</div>
+        <div class="tt-weeks">${state.table.weeks.map(w=>{
+          const ds = ttWeekDates(sem.startDate,w);
+          return `<button data-week="${w}" aria-pressed="${w===state.week}">
+            第 ${w} 周${ds.includes(today)?' · 本周':''}<small>${ttShortDate(ds[0])} – ${ttShortDate(ds[6])}</small></button>`;
+        }).join('')}</div>`);
+      sheet.querySelectorAll('[data-week]').forEach(btn=>btn.onclick=()=>{
+        const target = +btn.dataset.week;
+        closeSheet();
+        if (target===state.week) return;
+        const dir = Math.sign(target-state.week);
+        state.week=target;
+        state.weekPinned=true;
+        drawSliding(dir);
+      });
+      const current = sheet.querySelector('[aria-pressed=true]');
+      if (current) sheet.scrollTop = current.offsetTop - (sheet.clientHeight-current.offsetHeight)/2;
     }
 
     function draw() {
-      if (!active()) return;
-      const sem = state.meta.semesters.find(s => s.id === state.semId);
-      const t = state.table;
-      const nowW = ttNowWeek(t, sem);   // 「本周」按当前日期推算，跨天自动跟上
-      /* 7 个日视图（列）：休息/上课日/停课/挪课都在 ttAdjust 内统一裁决 */
-      const dates = ttWeekDates(sem.startDate, state.week);
-      const dayViews = dates.map(d => ttAdjust(t, sem.startDate, d));
-      const weekCourseCnt = dayViews.reduce((n, dv) => n + dv.courses.length, 0);
-      /* 节次行：优先学校 timetable-layout；无则由数据推导（每节 45 分钟） */
-      let units = (t.units || []).slice().sort((a, b) => a.indexNo - b.indexNo);
+      if (!active() || !state.table) return;
+      const sem = state.meta.semesters.find(s=>s.id===state.semId);
+      const t = state.table, todayStr = fmtDate(new Date());
+      const dates = state.dates = ttWeekDates(sem.startDate,state.week);
+      const views = state.views = dates.map(d=>ttAdjust(t,sem.startDate,d));
+      const perDay = state.perDay = weekItems(t,dates,views);
+      const items = perDay.flat();
+      const current = dates.indexOf(todayStr);
+      if (state.followToday && current>=0) state.day = current;
+      if (state.day==null) state.day=Math.max(0,perDay.findIndex(day=>day.length));
+      const units = (t.units || []).map(u=>({...u,startTime:+u.startTime,endTime:+u.endTime || ttAddMin(+u.startTime,45)}))
+        .sort((a,b)=>a.startTime-b.startTime);
       if (!units.length) {
-        const starts = [...new Set(dayViews.flatMap(dv =>
-          dv.courses.concat(dv.stops).map(b=>b.startTime).concat(dv.movedIn.map(m=>+m.newStart))))].sort((a,b)=>a-b);
-        if (!starts.length) {
-          for (const day of scheduleDays(dates[0],7))
-            for (const c of day.courses) if (!starts.includes(c.s)) starts.push(c.s);
-          starts.sort((a,b)=>a-b);
-        }
-        units = starts.map((s, i) => ({ indexNo: i + 1, startTime: s, endTime: ttAddMin(s, 45) }));
+        const starts = [...new Set((t.scheduleList || []).map(sc=>+sc.startTime).filter(Number.isFinite))].sort((a,b)=>a-b);
+        starts.forEach((s,i)=>units.push({startTime:s,endTime:Math.min(starts[i+1] || 2359,ttAddMin(s,45))}));
       }
-      units.forEach(u => { if (u.endTime == null) u.endTime = ttAddMin(u.startTime, 45); });
-      state.units = units;   // 挪课编辑器/详情弹层复用同一节次表
-      const todayStr = fmtDate(new Date());
-      const colorMap = ttAssignColors(t);
-
-      /* 列定位不再用 sc.weekday（学校通知列显示的是"按周几"的课）：col = 日期列序 */
-      const blocksOut = [];
-      dayViews.forEach((dv, di) => {
-        const col = di + 1;
-        dv.courses.forEach(sc => {
-          const si = units.findIndex(u => u.startTime === sc.startTime);
-          if (si < 0) return;
-          const ei = units.findIndex(u => u.endTime === sc.endTime);
-          const span = ei >= si ? ei - si + 1 : 1;
-          const ci = colorMap[sc.lessonId];
-          const [c1, c2] = TT_COLORS[ci != null ? ci : Math.abs(sc.lessonId || 0) % TT_COLORS.length];
-          blocksOut.push({ sc, col, si, span, c1, c2 });
-        });
-        /* 停课一次：原位灰显（删除线），点击详情可恢复教务安排 */
-        dv.stops.forEach(sc => {
-          const si = units.findIndex(u => u.startTime === sc.startTime);
-          if (si < 0) return;
-          const ei = units.findIndex(u => u.endTime === sc.endTime);
-          blocksOut.push({ sc, col, si, span: ei >= si ? ei - si + 1 : 1, stopped: true });
-        });
-        /* 本次挪入：虚线框 + 「调」角标；合成 sc 供详情/注释沿用 */
-        dv.movedIn.forEach(m => {
-          const si = units.findIndex(u => u.startTime === +m.newStart);
-          if (si < 0) return;
-          const ei = units.findIndex(u => u.endTime === +m.newEnd);
-          const ci = colorMap[m.lessonId];
-          const [c1, c2] = TT_COLORS[ci != null ? ci : Math.abs(m.lessonId || 0) % TT_COLORS.length];
-          const sc = { lessonId: m.lessonId, weekday: col, startTime: +m.newStart, endTime: +m.newEnd,
-            date: m.date, weekIndex: m.weekIndex, roomName: m.room || '', __move: m };
-          blocksOut.push({ sc, col, si, span: ei >= si ? ei - si + 1 : 1, c1, c2, moved: true });
-        });
+      state.units = units;
+      items.forEach((it,index)=>{
+        it.index=index;
+        if (!it.sc) return;
+        it.si = units.findIndex(u=>u.startTime===it.start);
+        const ei = units.findIndex(u=>u.endTime===it.end);
+        it.span = it.si>=0 && ei>=it.si ? ei-it.si+1 : 1;
+        it.standard = it.si>=0 && ei>=it.si;
       });
-      state.dropped = weekCourseCnt - blocksOut.filter(b => !b.stopped && !b.moved).length;
-      const examsOut = weekExams(units, dates);
-      state.weekExamCount = examsOut.length;
-      const eventsOut = weekEvents(units, dates);
-      state.weekSchedCount = eventsOut.length;
-      /* 课程块注释：单次注释优先，其次课程通用注释；块内直接展示在教室下方 */
-      const nd = ttNotes();
-      const courseNote = sc =>
-        nd.once[`${sc.date}|${sc.lessonId}`] || nd.lesson[sc.lessonId] || '';
-      const examNote = x => nd.exam[`${x.tm.date}|${x.tm.start}-${x.tm.end}`] || '';
-
-      /* 假期列（与「休」状态字同条件：休息且无学校通知）：整列染色 + 连续列合并
-       * 成一条区间名条——连续假期在视觉上就是一整块色区，一条名字管整段连休 */
-      const holCols = dayViews.map(dv => !!(dv.rest && !dv.notice));
-      const holRuns = [];
-      holCols.forEach((on, i) => {
+      const axis = ttTimeAxis(units,items,normalHeight);
+      state.height=fitHeight(axis.length);
+      const rows = state.rows = state.height===normalHeight ? axis : ttTimeAxis(units,items,state.height);
+      const {regular,overlays} = weekBlocks();
+      state.weekExamCount = items.filter(it=>it.ex).length;
+      state.weekSchedCount = items.filter(it=>it.ev).length;
+      const holCols = views.map(dv=>!!(dv.rest && !dv.notice));
+      const bands = [];
+      holCols.forEach((on,i)=>{
         if (!on) return;
-        const run = holRuns[holRuns.length - 1];
-        if (run && run.end === i - 1) run.end = i;
-        else holRuns.push({ start: i, end: i });
+        const last = bands.at(-1), name = views[i].rest.name;
+        if (last?.end===i-1) { last.end=i; last.names.add(name); }
+        else bands.push({start:i,end:i,names:new Set([name])});
       });
-      holRuns.forEach(r => {
-        const names = [];
-        for (let i = r.start; i <= r.end; i++)
-          if (!names.includes(dayViews[i].rest.name)) names.push(dayViews[i].rest.name);
-        r.label = names.join('·');
-      });
-
+      const thisSem = state.meta.semesters.find(s=>s.startDate<=todayStr && todayStr<=s.endDate);
+      const canReset = thisSem && (thisSem.id!==state.semId ||
+        (current<0 && t.weeks.includes(ttWeekNo(sem.startDate,todayStr))));
       p.innerHTML = `
-        <button class="tt-semester" id="ttSemBtn">${escHtml(sem.nameZh || sem.nameEn)} ${I.down}</button>
-        <div class="tt-bar">
-          <button class="tt-nav" id="ttPrev" ${state.week===t.weeks[0]?"disabled":""} aria-label="上一周">${TT_CHEV_L}</button>
-          <button class="tt-weekbtn" id="ttWeekBtn">第 ${state.week} 周${state.week === nowW ? ' · 本周' : ''}</button>
-          <button class="tt-nav" id="ttNext" ${state.week===t.weeks[t.weeks.length-1]?"disabled":""} aria-label="下一周">${TT_CHEV_R}</button>
-          ${state.week !== nowW && t.weeks.includes(nowW) ? '<button id="ttToday">本周</button>' : ''}
-        </div>
-        <div class="tt-wrap">
-          <div class="tt-grid" style="grid-template-rows:44px ${units.length?`repeat(${units.length},${rowHeight}px)`:''}">
-            <div class="tt-corner"></div>
-            ${dates.map((d, i) => {
-              const dv = dayViews[i];
-              /* 状态字四选一：无（普通上课日）/ 休（休息且无通知，红）/ 班（官方补班
-               * 且无通知，灰）/ 蓝字周几（学校通知且 ≠ 自然星期）。解释性文字进 sheet */
-              let st = '', stc = '';
-              if (dv.school.source === 'school') {
-                if (dv.school.asWeekday !== i + 1) { st = WEEKDAY_CN[dv.school.asWeekday].slice(1); stc = 'wd'; }
-              } else if (dv.rest) { st = '休'; stc = 'rest'; }
-              else if (dv.school.source === 'official-workday') { st = '班'; stc = 'work'; }
-              return `
-              <div class="tt-day ${d === todayStr ? 'today' : ''}${holCols[i] ? ' hol' : ''}" data-date="${d}">
-                ${st ? `<i class="tt-st ${stc}">${st}</i>` : ''}
-                <span>${WEEKDAY_CN[i + 1]}</span>
-                <small>${+d.slice(5, 7)}/${+d.slice(8)}</small>
-              </div>`;
-            }).join('')}
-            ${units.map((u, i) => `
-              <div class="tt-time" style="grid-row:${i + 2}"><span>${i + 1}</span><small>${hhmm(u.startTime)}</small><small>${hhmm(u.endTime)}</small></div>
-              ${[1, 2, 3, 4, 5, 6, 7].map(d2 => `<div class="tt-slot${holCols[d2 - 1] ? ' hol' : ''}" data-date="${dates[d2 - 1]}" data-start="${u.startTime}" data-end="${u.endTime}" aria-label="${dates[d2-1]} ${hhmm(u.startTime)} 新建日程" style="grid-column:${d2 + 1};grid-row:${i + 2}"></div>`).join('')}`).join('')}
-            ${blocksOut.map(b => b.stopped ? `
-              <button class="tt-block tt-stop" style="grid-column:${b.col + 1};grid-row:${b.si + 2}/span ${b.span}">
-                <b>${escHtml(lessonName(b.sc.lessonId))}</b>
-                <span>停课一次</span>
-              </button>` : `
-              <button class="tt-block${b.moved ? ' tt-moved' : ''}" style="grid-column:${b.col + 1};grid-row:${b.si + 2}/span ${b.span};background:${b.c2};border-color:${b.moved ? b.c1 + 'aa' : b.c1 + '33'}">
-                ${b.moved ? '<i class="tt-mv">调</i>' : ''}
-                <b style="color:${b.c1}">${escHtml(lessonName(b.sc.lessonId))}</b>
-                <span>${escHtml((b.sc.room && b.sc.room.nameZh) || b.sc.roomName || '')}${b.moved ? ' · 调入' : ''}</span>
-                ${courseNote(b.sc) ? `<span>${escHtml(courseNote(b.sc))}</span>` : ''}
-              </button>`).join('')}
-            <div class="tt-overlay">
-              ${dates.includes(todayStr) && units.length ? `<i class="tt-clock" hidden
-                style="left:calc((100% + 2px) / 7 * ${dates.indexOf(todayStr)})"></i>` : ''}
-              ${holRuns.map(r => {
-                const n = r.end - r.start + 1;
-                return `<div class="tt-holband" style="left:calc((100% - 12px) / 7 * ${r.start} + ${2 * r.start}px);width:calc((100% - 12px) / 7 * ${n} + ${2 * (n - 1)}px)">${escHtml(r.label)}</div>`;
-              }).join('')}
-              ${examsOut.map(x => `
-                <button class="tt-block tt-exam" style="left:calc((100% - 12px) / 7 * ${x.tm.weekday - 1} + ${2 * (x.tm.weekday - 1)}px);width:calc((100% - 12px) / 7);top:${x.top}px;height:${x.h}px">
-                  <b>${escHtml(x.ex.name)}</b>
-                  <span>考试·${escHtml(x.ex.room || '')}${examNote(x) ? '·' + escHtml(examNote(x)) : ''}</span>
-                </button>`).join('')}
-              ${eventsOut.map(x => `
-                <button class="tt-block tt-event" style="left:calc((100% - 12px) / 7 * ${x.tm.weekday - 1} + ${2 * (x.tm.weekday - 1)}px);width:calc((100% - 12px) / 7);top:${x.top}px;height:${x.h}px">
-                  <b>${escHtml(x.ev.title)}</b>
-                  <span>${x.ev.note ? escHtml(x.ev.note) : '日程'}</span>
-                </button>`).join('')}
-            </div>
+        <div class="tt-toolbar">
+          <button class="tt-semester" id="ttSemBtn"><span>${escHtml(sem.nameZh || sem.nameEn)}</span>${I.down}</button>
+          <div class="tt-bar">
+            <button class="tt-nav" id="ttPrev" ${state.week===t.weeks[0]?'disabled':''} aria-label="上一周">${TT_CHEV_L}</button>
+            <button class="tt-weekbtn" id="ttWeekBtn">第 ${state.week} 周${current>=0?' · 本周':''}${I.down}</button>
+            <button class="tt-nav" id="ttNext" ${state.week===t.weeks.at(-1)?'disabled':''} aria-label="下一周">${TT_CHEV_R}</button>
+            ${canReset ? '<button id="ttToday">本周</button>' : ''}
           </div>
         </div>
-        <div id="ttFoot"></div>
-        <div id="ttBody"></div>`;
+        <div class="tt-workspace${st().settings.weekFit?' fit':''}">
+          <div class="tt-main">
+            <div class="tt-lead"></div>
+            <div class="tt-head">
+              <button id="ttMode"></button><span class="tt-month">${+dates[0].slice(5,7)}月</span>
+              ${dates.map((d,i)=>{
+                const dv=views[i];
+                let st='', stc='';
+                if (dv.school.source==='school') {
+                  if (dv.school.asWeekday!==i+1) { st=WEEKDAY_CN[dv.school.asWeekday].slice(1); stc='wd'; }
+                } else if (dv.rest) { st='休'; stc='rest'; }
+                else if (dv.school.source==='official-workday') { st='班'; stc='work'; }
+                const count = perDay[i].filter(it=>!it.stopped).length;
+                return `<button class="tt-day${i===current?' today':''}${holCols[i]?' hol':''}" data-date="${d}"
+                  aria-label="${d} ${WEEKDAY_CN[i+1]} ${escHtml(dayStatus(i))} ${count}项">
+                  ${st?`<i class="tt-st ${stc}">${st}</i>`:''}
+                  <span>${WEEKDAY_CN[i+1]}</span><small>${ttShortDate(d)}</small>
+                  <i class="tt-load${perDay[i].some(it=>it.conflict)?' clash':''}">${'<i></i>'.repeat(Math.min(4,count))}</i>
+                </button>`;
+              }).join('')}
+            </div>
+            <div class="tt-wrap">
+              <div class="tt-grid" style="grid-template-rows:${rows.map(row=>row.height+'px').join(' ') || 'none'}">
+                ${rows.map((u,i)=>`
+                  <div class="tt-time${u.extra?' extra':''}" style="grid-row:${i+1}" aria-label="${hhmm(u.startTime)} – ${hhmm(u.endTime)}">${u.extra ? I.clock : `<span>${u.number}</span>`}
+                    <small>${hhmm(u.startTime)}</small><small>${hhmm(u.endTime)}</small></div>
+                  ${dates.map((d,j)=>`<div class="tt-slot${j===current?' today':''}${holCols[j]?' hol':''}"
+                    data-date="${d}" data-start="${u.startTime}" data-end="${u.endTime}" aria-label="${d} ${hhmm(u.startTime)} 新建日程"
+                    style="grid-column:${j+2};grid-row:${i+1}"></div>`).join('')}`).join('')}
+                ${regular}
+                ${rows.length?`<div class="tt-overlay">
+                  ${current>=0 ? `<i class="tt-clock" hidden style="grid-column:${current+1} / span 1"></i>`:''}
+                  ${bands.map(r=>`<div class="tt-holband" style="grid-column:${r.start+1} / ${r.end+2}"><span>${escHtml([...r.names].join('·'))}</span></div>`).join('')}
+                  ${overlays}
+                </div>`:''}
+              </div>
+              ${items.length?'':'<div class="tt-empty">本周暂无安排</div>'}
+            </div>
+          </div>
+          <aside class="tt-panel"></aside>
+        </div>
+        <div id="ttFoot"></div>`;
 
-      drawFooter();
-      const body = p.querySelector('#ttBody');
-      const weekAllCnt = dayViews.reduce((n, dv) =>
-        n + dv.courses.length + dv.stops.length + dv.movedIn.length, 0);
-      if (!weekAllCnt) {
-        body.insertAdjacentHTML('afterbegin',
-          `<div class="empty-hint" style="padding:18px 0 6px">${(examsOut.length || eventsOut.length) ? '本周无课程，仅有考试/日程安排' : '本周无课程'}</div>`);
+      updateSelection();
+      $('#navFit').hidden=false;
+      toggleWeekFit=()=>{
+        if (!active() || !state.table) return;
+        const weekFit=getComputedStyle(p.querySelector('.tt-wrap')).display==='none' || !st().settings.weekFit;
+        Store.updateSettings({weekFit});
+        $('#navFit').setAttribute('aria-pressed',weekFit);
+        state.single=false;
+        draw();
+        pagesEl.scrollTop=0;
+      };
+      if (!ttResize) {
+        ttResize=new ResizeObserver(()=>{
+          if (active() && state.rows && state.height!==fitHeight(state.rows.length)) draw();
+        });
+        ttResize.observe(pagesEl);
       }
-
-      const shiftWeek = dir => {
-        const i = t.weeks.indexOf(state.week);
-        if (i < 0) return false;
-        const j = i + dir;
-        if (j < 0 || j >= t.weeks.length) return false;   // 学期首尾周停住，不跨学期
-        state.week = t.weeks[j]; state.weekPinned = true; drawSliding(dir);
+      drawFooter();
+      function shiftWeek(dir) {
+        const i = t.weeks.indexOf(state.week), j=i+dir;
+        if (i<0 || j<0 || j>=t.weeks.length) return false;
+        state.week=t.weeks[j]; state.weekPinned=true;
+        drawSliding(dir);
         return true;
-      };
+      }
       const todayButton = p.querySelector('#ttToday');
-      if (todayButton) todayButton.onclick = () => {
-        const dir = nowW > state.week ? 1 : -1;
-        state.week = nowW; state.weekPinned = false; drawSliding(dir);
+      if (todayButton) todayButton.onclick = ()=>{
+        state.followToday=true;
+        state.weekPinned=state.semPinned=false;
+        if (thisSem.id!==state.semId) return changeSemester(thisSem.id);
+        const before=state.week;
+        pickDefaultWeek();
+        drawSliding(Math.sign(state.week-before));
       };
-      p.querySelector('#ttPrev').onclick = () => shiftWeek(-1);
-      p.querySelector('#ttNext').onclick = () => shiftWeek(1);
-      p.querySelector('#ttWeekBtn').onclick = () => {
-        const from = t.weeks.indexOf(state.week);
-        portalPicker('选择周次',
-          t.weeks.map(w => ({ name: `第 ${w} 周${w === nowW ? '（本周）' : ''}`, w })),
-          it => {
-            const to = t.weeks.indexOf(it.w);
-            state.week = it.w; state.weekPinned = true;
-            drawSliding(to >= from ? 1 : -1);
-          });
-      };
-      p.querySelector('#ttSemBtn').onclick = () => {
-        portalPicker('选择学期',
-          state.meta.semesters.map(s => ({ name: s.nameZh || s.nameEn, id: s.id })),
-          it => { state.semId = it.id; state.semPinned = true; state.weekPinned = false; loadAndDraw(true); });
-      };
+      p.querySelector('#ttPrev').onclick = ()=>shiftWeek(-1);
+      p.querySelector('#ttNext').onclick = ()=>shiftWeek(1);
+      p.querySelector('#ttWeekBtn').onclick = weekPicker;
+      p.querySelector('#ttSemBtn').onclick = pickSemester;
       const grid = p.querySelector('.tt-grid');
-      /* 点列头（日期）= 「这一天」sheet：休息日与学校通知分开写，不直接改状态 */
-      p.querySelectorAll('.tt-day').forEach(el => el.onclick = () => {
-        if (grid.dataset.swiped) return;
-        showDaySheet(el.dataset.date);
+      p.querySelector('#ttMode').onclick = ()=>chooseDay(state.day,!state.single);
+      p.querySelectorAll('.tt-day').forEach((el,i)=>el.onclick = ()=>{
+        const wide = getComputedStyle(p.querySelector('#ttMode')).display==='none';
+        chooseDay(i,!wide);
       });
-      grid.querySelectorAll('.tt-block:not(.tt-exam):not(.tt-event)').forEach((el,idx) => el.onclick = () => {
-        if (grid.dataset.swiped) return;   // 滑动翻周后的松手点击不弹详情
-        showBlockSheet(blocksOut[idx]);
-      });
-      grid.querySelectorAll('.tt-exam').forEach((el,idx) => el.onclick = () => {
-        if (grid.dataset.swiped) return;
-        showExamSheet(examsOut[idx]);
-      });
-      grid.querySelectorAll('.tt-event').forEach((el,idx) => el.onclick = () => {
-        if (grid.dataset.swiped) return;
-        openEventEditor(null, eventsOut[idx].ev, draw);
-      });
-      /* 点击空白格 = 在该日期/时段新建日程 */
-      p.querySelectorAll('.tt-slot').forEach(el => el.onclick = () => {
-        if (grid.dataset.swiped) return;
-        openEventEditor({ date: el.dataset.date, start: +el.dataset.start, end: +el.dataset.end }, null, draw);
-      });
-      clockLine();
+      p.querySelector('.tt-workspace').onclick = e=>{
+        const btn=e.target.closest('[data-item],[data-bundle],.tt-slot');
+        if (!btn || grid.dataset.swiped) return;
+        if (btn.dataset.bundle) {
+          const list=btn.dataset.bundle.split(',').map(k=>items[k]);
+          const sheet=openSheet(`<div class="sheet-title">${ttShortDate(list[0].date)} · ${list.length} 项安排</div>
+            ${list.map(it=>entryLine(it,-1)).join('')}`);
+          sheet.querySelectorAll('[data-item]').forEach(b=>b.onclick=()=>openItem(items[b.dataset.item]));
+        } else if (btn.dataset.item) openItem(items[btn.dataset.item]);
+        else openEventEditor({date:btn.dataset.date,start:+btn.dataset.start,end:+btn.dataset.end},null,afterEvent);
+      };
+      clockLine(true);
       bindSwipe(shiftWeek);
-      /* 课表/考试/日程数据变化都会重绘：顺带把最新快照推给桌面小组件（去抖合并） */
       ttWidgetPush();
     }
 
@@ -6780,7 +7063,7 @@
         ${state.refreshFailed ? `<div class="tt-hint">本地课表${upd ? ' · ' + escHtml(upd) : ''} · <a href="javascript:void 0" id="ttRetry">重试同步</a></div>` : ''}
         ${adjCnt ? `<div class="tt-hint">教务课表已更新：${adjCnt} 条本地调整待核对 · <a href="javascript:void 0" id="ttAdjReview">去处理</a></div>` : ''}
         <p style="text-align:center;font-size:0.71875rem;color:var(--ios-label3);margin:8px 0 4px">
-          共 ${t.weeks.length} 教学周${state.weekExamCount ? ` · 本周 ${state.weekExamCount} 场考试` : ''}${state.weekSchedCount ? ` · ${state.weekSchedCount} 个日程` : ''}${state.dropped ? ` · ${state.dropped} 条非常规时间段课程未上图` : ''}${state.refreshing ? ' · 正在更新…' : (!state.refreshFailed && upd ? ' · 更新于 ' + escHtml(upd) : '')}
+          共 ${t.weeks.length} 教学周${state.weekExamCount ? ` · 本周 ${state.weekExamCount} 场考试` : ''}${state.weekSchedCount ? ` · ${state.weekSchedCount} 个日程` : ''}${state.refreshing ? ' · 正在更新…' : (!state.refreshFailed && upd ? ' · 更新于 ' + escHtml(upd) : '')}
         </p>`;
       const rb = p.querySelector('#ttRetry');
       if (rb) rb.onclick = () => refresh(false);   // 重试 = 交互式（允许弹登录/验证码）
@@ -6793,24 +7076,21 @@
       const mv = sc.__move;   // 挪入块：携带本地 move 记录
       const sem = state.meta.semesters.find(s => s.id === state.semId);
       const les = (state.table.lessonMap || {})[sc.lessonId] || {};
-      const units = state.units || [];
-      const u1 = units.find(u => u.startTime === sc.startTime);
-      const u2 = units.find(u => u.endTime === sc.endTime);
-      const time = `${u1 ? u1.startTimeText : hhmm(sc.startTime)} ~ ${u2 ? u2.endTimeText : hhmm(sc.endTime)}`;
-      const teachers = [sc.personName, ...((les.teacherAssignmentList || []).map(t2 => t2.name))]
-        .filter((v, i, a) => v && a.indexOf(v) === i).join('、');
+      const time = `${hhmm(b.start)} – ${hhmm(b.end)}`;
+      const teachers = b.teacher;
+      const noteDate = mv?.date || sc.date || b.date;
       const nd = ttNotes();
-      const onceKey = `${sc.date}|${sc.lessonId}`;
+      const onceKey = `${noteDate}|${sc.lessonId}`;
       const onceText = nd.once[onceKey] || '';
       const allText = nd.lesson[sc.lessonId] || '';
       /* 时间/日期行：挪入块显示 教务原时间 → 新时间 */
-      const timeRow = mv
+      const timeRow = mv && !mv.roomOnly
         ? `${WEEKDAY_CN[mv.weekday]} ${hhmm(mv.startTime)}~${hhmm(mv.endTime)} → ${WEEKDAY_CN[ttWeekday(mv.newDate)]} ${hhmm(mv.newStart)}~${hhmm(mv.newEnd)}`
-        : `${WEEKDAY_CN[sc.weekday]} ${time}（第${b.si + 1}${b.span > 1 ? '-' + (b.si + b.span) : ''}节）`;
-      const dateRow = mv
+        : `${WEEKDAY_CN[ttWeekday(b.date)]} ${time}${b.standard ? `（第${b.si + 1}${b.span > 1 ? '-' + (b.si + b.span) : ''}节）` : ''}`;
+      const dateRow = mv && !mv.roomOnly
         ? `${mv.date || '第' + mv.weekIndex + '周'} → ${mv.newDate}（第 ${ttWeekNo(sem.startDate, mv.newDate)} 周）`
-        : `${sc.date || ''} · 第 ${sc.weekIndex || state.week} 周`;
-      const roomStr = sc.customPlace || (sc.room && sc.room.nameZh) || sc.roomName || '';
+        : `${b.date} · 第 ${state.week} 周`;
+      const roomStr = b.room;
       openSheet(`
         <div class="sheet-title">${escHtml(les.courseName || lessonName(sc.lessonId))}</div>
         ${mv || b.stopped ? `<div class="sheet-sub">${mv ? '本地调课' : '停课一次'}</div>` : ''}
@@ -6829,12 +7109,12 @@
             ? `<div class="info-row clickable" id="nbUndoStop"><span class="ik">停课一次</span><span class="iv" style="color:var(--ios-blue)">恢复教务</span></div>`
             : mv
               ? `<div class="info-row clickable" id="nbUndoMove"><span class="ik">本地调课</span><span class="iv" style="color:var(--ios-blue)">恢复教务</span></div>`
-              : `<div class="info-row clickable" id="nbStop"><span class="ik">停课一次</span><span class="iv">不上课</span></div>
-                 <div class="info-row clickable" id="nbMove"><span class="ik">调整时间</span><span class="iv">挪到其他时间</span></div>`}
+              : `<div class="info-row clickable" id="nbStop"><span class="ik">停课一次</span></div>
+                 <div class="info-row clickable" id="nbMove"><span class="ik">调整时间或教室</span><i class="chev"></i></div>`}
         </div>
         <div class="section-title">注释</div>
         <div class="info-rows">
-          <div class="info-row clickable" id="nbOnce"><span class="ik">本次（${(sc.date || '').slice(5)}）</span><span class="iv">${onceText ? escHtml(onceText) : '添加'}</span></div>
+          <div class="info-row clickable" id="nbOnce"><span class="ik">本次（${b.date.slice(5)}）</span><span class="iv">${onceText ? escHtml(onceText) : '添加'}</span></div>
           <div class="info-row clickable" id="nbAll"><span class="ik">通用（每周）</span><span class="iv">${allText ? escHtml(allText) : '添加'}</span></div>
         </div>
         <div class="event-actions" style="margin-top:10px">
@@ -6849,7 +7129,7 @@
         closeSheet();
         switchTab('focus');
       };
-      sheet.querySelector('#nbOnce').onclick = () => openNoteEditor(`本次注释 · ${sc.date}`,
+      sheet.querySelector('#nbOnce').onclick = () => openNoteEditor(`本次注释 · ${b.date}`,
         onceText, v => { const d2 = ttNotes(); if (v) d2.once[onceKey] = v; else delete d2.once[onceKey]; if (!ttNotesSave(d2)) return false; draw(); });
       sheet.querySelector('#nbAll').onclick = () => openNoteEditor('课程通用注释（每周生效）',
         allText, v => { const d2 = ttNotes(); if (v) d2.lesson[sc.lessonId] = v; else delete d2.lesson[sc.lessonId]; if (!ttNotesSave(d2)) return false; draw(); });
@@ -6857,8 +7137,8 @@
       const nbStop = sheet.querySelector('#nbStop');
       if (nbStop) nbStop.onclick = () => {
         const d2 = ttNotes();
-        const exists = d2.adjust.cancels.some(c => c.lessonId === sc.lessonId && ttSameDay(sc, c));
-        if (!exists) d2.adjust.cancels.push({ date: sc.date || null,
+        const exists = d2.adjust.cancels.some(c => ttCancelled({...sc,semStart:sem.startDate},c));
+        if (!exists) d2.adjust.cancels.push({ date: sc.date || null,semStart:sem.startDate,startTime:sc.startTime,
           weekIndex: sc.weekIndex != null ? +sc.weekIndex : null,
           weekday: sc.weekday != null ? +sc.weekday : null, lessonId: sc.lessonId });
         if (!ttNotesSave(d2)) return;
@@ -6870,7 +7150,7 @@
       const nbUndoStop = sheet.querySelector('#nbUndoStop');
       if (nbUndoStop) nbUndoStop.onclick = () => {
         const d2 = ttNotes();
-        d2.adjust.cancels = d2.adjust.cancels.filter(c => !(c.lessonId === sc.lessonId && ttSameDay(sc, c)));
+        d2.adjust.cancels = d2.adjust.cancels.filter(c => !ttCancelled({...sc,semStart:sem.startDate},c));
         if (!ttNotesSave(d2)) return;
         closeSheet(); draw();
         toast('已恢复教务安排');
@@ -6903,23 +7183,25 @@
       }
       const dayLabels = dayList.map(d =>
         `${+d.slice(5, 7)}/${+d.slice(8)} ${WEEKDAY_CN[ttWeekday(d)]}`);
-      const unitLabels = units.map((u, i) => `第${i + 1}节 ${hhmm(u.startTime)}`);
+      const unitLabels = units.slice(0,units.length-b.span+1).map((u, i) => `第${i + 1}节 ${hhmm(u.startTime)}`);
       /* 默认定位：目标 = 原课日期（本周该列），起节 = 原节 */
-      const defDate = sc.date || addDays(ttWeekDates(sem.startDate, state.week)[0], (sc.weekday || 1) - 1);
+      const defDate = b.date;
       let dIdx = Math.max(0, dayList.indexOf(defDate));
-      let uIdx = b.si;
+      let uIdx = Math.max(0,b.si);
       let armed = false;   // 冲突确认：第一次点保存提示，第二次放行
       const sheet = openSheet(`
-        <div class="sheet-title">调整时间 · ${escHtml(lessonName(sc.lessonId))}</div>
-        <div class="sheet-sub">教务原时间：${WEEKDAY_CN[sc.weekday]} ${hhmm(sc.startTime)}~${hhmm(sc.endTime)}（第${b.si + 1}${b.span > 1 ? '-' + (b.si + b.span) : ''}节）</div>
+        <div class="sheet-title">${escHtml(lessonName(sc.lessonId))}</div>
+        <div class="sheet-sub">${defDate} · ${hhmm(b.start)} – ${hhmm(b.end)}</div>
+        <input class="ios-input" id="mvRoom" aria-label="调整后的教室" placeholder="教室" value="${escHtml(b.room)}">
         <div id="mvWheel" style="margin-top:8px"></div>
         <div class="tt-move-preview" id="mvPrev"></div>
         <button class="btn primary" id="mvSave" style="margin-top:12px">保存调整</button>
         <button class="btn ghost" style="margin-top:10px" onclick="document.querySelector('.sheet-mask').click()">取消</button>`);
+      const newEndTime = () => b.standard ? units[uIdx+b.span-1].endTime :
+        ttAddMin(units[uIdx].startTime,ttMinutes(b.end)-ttMinutes(b.start));
       const preview = () => {
         const d = dayList[dIdx];
         const u1 = units[uIdx];
-        const u2 = units[Math.min(uIdx + b.span - 1, units.length - 1)];
         /* 选中日放假或不按自然星期上课时补一句话（滚轮标签里不再拼休/班） */
         const dv2 = ttAdjust(state.table, sem.startDate, d);
         let extra = '';
@@ -6930,46 +7212,53 @@
         sheet.querySelector('#mvPrev').innerHTML =
           `挪至 <b>${+d.slice(5, 7)}/${+d.slice(8)} ${WEEKDAY_CN[ttWeekday(d)]}</b> · 第${uIdx + 1}`
           + (b.span > 1 ? '-' + (Math.min(uIdx + b.span, units.length)) : '')
-          + `节 · ${hhmm(u1.startTime)}~${hhmm(u2.endTime)}（跨 ${b.span} 节）` + extra;
+          + `节 · ${hhmm(u1.startTime)} – ${hhmm(newEndTime())}` + extra;
       };
-      const wheel = ttWheel([{ vals: dayLabels }, { vals: unitLabels }], idx => {
+      const wheel = ttWheel([{ vals:dayLabels,label:'日期' }, { vals:unitLabels,label:'节次' }], idx => {
         dIdx = idx[0]; uIdx = idx[1]; armed = false; preview();
       });
       sheet.querySelector('#mvWheel').appendChild(wheel.el);
       wheel.set([dIdx, uIdx]);
       preview();
       sheet.querySelector('#mvSave').onclick = () => {
+        wheel.commit();
         const newDate = dayList[dIdx];
         const newStart = units[uIdx].startTime;
-        const newEnd = units[Math.min(uIdx + b.span - 1, units.length - 1)].endTime;
-        if (newDate === (sc.date || defDate) && +newStart === +sc.startTime) {
-          toast('目标时间与原时间相同', false); return;
+        const newEnd = newEndTime();
+        const room = sheet.querySelector('#mvRoom').value.trim();
+        if (newEnd>2359) return toast('结束时间超出当天',false);
+        if (newDate===defDate && newStart===b.start && room===b.room) {
+          toast('时间和教室未改变', false); return;
         }
         if (!armed) {
           const dv = ttAdjust(state.table, sem.startDate, newDate);
-          const clash = dv.courses.concat(dv.stops, dv.movedIn.map(m => ({ startTime: m.newStart, endTime: m.newEnd })))
-            .filter(x => x.lessonId !== sc.lessonId
-              && +x.startTime < +newEnd && +x.endTime > +newStart);
-          if (clash.length) {
+          const clash = weekItems(state.table,[newDate],[dv])[0].find(it=>
+            !it.stopped && it.sc!==sc && it.start<newEnd && it.end>newStart);
+          if (clash) {
             armed = true;
-            toast(`与《${lessonName(clash[0].lessonId)}》时间冲突，再点一次保存确认`, false);
+            toast(`与「${clash.name}」时间重叠，再点一次保存确认`, false);
             return;
           }
         }
         const d2 = ttNotes();
         d2.adjust.moves.push({
-          date: sc.date || null,
+          date: sc.date || b.date,semStart:sem.startDate,roomOnly:newDate===defDate && newStart===b.start,
           weekIndex: sc.weekIndex != null ? +sc.weekIndex : null,
           weekday: sc.weekday != null ? +sc.weekday : null,
           lessonId: sc.lessonId,
           startTime: sc.startTime, endTime: sc.endTime,
           newDate, newStart: +newStart, newEnd: +newEnd,
-          room: sc.roomName || (sc.room && sc.room.nameZh) || '',
+          room,
           createdAt: Date.now()
         });
         if (!ttNotesSave(d2)) return;
-        closeSheet(); draw();
-        toast('已调整，新位置带「调」标记');
+        closeSheet();
+        state.week=ttWeekNo(sem.startDate,newDate);
+        state.day=ttWeekDates(sem.startDate,state.week).indexOf(newDate);
+        state.weekPinned=true;
+        state.followToday=false;
+        draw();
+        toast('已调整');
       };
     }
 
@@ -7075,7 +7364,7 @@
       /* 匹配谓词与数据同源（同一棵 ttNotes 树）：跨树按引用删除永远 miss */
       const matchMove = (x, d) => x.lessonId === d.lessonId
         && +x.startTime === +d.startTime && ttSameDay(d, x);
-      const matchCancel = (x, d) => x.lessonId === d.lessonId && ttSameDay(d, x);
+      const matchCancel = (x, d) => ttCancelled(d,x);
       const sheet = openSheet(`
         <div class="sheet-title">本地调课核对</div>
         <div class="sheet-sub">教务课表更新后以下调整需确认（不会自动修改）</div>
@@ -7121,7 +7410,7 @@
         <div class="info-rows" style="margin-top:4px">
           <div class="info-row"><span class="ik">时间</span><span class="iv">${escHtml(ex.time)}</span></div>
           <div class="info-row"><span class="ik">日期</span><span class="iv">${escHtml(x.tm.date)} · 第 ${state.week} 周</span></div>
-          <div class="info-row"><span class="ik">考场</span><span class="iv">${escHtml(place || '—')}</span></div>
+          ${place ? `<button class="info-row contact-copy" id="nbCopyExam"><span class="ik">考场</span><span class="iv">${escHtml(place)}</span>${I.copy}</button>` : ''}
         </div>
         <div class="section-title">注释</div>
         <div class="info-rows">
@@ -7129,6 +7418,8 @@
         </div>
         <button class="btn ghost" style="margin-top:14px" onclick="document.querySelector('.sheet-mask').click()">关闭</button>`);
       const sheet = document.querySelector('#sheetRoot .sheet');
+      const copyExam = sheet.querySelector('#nbCopyExam');
+      if (copyExam) copyExam.onclick = ()=>copyText(place);
       sheet.querySelector('#nbExam').onclick = () => openNoteEditor('考试注释',
         noteText, v => { const d2 = ttNotes(); if (v) d2.exam[examKey] = v; else delete d2.exam[examKey]; if (!ttNotesSave(d2)) return false; draw(); });
     }
@@ -7239,7 +7530,7 @@
       if (!ttNotesSave(d2)) return;
       agendaDate = ne.date;
       closeSheet();
-      draw();
+      draw(ne.date);
     };
     const del = sheet.querySelector('#evDel');
     if (del) del.onclick = () => confirmAction('删除日程',escHtml(ev.title),() => {

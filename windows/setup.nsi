@@ -3,12 +3,13 @@ Unicode true
 !include FileFunc.nsh
 !include LogicLib.nsh
 Name "工大盒子"
+OutFile "${OUTPUT}"
 !ifdef SMOKE
-OutFile "cache\smoke-setup.exe"
 InstallDir "$EXEDIR\test-install"
+!define AppMutex "Local\HFUTBox.Desktop.Smoke"
 !else
-OutFile "dist\HFUTBox-v${VERSION}-win-x64-Setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\HFUTBox"
+!define AppMutex "Local\HFUTBox.Desktop"
 !endif
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
@@ -31,7 +32,7 @@ VIAddVersionKey "LegalCopyright" "HFUTBox contributors"
 !macro WaitForExit
   StrCpy $2 0
   loop:
-    System::Call 'kernel32::OpenMutexW(i 0x100000,i 0,w "Local\HFUTBox.Desktop") p.r0'
+    System::Call 'kernel32::OpenMutexW(i 0x100000,i 0,w "${AppMutex}") p.r0'
     StrCmp $0 0 done
     System::Call 'kernel32::CloseHandle(p r0)'
     IntOp $2 $2 + 1

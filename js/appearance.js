@@ -184,7 +184,7 @@ window.Appearance = (() => {
       '--deep': c4,
       '--ios-bg': bg
     };
-    if (window.HXDesktop) window.chrome.webview.postMessage(dark ? 'dark' : 'light');
+    if (window.HXDesktop) window.chrome.webview.postMessage((dark ? 'dark:' : 'light:') + bg);
     Object.assign(root.dataset, prefs, { theme: dark ? 'dark' : 'light' });
     for (const [k, v] of Object.entries(vars)) root.style.setProperty(k, v);
     document.querySelectorAll('meta[name="theme-color"]').forEach(meta => { meta.content = bg; });

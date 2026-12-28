@@ -5,6 +5,8 @@ import base64
 import hashlib
 import http.cookiejar
 import http.server
+import re
+from html.parser import HTMLParser
 import secrets
 import socket
 import threading
@@ -41,7 +43,7 @@ _YKT_WS_LOCK = threading.Lock()
 # webvpn：信息门户（课程表/教务/图书馆/学工），路径必须以 / 开头（站内绝对路径）
 WEBVPN_UPSTREAM = 'https://webvpn.hfut.edu.cn'
 WEBVPN_JAR = os.path.join(os.getenv('HFUTBOX_PROFILE', ROOT), '.webvpn_cookies.json')
-# CAS 经 webvpn 的改写前缀（/http/ 方案，验证码恒强制）
+# CAS 经 webvpn 的改写前缀
 WEBVPN_CAS = '/http/77726476706e69737468656265737421f3f652d22f367d44300d8db9d6562d/cas'
 
 
@@ -52,9 +54,19 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+class _LoginForm(HTMLParser):
+    execution = None
+
+    def handle_starttag(self, tag, attrs):
+        fields = dict(attrs)
+        if tag == 'input' and fields.get('name') == 'execution':
+            self.execution = fields.get('value')
+
+
 class WebVpnSession:
     """webvpn 会话：cookie jar 落盘 + 手动逐跳请求 + CAS 登录（经改写路径，明文密码）"""
-    def __init__(self):
+    def __init__(self, persistent=True):
+        self.persistent = persistent
         self.jar = http.cookiejar.CookieJar()
         self.execution = None
         self.opener = urllib.request.build_opener(
@@ -62,7 +74,8 @@ class WebVpnSession:
             urllib.request.HTTPCookieProcessor(self.jar),
             urllib.request.HTTPSHandler(context=ssl.create_default_context()))
         self._jar_mtime = 0
-        self._load()
+        if persistent:
+            self._load()
 
     # ---------- cookie 持久化 ----------
     def _load(self):
@@ -97,12 +110,18 @@ class WebVpnSession:
             pass
 
     def _save(self):
+        with _JAR_LOCK:
+            if self.persistent:
+                self._write_jar()
+
+    def _write_jar(self):
         try:
             d = {'cookies': [{'name': c.name, 'value': c.value,
                               'domain': c.domain, 'path': c.path} for c in self.jar],
                  'execution': self.execution, 'saved': __import__('time').strftime('%F %T')}
             with open(WEBVPN_JAR, 'w', encoding='utf-8') as f:
                 json.dump(d, f, ensure_ascii=False, indent=1)
+            self._jar_mtime = os.path.getmtime(WEBVPN_JAR)
         except Exception:
             pass
 
@@ -128,7 +147,6 @@ class WebVpnSession:
 
     def follow(self, path, max_hops=10):
         """手动逐跳 GET，返回最终 (status, final_url, headers, body)"""
-        self._maybe_reload()
         url = path
         for _ in range(max_hops):
             status, headers, body = self._raw(url)
@@ -143,8 +161,10 @@ class WebVpnSession:
     def request(self, path, method='GET', form=None, body=None, headers=None,
                 binary=False, max_hops=10, multipart=None):
         """通用请求（POST 首跳后仍逐跳跟随）。返回客户端响应 dict"""
-        if method != 'GET':
-            self._maybe_reload()
+        # 外部会话只允许在一次完整请求开始前加载，不在 302 跳转中途换 jar。
+        with _JAR_LOCK:
+            if self.persistent:
+                self._maybe_reload()
         data = None
         h = dict(headers or {})
         if multipart is not None:
@@ -205,63 +225,69 @@ class WebVpnSession:
             return raw.decode('gbk', 'replace')
         return raw.decode('utf-8', 'replace')
 
-    # ---------- CAS 登录（改写路径下密码明文，验证码恒强制） ----------
+    # ---------- CAS 登录 ----------
     def captcha(self):
-        """重新走一遍 CAS 流程取验证码：返回 {execution, captcha(b64)}；
-        ddddocr 可用时附带 ocr 字段（自动识别结果，前端据此免弹窗直接提交）"""
-        # 过期的 wengine ticket 会让 CAS 登录 POST 变成 302 回环（无错误页），
-        # 清掉它使失败形态统一为 401+错误文案，前端重试逻辑才有稳定判据
+        """仅在独立的临时会话中取图，跟随学校返回的登录地址并保留 service 参数。"""
+        status, url, _, raw = self.follow('/login?cas_login=true', 4)
+        login = urllib.parse.urlsplit(url)
+        if (status != 200 or login.path != WEBVPN_CAS + '/login' or
+                (login.netloc and login.scheme + '://' + login.netloc != WEBVPN_UPSTREAM)):
+            return {'error': '未能打开统一认证页面，请检查校园门户连接'}
+        form = _LoginForm()
+        form.feed(self._decode(raw))
+        if not form.execution:
+            return {'error': '统一认证页面缺少登录信息，请重新打开登录页'}
+        self.execution = form.execution
+        self.login_path = login.path + ('?' + login.query if login.query else '')
+        status, _, raw = self._raw(WEBVPN_CAS + '/checkInitParams')
         try:
-            for c in list(self.jar):
-                if c.name.startswith('wengine_vpn_ticket'):
-                    self.jar.clear(c.domain, c.path, c.name)
-        except Exception:
-            pass
-        status, hh, raw = self._raw('/login?cas_login=true')
-        loc = hh.get('Location') if hh else None
-        if status in (301, 302, 303, 307) and loc:
-            status, url, hh, raw = self.follow(self._abs(loc), 3)   # follow 返回 4 元组
-        m = None
-        try:
-            m = __import__('re').search(r'name="execution"\s+value="([^"]*)"', raw.decode('utf-8', 'replace'))
-        except Exception:
-            pass
-        self.execution = m.group(1) if m else 'e1s1'
-        self._raw(WEBVPN_CAS + '/checkInitParams')
-        ts = int(__import__('time').time() * 1000)
-        status, hh, raw = self._raw(WEBVPN_CAS + '/vercode?time=' + str(ts))
-        self._save()
-        if status != 200:
-            return {'error': '验证码获取失败(%d)' % status}
-        out = {'execution': self.execution, 'captcha': base64.b64encode(raw).decode()}
+            config = json.loads(raw)
+        except ValueError:
+            config = None
+        if status != 200 or not isinstance(config, dict):
+            return {'error': '无法获取统一认证的验证方式，请稍后重试'}
+        if config.get('dynamicVercode'):
+            return {'error': '本次需要短信验证，请前往学校统一认证页面完成登录'}
+        out = {'execution': self.execution}
+        if config.get('vercode') is False:
+            return dict(out, requiresCaptcha=False)
+        status, headers, raw = self._raw(WEBVPN_CAS + '/vercode?time=' + str(int(time.time() * 1000)))
+        if status != 200 or not raw or not headers.get('Content-Type', '').lower().startswith('image/'):
+            return {'error': '未获取到验证码图片，请重新获取'}
+        out['captcha'] = base64.b64encode(raw).decode()
         ocr = _captcha_ocr(raw)
         if ocr:
             out['ocr'] = ocr
         return out
 
-    def login(self, username, password, execution, capcha):
-        """CAS 登录并跟随 ticket 链建立 webvpn 会话；返回 {ok} 或 {ok:False,error}"""
+    def login(self, username, password, capcha):
         form = {'username': username, 'password': password,
-                'execution': execution or self.execution or 'e1s1',
-                '_eventId': 'submit', 'capcha': capcha}
-        status, hh, raw = self._raw(WEBVPN_CAS + '/login', 'POST', self._form_encode(form),
-                                    {'Content-Type': 'application/x-www-form-urlencoded'})
+                'execution': self.execution, '_eventId': 'submit', 'capcha': capcha}
+        status, hh, raw = self._raw(self.login_path, 'POST', self._form_encode(form),
+                                    {'Content-Type': 'application/x-www-form-urlencoded',
+                                     'Origin': WEBVPN_UPSTREAM, 'Referer': WEBVPN_UPSTREAM + self.login_path})
         loc = hh.get('Location') if hh else None
-        if status != 302 or not loc or 'ticket=' not in loc:
-            text = raw.decode('utf-8', 'replace')
-            import re as _re
-            m = _re.search(r'(冻结|锁定|用户名或密码错误|验证码错误|密码错误|认证失败|capcha[^<]{0,60})', text)
-            self._save()
-            return {'ok': False, 'error': m.group(1) if m else '登录失败（用户名/密码/验证码）'}
-        # ticket 链：→webvpn token-login→/ 门户（TGC 落 webvpn 后端 jar）
+        if status not in (301, 302, 303) or not loc or 'ticket=' not in loc:
+            if status == 429:
+                return {'ok': False, 'error': '登录过于频繁，请稍后重试'}
+            if status >= 500:
+                return {'ok': False, 'error': '统一认证服务暂时不可用，请稍后重试'}
+            if loc:
+                return {'ok': False, 'error': '统一认证未返回登录凭据，请重新登录'}
+            text = self._decode(raw, hh)
+            if re.search(r'账号.{0,6}(被锁定|已冻结)|次数超限', text):
+                return {'ok': False, 'error': '账号已锁定或登录次数超限，请暂停重试'}
+            return {'ok': False, 'error': '统一认证未通过，请核对学号、统一认证密码和图片验证码'}
         self.follow(self._abs(loc), 8)
-        # 用门户接口验证会话
-        st2, url2, _, raw2 = self.follow('/user/info', 4)
-        ok = st2 == 200 and '"success"' in raw2.decode('utf-8', 'replace') + url2 and '/login' not in url2.split('?')[0]
-        self._save()
-        if ok:
+        status, url, _, data = self.follow('/user/info', 4)
+        try:
+            info = json.loads(data)
+        except ValueError:
+            info = None
+        if (status == 200 and '/login' not in url.split('?')[0] and isinstance(info, dict)
+                and info.get('success', bool(info.get('username'))) is True):
             return {'ok': True}
-        return {'ok': False, 'error': '登录后未建立会话，请重试'}
+        return {'ok': False, 'error': '认证后未建立门户会话，请重新登录'}
 
     @staticmethod
     def _form_encode(form):
@@ -269,7 +295,38 @@ class WebVpnSession:
                         for k, v in form.items()).encode()
 
 
+_JAR_LOCK = threading.Lock()
+_LOGIN_LOCK = threading.Lock()
 _WEBVPN = WebVpnSession()
+_pending_login = None
+
+
+def _webvpn_auth(payload):
+    """图形码、execution 和 Cookie 同生共用，只有认证成功才替换正常请求使用的会话。"""
+    global _pending_login, _WEBVPN
+    with _LOGIN_LOCK:
+        if payload['action'] == 'captcha':
+            _pending_login = None
+            session = WebVpnSession(persistent=False)
+            result = session.captcha()
+            if 'error' not in result:
+                # 不同会话常返回相同的 execution，不能仅靠它识别旧图。
+                result['challenge'] = secrets.token_urlsafe(18)
+                _pending_login = (result['challenge'], session)
+            return result
+        if not _pending_login or payload.get('challenge') != _pending_login[0]:
+            return {'ok': False, 'error': '验证码已更新或失效，请重新获取'}
+        _, session = _pending_login
+        _pending_login = None
+        result = session.login(payload['username'], payload['password'], payload.get('capcha', ''))
+        if result.get('ok'):
+            with _JAR_LOCK:
+                # 已在途的旧请求结束时也不能再覆盖新账号。
+                _WEBVPN.persistent = False
+                session.persistent = True
+                session._write_jar()
+                _WEBVPN = session
+        return result
 
 # 验证码自动识别（ddddocr，离线模型）：懒加载，未安装/加载失败一律返回 None，
 # 前端拿不到 ocr 字段即降级为手动输入弹窗，功能不劣化。实测工大 CAS 4 位
@@ -313,11 +370,8 @@ def _webvpn_handler(self):
         return
     action = p.get('action', 'req')
     try:
-        if action == 'captcha':
-            out = _WEBVPN.captcha()
-        elif action == 'login':
-            out = _WEBVPN.login(p.get('username'), p.get('password'),
-                                p.get('execution'), p.get('capcha'))
+        if action in ('captcha', 'login'):
+            out = _webvpn_auth(p)
         elif action == 'req':
             path = str(p.get('path') or '')
             if not path.startswith('/'):
@@ -332,6 +386,8 @@ def _webvpn_handler(self):
                                   multipart=p.get('multipart'))
         else:
             out = {'error': 'unknown action'}
+    except (urllib.error.URLError, OSError):
+        out = {'status': 0, 'error': '无法连接学校门户，请检查网络后重试'}
     except Exception as e:
         out = {'status': 0, 'error': str(e)}
     self._json(200, out)

@@ -13,6 +13,12 @@ internal static class Program
     static void Main()
     {
         ApplicationConfiguration.Initialize();
+#if SMOKE
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+        Application.ThreadException += (_, ex) => Desktop.RecordSmokeFailure(ex.Exception);
+        using var instance = new Mutex(true, @"Local\HFUTBox.Desktop.Smoke", out bool first);
+        if (!first) return;
+#else
         using var instance = new Mutex(true, @"Local\HFUTBox.Desktop", out bool first);
         if (!first)
         {
@@ -25,8 +31,12 @@ internal static class Program
             }
             return;
         }
+#endif
         using var window = new Desktop();
         Application.Run(window);
+#if SMOKE
+        Desktop.FlushSmokeFailure();
+#endif
         window.ApplyUpdate();
     }
     [DllImport("user32")] static extern bool ShowWindow(IntPtr hwnd, int cmd);
@@ -60,7 +70,7 @@ internal sealed partial class Desktop : Form
         FormBorderStyle = FormBorderStyle.None;
         AutoScaleMode = AutoScaleMode.None;
         StartPosition = FormStartPosition.Manual;
-        BackColor = Color.White;
+        BackColor = web.DefaultBackgroundColor = Color.FromArgb(242, 246, 252);
         Controls.Add(web);
         var display = Screen.FromPoint(Cursor.Position);
         var r = display.Bounds;
@@ -241,20 +251,22 @@ internal sealed partial class Desktop : Form
             return;
         }
         if(req.Method!="POST"||path is not ("/hx_proxy" or "/xl_proxy" or "/webvpn_proxy" or "/ykt_proxy" or "/ykt_ws_ticket"))return;
-        using var defer=a.GetDeferral();
         try
         {
-            if(!req.Headers.Contains("Origin")||req.Headers.GetHeader("Origin")!=Origin)throw new InvalidDataException();
-            using var body=new MemoryStream();
-            req.Content?.CopyTo(body);
-            using var resp=await backend.PostAsync(path,new ByteArrayContent(body.ToArray()),lifetime.Token);
-            var data=await resp.Content.ReadAsByteArrayAsync(lifetime.Token);
-            if(!lifetime.IsCancellationRequested)a.Response=core!.Environment.CreateWebResourceResponse(new MemoryStream(data),(int)resp.StatusCode,resp.ReasonPhrase??"OK","Content-Type: application/json; charset=utf-8\r\nCache-Control: no-store");
+            using var defer=a.GetDeferral();
+            try
+            {
+                if(!req.Headers.Contains("Origin")||req.Headers.GetHeader("Origin")!=Origin)throw new InvalidDataException();
+                using var body=new MemoryStream();
+                req.Content?.CopyTo(body);
+                using var resp=await backend.PostAsync(path,new ByteArrayContent(body.ToArray()),lifetime.Token);
+                var data=await resp.Content.ReadAsByteArrayAsync(lifetime.Token);
+                if(!lifetime.IsCancellationRequested)a.Response=core!.Environment.CreateWebResourceResponse(new MemoryStream(data),(int)resp.StatusCode,resp.ReasonPhrase??"OK","Content-Type: application/json; charset=utf-8\r\nCache-Control: no-store");
+            }
+            catch(Exception) when (!lifetime.IsCancellationRequested){
+                a.Response=core!.Environment.CreateWebResourceResponse(null,503,"Unavailable","");}
         }
-        catch(Exception) when (!lifetime.IsCancellationRequested){
-            a.Response=core!.Environment.CreateWebResourceResponse(null,503,"Unavailable","");}
         catch(Exception) when (lifetime.IsCancellationRequested){}
-        finally{defer.Complete();}
     }
     protected override void OnFormClosed(FormClosedEventArgs e)
     {

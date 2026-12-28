@@ -177,6 +177,52 @@ const errors = [];
     await tt.click('#gdBody [data-i]');
     assert.equal(await tt.innerText('.sheet-title'),'英语');
     await tt.close();
+
+    // Date headers, moved classes and timed overlays must stay in the same columns on resize.
+    const week = await page(320,740,'dark');
+    await week.clock.setFixedTime(new Date(2026,8,16,10,48));
+    await week.addInitScript({content:seed});
+    await week.goto(url+'#home');
+    await week.waitForSelector('#page-home.active');
+    await week.evaluate(()=>{
+      Store.updateSettings({density:'compact',textSize:'larger'});
+      Appearance.apply();
+      const [first] = JSON.parse(localStorage.getItem('portal.e5.table.99')).scheduleList;
+      localStorage.setItem('portal.tt.notes.v1',JSON.stringify({
+        lesson:{11:'课程分组介绍与实验报告'},
+        adjust:{moves:[{...first,newDate:'2026-09-15',newStart:800,newEnd:940,room:'翠一教109'}]},
+        events:[{id:1,date:'2026-09-17',start:800,end:810,title:'社团例会'}]
+      }));
+      HXOpenTab('timetable');
+    });
+    await week.waitForSelector('.tt-moved .tt-mv');
+    await week.evaluate(()=>document.fonts.ready);
+    for (const width of [320,540,960,1280]) {
+      await week.setViewportSize({width,height:740});
+      const ok = await week.evaluate(()=>{
+        const rect = el=>el.getBoundingClientRect();
+        const days = [...document.querySelectorAll('.tt-day')].map(rect);
+        const center = r=>r.x+r.width/2;
+        const aligned = (sel,i)=>Math.abs(center(rect(document.querySelector(sel)))-center(days[i]))<1;
+        const fits = [...document.querySelectorAll('.tt-block b,.tt-block span')].every(el=>{
+          const r = rect(el), card = rect(el.parentElement);
+          return !r.height || (r.top>=card.top && r.bottom<=card.bottom);
+        });
+        return fits && aligned('.tt-moved',1) && aligned('.tt-event',3) && aligned('.tt-exam',5) &&
+          aligned('.tt-slot.today',2) && Math.abs(center(rect(document.querySelector('.tt-clock')))-days[2].left)<1;
+      });
+      assert(ok,'timetable alignment and text at '+width);
+    }
+    await week.click('#ttNext');
+    await week.waitForSelector('.tt-holband');
+    await week.waitForSelector('.tt-slide',{state:'detached'});
+    assert(await week.evaluate(()=>{
+      const band = document.querySelector('.tt-holband').getBoundingClientRect();
+      const days = document.querySelectorAll('.tt-head .tt-day.hol');
+      return days.length===3 && Math.abs(band.left-days[0].getBoundingClientRect().left)<1 &&
+        Math.abs(band.right-days[2].getBoundingClientRect().right)<1;
+    }));
+    await week.close();
     // Simulate server responses only. Exercise failed binding before a successful one.
     const bound = await page(360,780);
     await bound.goto(url + '#home');

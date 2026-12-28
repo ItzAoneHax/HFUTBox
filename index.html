@@ -17,6 +17,13 @@
 <link rel="stylesheet" href="css/xg.css">
 <link rel="stylesheet" href="css/onboarding.css">
 <link rel="stylesheet" href="css/campus-ui.css">
+<link id="desktopLayout" rel="stylesheet" href="css/desktop.css" media="(min-width:840px), (min-width:600px) and (any-pointer:fine)">
+<script>
+if (window.HXDesktop) {
+  document.documentElement.classList.add('win');
+  document.getElementById('desktopLayout').media = '(min-width:480px)';
+}
+</script>
 </head>
 <body>
 

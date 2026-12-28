@@ -42,7 +42,6 @@ $uninstall = @(
     Get-ChildItem $stage -Directory -Recurse | Sort-Object FullName -Descending | ForEach-Object { 'RMDir "$INSTDIR\' + [IO.Path]::GetRelativePath($stage,$_.FullName) + '"' }
 )
 $uninstall | Set-Content "$cache/remove.nsh" -Encoding utf8BOM
-$env:TMP = $env:TEMP = $cache
-& "$cache/nsis/makensis.exe" /V2 /INPUTCHARSET UTF8 "/DVERSION=$version" setup.nsi
-if ($LASTEXITCODE) { throw 'Installer failed' }
+. "$PSScriptRoot/installer.ps1"
+New-DesktopInstaller -Version $version
 Get-FileHash "dist/HFUTBox-v$version-win-x64-Setup.exe" | Format-List

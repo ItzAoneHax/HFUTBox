@@ -24,6 +24,17 @@ window.YktUI = (() => {
   const CHEV_L = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg>';
   const CHEV_R = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>';
 
+  function loadAccountAvatar(box, account) {
+    box.textContent = Array.from(String(account.name || '').trim())[0] || '雨';
+    if (!account.avatar) return;
+    const image = new Image();
+    image.alt = '';
+    // 雨课堂头像 CDN 会拒绝带本地页面来源的请求。加载成功前保留姓名首字。
+    image.referrerPolicy = 'no-referrer';
+    image.onload = () => box.replaceChildren(image);
+    image.src = account.avatar;
+  }
+
   function stopYktScan() {
     if (!yktScanSess) return;
     if (yktScanSess.timer) clearInterval(yktScanSess.timer);
@@ -141,7 +152,7 @@ window.YktUI = (() => {
       p.innerHTML = `
         ${sNow ? `<section class="profile-block">
           <button class="ykt-acc-btn" id="yktAccBtn">
-            <span class="ykt-acc-avatar">${sNow.avatar ? `<img src="${esc(sNow.avatar)}" alt="">` : I.rain}</span>
+            <span class="ykt-acc-avatar" aria-hidden="true"></span>
             <span class="ykt-acc-meta">
               <span class="ykt-acc-name">
                 <b>${esc(sNow.name || sNow.school || '已登录')}</b>
@@ -178,7 +189,10 @@ window.YktUI = (() => {
         </div>`;
 
       const accBtn = p.querySelector('#yktAccBtn');
-      if (accBtn) accBtn.onclick = () => openAuthSheet(ctx, () => renderHub(p, ctx, { refresh: true }));
+      if (accBtn) {
+        loadAccountAvatar(accBtn.querySelector('.ykt-acc-avatar'), sNow);
+        accBtn.onclick = () => openAuthSheet(ctx, () => renderHub(p, ctx, { refresh: true }));
+      }
       const loginBtn = p.querySelector('#yktGoLogin');
       if (loginBtn) loginBtn.onclick = () => openAuthSheet(ctx, () => renderHub(p, ctx, { refresh: true }), { forceLogin: true });
       const savedBtn = p.querySelector('#yktPickSaved');
@@ -319,7 +333,7 @@ window.YktUI = (() => {
             return `
               <div class="ykt-acc-row">
                 <button class="ykt-acc-pick" data-sw="${esc(uid)}">
-                  <span class="ykt-acc-mini">${acc.avatar ? `<img src="${esc(acc.avatar)}" alt="">` : esc((acc.name || '雨').slice(0, 1))}</span>
+                  <span class="ykt-acc-mini" aria-hidden="true"></span>
                   <span class="row-main">
                     <div class="row-title">${esc(acc.name || acc.school || '雨课堂用户')}</div>
                     <div class="row-sub">${esc(YKT.serverOf(acc.server).short)}${acc.school ? ' · ' + esc(acc.school) : ''}</div>
@@ -332,6 +346,7 @@ window.YktUI = (() => {
           <button class="btn primary" id="yktAddAcc">${cur && cur.isExpired ? '重新登录' : '添加账号'}</button>
           ${cur ? '<button class="btn destructive" id="yktLogout" style="margin-top:10px">退出当前账号</button>' : ''}`);
         sheet.onDismiss = stopLoops;
+        sheet.querySelectorAll('.ykt-acc-mini').forEach((box, index) => loadAccountAvatar(box, list[index]));
         sheet.querySelectorAll('[data-sw]').forEach(b => b.onclick = () => {
           const picked = YKT.switchAccount(b.dataset.sw);
           if (!picked || picked.isExpired) {

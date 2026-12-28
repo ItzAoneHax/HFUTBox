@@ -49,7 +49,8 @@
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     });
-    if (!res.ok) throw new Error('webvpn 代理不可用（' + res.status + '），请先启动 server.py');
+    if (!res.ok) throw new Error('门户连接服务不可用（' + res.status + '）' +
+      (window.HXDesktop ? '，请重启工大盒子' : '，请先启动 server.py'));
     return res.json();
   }
 
@@ -61,8 +62,10 @@
     try {
       const r = await call({ action: 'req', path: '/user/info', maxHops: 4 });
       if (r.error) return { ok: false, error: r.error };
-      const ok = r.status === 200 && !/\/login(\?|$)/.test(r.url || '') && /"success"|"username"|"name"/.test(r.body || '');
-      return { ok, body: ok ? safeJson(r.body) : null };
+      const info = safeJson(r.body);
+      const ok = r.status === 200 && !/\/login(\?|$)/.test(r.url || '') &&
+        (info?.success === true || (info?.success == null && !!info?.username));
+      return { ok, body: ok ? info : null };
     } catch (e) {
       return { ok: false, error: e.message };
     }
@@ -100,53 +103,31 @@
           if (!p || !p.user || !p.pwd) throw new Error('未设置统一认证账号密码');
           user = p.user; pwd = p.pwd;
         }
-        let lastErr = '';
-        let autoLeft = 3;   // 自动识别额度：识别偏差消耗；用尽直接终止（不再弹窗打扰）
-        for (let attempt = 0; attempt < 5; attempt++) {
-          let cap = await call({ action: 'captcha' });
-          if (cap.error) throw new Error(cap.error);
-          /* server 侧验证码自动识别（PC 端 ddddocr）：有结果直接提交，免弹窗；
-           * 识别偏差会收到 401 → 循环自动换码重试；APK 端响应无 ocr 字段，
-           * 天然走手动弹窗路径 */
-          let code;
-          if (cap.ocr) {
-            if (autoLeft <= 0) break;
-            autoLeft--;
-            code = cap.ocr;
-          } else {
-            if (!WebVpn.hooks.captchaPrompt) throw new Error('验证码组件未就绪');
-            /* 就地换一张：execution 随新流程同步更新 */
-            const refreshCap = async () => {
-              cap = await call({ action: 'captcha' });
-              if (cap.error) throw new Error(cap.error);
-              return cap.captcha;
-            };
-            try {
-              code = await WebVpn.hooks.captchaPrompt(cap.captcha, refreshCap);
-            } catch (e) {
-              if (e && e.message === '__refresh__') continue;   // 旧版钩子：重取后重开
-              throw e;
-            }
-          }
-          const r = await call({
-            action: 'login',
-            username: user, password: pwd,
-            execution: cap.execution, capcha: code
-          });
-          if (r.ok) {
-            Store.updateSettings({ webvpnUser: user, webvpnPwd: pwd });
-            return true;
-          }
-          lastErr = r.error || '';
-          /* 实测 CAS 对「验证码错误」与「密码错误」返回完全相同的 401 页面
-           * （逐字节差分仅回显提交码 4 字节，2026-10-03），服务端刻意不区分——
-           * 只有锁定/冻结类必须立即停；其余按"可能是识别偏差"换码重试，
-           * 总提交次数由 attempt/额度钳制（3 次 < 学校 5 次锁定阈值） */
-          if (/锁|冻结|次数超限/.test(lastErr)) throw new Error(lastErr);
-          if (WebVpn.hooks.toast && cap.ocr) WebVpn.hooks.toast(
-            `暂未通过，自动换码重试（剩余 ${autoLeft} 次）`, false);
+        async function getCaptcha() {
+          const next = await call({ action: 'captcha' });
+          if (next.error) throw new Error(next.error);
+          if (!next.captcha && next.requiresCaptcha !== false) throw new Error('未获取到验证码图片');
+          return next;
         }
-        throw new Error('账号/密码或验证码错误（服务端不区分二者），请核对后重试');
+        let cap = await getCaptcha();
+        let code = cap.ocr || '';
+        if (!code && cap.requiresCaptcha !== false) {
+          if (!WebVpn.hooks.captchaPrompt) throw new Error('验证码组件未就绪');
+          code = await WebVpn.hooks.captchaPrompt(cap.captcha, async () => {
+            const next = await getCaptcha();
+            if (!next.captcha) throw new Error('验证方式已改变，请重新登录');
+            cap = next;
+            return next.captcha;
+          });
+        }
+        // 拒绝登录也可能是密码、账号状态或网络问题，不自动换图重复提交同一份密码。
+        const r = await call({
+          action: 'login', username: user, password: pwd,
+          execution: cap.execution, challenge: cap.challenge, capcha: code
+        });
+        if (!r.ok) throw new Error(r.error || '统一认证未通过，请核对学号、密码和验证码');
+        Store.updateSettings({ webvpnUser: user, webvpnPwd: pwd });
+        return true;
       } finally {
         loginPromise = null;
       }
@@ -218,7 +199,9 @@
     };
   }
   function reviveTable(o) {
-    if (!o || !Array.isArray(o.scheduleList) || !o.scheduleList.length) return null;
+    // 已同步的空课表仍有学期和节次，离线时考试与本地日程也要能显示。
+    if (!o || !Array.isArray(o.scheduleList) ||
+        (!o.scheduleList.length && !(o._ts && Array.isArray(o.weeks) && o.weeks.length))) return null;
     return {
       units: o.units || [],
       weeks: o.weeks || [],

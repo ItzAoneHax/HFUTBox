@@ -89,13 +89,6 @@ html[data-theme=dark] svg .ip-fill,html[data-theme=dark] svg .shade { fill-opaci
 @media(max-width:839px) {
   .tab-item:nth-last-child(n+6),.tab-item:nth-last-child(n+6) ~ .tab-item { font-size:clamp(10px,3.55vw,.6875rem); }
 }
-@media(min-width:840px) {
-  .tabbar { padding-inline:16px; }
-  .tab-marker { width:100%; height:100%; }
-  .tab-item { padding-inline:12px; gap:12px; }
-  .rail-brand { padding-inline:4px; gap:8px; }
-}
-
 /* 封面与外观预览使用同一绘图层，窄屏时在文字区渐隐。 */
 .campus-banner {
   isolation:isolate; min-height:148px; padding:17px 20px; border-radius:var(--radius);
@@ -200,19 +193,7 @@ html:not([data-icon-style=color]) .row-icon { background:var(--soft) !important;
 .upd-actions .btn { flex:1; margin-top:0; }
 .power-summary { position:relative; isolation:isolate; overflow:hidden; }
 .budget progress::-webkit-progress-value { background:#fff; }
-.tt-day { overflow:hidden; }
-.tt-day .tt-st { font-size:9px; top:1px; right:1px; }
-.tt-day:has(.tt-st) span { padding-top:4px; }
-.tt-block { padding-inline:2px; }
-.tt-block span { color:var(--ios-label2); }
-.tt-time small { font-size:clamp(8px,2.55vw,.625rem); }
-.tt-day small { font-size:clamp(9px,2.8vw,.7rem); }
-.tt-block b { font-size:clamp(10px,2.85vw,.875rem); }
-.tt-block span { font-size:clamp(9px,2.45vw,.75rem); }
-.tt-day.today { box-shadow:inset 0 -2px var(--ios-blue); }
 @media(max-width:380px) {
-  .tt-day span { font-size:11px; }
-  .tt-day:has(.tt-st) span { padding-top:7px; }
   .menu-row { gap:9px; padding-inline:12px; }
   .menu-row .row-value { max-width:47%; }
   .menu-row::after { left:55px; }
@@ -278,11 +259,6 @@ html[data-density=compact] .campus-banner h2 { margin:3px 0 10px; }
   .style-line > span { width:3.2em; }
   .style-line .seg-item { font-size:clamp(11px,3.4vw,.82rem); }
   .cb-row { grid-template-columns:minmax(0,1fr); }
-}
-@media(min-width:1000px) {
-  #page-appearance,[data-route=appearance] .navbar-inner { max-width:1020px; }
-  .customize { display:grid; grid-template-columns:minmax(290px,.88fr) 1.12fr; align-items:start; gap:26px; }
-  .look-preview-col { position:sticky; top:10px; }
 }
 @media(hover:hover) and (pointer:fine) {
   .svc-item:hover .svc-ico { transform:none; background:color-mix(in srgb,var(--ink) 16%,var(--ios-card)); }
@@ -414,12 +390,6 @@ html[data-density=compact] .service-column .service-section { margin:0; }
   #agExpand { font-size:.9rem; }
   .day-list strong { font-size:.88rem; }
 }
-@media(min-width:1040px) {
-  #page-agenda,[data-route=agenda] .navbar-inner { max-width:1060px; }
-  .agenda-layout { display:grid; grid-template-columns:minmax(330px,.92fr) minmax(0,1.08fr); gap:26px; align-items:start; }
-  .week-strip { position:sticky; top:10px; }
-}
-
 /* 用电、充值与账单 */
 .stat-row { grid-template-columns:repeat(3,minmax(0,1fr)); background:var(--ios-card); gap:0; border-radius:var(--radius); padding-block:6px; }
 .stat-cell { min-width:0; padding:10px 3px; background:none; box-shadow:none; position:relative; }
@@ -484,33 +454,8 @@ html[data-density=compact] .service-column .service-section { margin:0; }
 #gdBody .row-value { max-width:32%; overflow-wrap:anywhere; white-space:normal; }
 #gradeStatus .seg-item { font-size:clamp(12px,3.66vw,.84rem); }
 #page-grades .group:empty { display:none; }
-@media(min-width:1040px) {
-  #page-overview, [data-route=overview] .navbar-inner { max-width:1060px; }
-  #page-overview.active:has(.power-summary) {
-    display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); align-content:start; gap:16px 22px;
-  }
-  #page-overview :is(.power-summary,.meter-grid,.usage-strip,.sync-note) { grid-column:1; margin:0; }
-  #page-overview .card:has(.chart-wrap) { grid-column:2; grid-row:1/4; margin:0; }
-  #page-overview .card:last-child { grid-column:1/-1; }
-}
-
-/* 课表、扫码 */
-.tt-semester { box-shadow:none; background:transparent; gap:6px; margin:0 0 4px; }
-.tt-semester svg,#xlCopyNo svg,#xlScanCam svg { width:18px; height:18px; flex:none; }
-.tt-bar { border-radius:13px; padding:3px; background:var(--ios-card); }
-.tt-bar button { box-shadow:none; }
-.tt-bar .tt-nav { background:var(--ios-fill); border-radius:10px; }
-.tt-nav:disabled { opacity:.4; cursor:default; }
-.tt-day.today { background:var(--solid); box-shadow:none; color:#fff; }
-html[data-theme=dark] .tt-day.today { background:var(--solid); color:#fff; }
-.tt-day.today small { color:inherit; }
-.tt-clock { position:absolute; height:2px; width:calc((100% - 12px) / 7); background:var(--ios-blue); z-index:4; }
-.tt-clock::before { content:''; position:absolute; width:6px; height:6px; border-radius:50%; top:-2px; background:inherit; }
-.tt-time small { line-height:1.5; }
-.tt-grid .tt-block { padding:4px 2px; gap:2px; }
-.tt-grid .tt-block b { line-height:1.25; }
-.tt-grid .tt-block span { line-height:1.26; }
-.tt-hint { background:var(--ios-fill); color:var(--ios-label2); }
+/* 扫码 */
+#xlCopyNo svg,#xlScanCam svg { width:18px; height:18px; flex:none; }
 #xlScanAlbum,#xlPasteForm { margin-top:10px; }
 #xlScanMsg:empty { display:none; }
 #xlScanMsg:not(:empty) { color:var(--warm-deep)!important; }
@@ -519,7 +464,7 @@ html[data-theme=dark] .tt-day.today { background:var(--solid); color:#fff; }
 #xlLogout { margin-left:8px; }
 #xlStartErr { margin-top:12px; }
 @media(hover:hover) and (pointer:fine) {
-  .tt-slot:hover,.tt-nav:enabled:hover,#agExpand:hover,.reading-day summary:hover { background:var(--soft); }
+  #agExpand:hover,.reading-day summary:hover { background:var(--soft); }
 }
 @media(max-width:380px) {
   .day-column .campus-banner::after { top:auto; height:84%; }

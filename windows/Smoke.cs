@@ -6,6 +6,17 @@ using System.Security.Cryptography;
 namespace HFUTBox;
 internal sealed partial class Desktop
 {
+    static Exception? smokeFailure;
+    internal static void RecordSmokeFailure(Exception ex)
+    {
+        smokeFailure ??= ex;
+        File.WriteAllText(Path.Combine(Profile,"result.txt"),ex.ToString());
+        Application.Exit();
+    }
+    internal static void FlushSmokeFailure()
+    {
+        if (smokeFailure != null) File.WriteAllText(Path.Combine(Profile,"result.txt"),smokeFailure.ToString());
+    }
     async Task Smoke()
     {
         var output=Path.Combine(Profile,"result.txt");
@@ -36,6 +47,8 @@ internal sealed partial class Desktop
         await WaitFor("!!window.HXDesktop && !!window.AppUpdater && !!window.HXOpenTab");
         await core!.ExecuteScriptAsync("Store.updateSettings({autoCheckUpdate:false,onboardingDone:true}); HXOpenTab('home'); fetch('/webvpn_proxy',{method:'POST',body:'{}'}).then(r=>r.text()).then(t=>window.mock=t).catch(e=>window.mock=e.message)");
         await WaitFor("typeof window.mock==='string'");
+        await Task.Delay(50);
+        Assert(smokeFailure==null,"threadException "+smokeFailure);
         var bridge=await core.ExecuteScriptAsync("mock");
         Assert(bridge.Contains("offline"),"bridge "+bridge);
         Assert(await core.ExecuteScriptAsync("errors")=="[]","renderer");
@@ -61,6 +74,7 @@ internal sealed partial class Desktop
         bool rejected=false;
         try {ReadPackage(Fixture(source:"https://invalid.test/"));}catch(InvalidDataException){rejected=true;}
         Assert(rejected,"foreign source");
+        Assert(smokeFailure==null,"threadException "+smokeFailure);
         File.AppendAllText(output,"PASS");
         Close();
     }
