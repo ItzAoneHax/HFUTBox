@@ -62,11 +62,12 @@ Add-OcrWheel 'onnxruntime-1.23.2' '4a/93/aba75358133b3a941d736816dd392f687e7eab7
 & "$stage/runtime/python.exe" -B "$PSScriptRoot/test_ocr.py"
 if ($LASTEXITCODE) { throw 'Bundled OCR check failed' }
 Copy-Item cache/webview/LICENSE* "$stage" -ErrorAction Stop
+$stagePrefix = $stage.TrimEnd('\','/') + [IO.Path]::DirectorySeparatorChar
 $uninstall = @(
-    Get-ChildItem $stage -File -Recurse | ForEach-Object { 'Delete "$INSTDIR\' + [IO.Path]::GetRelativePath($stage,$_.FullName) + '"' }
-    Get-ChildItem $stage -Directory -Recurse | Sort-Object FullName -Descending | ForEach-Object { 'RMDir "$INSTDIR\' + [IO.Path]::GetRelativePath($stage,$_.FullName) + '"' }
+    Get-ChildItem $stage -File -Recurse | ForEach-Object { 'Delete "$INSTDIR\' + $_.FullName.Substring($stagePrefix.Length) + '"' }
+    Get-ChildItem $stage -Directory -Recurse | Sort-Object FullName -Descending | ForEach-Object { 'RMDir "$INSTDIR\' + $_.FullName.Substring($stagePrefix.Length) + '"' }
 )
-$uninstall | Set-Content "$cache/remove.nsh" -Encoding utf8BOM
+[IO.File]::WriteAllLines("$cache/remove.nsh", [string[]]$uninstall, [Text.UTF8Encoding]::new($true))
 . "$PSScriptRoot/installer.ps1"
 New-DesktopInstaller -Version $version
 Get-FileHash "dist/HFUTBox-v$version-win-x64-Setup.exe" | Format-List

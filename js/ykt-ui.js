@@ -71,7 +71,7 @@ window.YktUI = (() => {
           <button class="ykt-lb-btn" id="yktLbClose" aria-label="关闭">${I.close}</button>
         </div>
         <div class="ykt-lb-body${zoomed ? ' zoomed' : ''}" id="yktLbBody">
-          <img src="${esc(url)}" alt="">
+          <img src="${esc(url)}" referrerpolicy="no-referrer" alt="">
         </div>
         ${list.length > 1 ? `<div class="ykt-lb-foot">
           <button class="ykt-lb-btn" id="yktLbPrev" aria-label="上一页" ${idx <= 0 ? 'disabled' : ''}>${CHEV_L}</button>
@@ -415,7 +415,7 @@ window.YktUI = (() => {
               const qr = await YKT.fetchQrLogin(selServer);
               if (token.abort || !box.isConnected) return;
               if (qr.qrImage) {
-                box.innerHTML = `<img src="${esc(qr.qrImage)}" alt="微信登录二维码">`;
+                box.innerHTML = `<img src="${esc(qr.qrImage)}" referrerpolicy="no-referrer" alt="微信登录二维码">`;
               } else if (qr.qrUrl && window.QRCode) {
                 box.innerHTML = '';
                 new QRCode(box, { width: 164, height: 164, text: String(qr.qrUrl), correctLevel: QRCode.CorrectLevel.M });
@@ -1284,7 +1284,7 @@ window.YktUI = (() => {
         </div>
         <div class="ykt-stage-box" id="yktStageBox">
           ${curSlide && curSlide.cover_url
-            ? `<img id="yktStageImg" src="${esc(curSlide.cover_url)}" alt="第 ${cls.slideIdx + 1} 页">`
+            ? `<img id="yktStageImg" src="${esc(curSlide.cover_url)}" referrerpolicy="no-referrer" alt="第 ${cls.slideIdx + 1} 页">`
             : `<div class="ykt-stage-empty">${cls.loading ? '加载课件中…' : '等待放映课件'}</div>`}
           ${slides.length > 1 ? `
             <button class="ykt-stage-nav prev" id="yktPrevSlide" aria-label="上一页" ${cls.slideIdx <= 0 ? 'disabled' : ''}>${CHEV_L}</button>
@@ -1302,7 +1302,7 @@ window.YktUI = (() => {
         ${slides.length > 1 ? `
           <div class="ykt-thumbs" id="yktThumbs">${slides.map((sl, i) => `
             <button class="ykt-thumb${i === cls.slideIdx ? ' active' : ''}" data-sidx="${i}" aria-label="第 ${i + 1} 页">
-              ${sl.cover_url ? `<img src="${esc(sl.cover_url)}" loading="lazy" alt="">` : ''}
+              ${sl.cover_url ? `<img src="${esc(sl.cover_url)}" loading="lazy" referrerpolicy="no-referrer" alt="">` : ''}
               <span>${i + 1}</span>
             </button>`).join('')}</div>` : ''}
       </div>`;
@@ -1332,7 +1332,7 @@ window.YktUI = (() => {
           ? (streamItems.length ? streamItems.map(it => renderTimelineCard(it)).join('') : '<div class="empty-hint" style="padding:18px 0">暂无放映记录</div>')
           : (slides.length ? `<div class="ykt-slides-grid">${slides.map((sl, i) => `
               <button class="ykt-slide-tile" data-grid-idx="${i}">
-                <div class="ykt-slide-tile-img">${sl.cover_url ? `<img src="${esc(sl.cover_url)}" loading="lazy" alt="">` : ''}</div>
+                <div class="ykt-slide-tile-img">${sl.cover_url ? `<img src="${esc(sl.cover_url)}" loading="lazy" referrerpolicy="no-referrer" alt="">` : ''}</div>
                 <div class="ykt-slide-tile-meta"><span>第 ${i + 1} 页</span>${sl.problem ? '<span class="ykt-pill">习题</span>' : ''}</div>
               </button>`).join('')}</div>` : '<div class="empty-hint" style="padding:18px 0">暂无课件页</div>')}`;
     } else if (cls.tab === 'quiz') {
@@ -1476,7 +1476,7 @@ window.YktUI = (() => {
       return `
         <button class="ykt-tl-card clickable" data-tl-slide="${it.pageIndex || 0}">
           <div class="ykt-tl-slide-row">
-            ${cov ? `<div class="ykt-tl-thumb"><img src="${esc(cov)}" loading="lazy" alt=""></div>` : ''}
+            ${cov ? `<div class="ykt-tl-thumb"><img src="${esc(cov)}" loading="lazy" referrerpolicy="no-referrer" alt=""></div>` : ''}
             <div class="row-main">
               <div class="ykt-tl-title">第 ${it.page || (it.pageIndex + 1)} 页</div>
               <div class="ykt-tl-desc">${esc(YKT.fmtTime(it.timestamp).slice(11))}</div>
@@ -1617,7 +1617,7 @@ window.YktUI = (() => {
             <div class="ykt-pic-grid">
               ${subjPics.map((pic, i) => `
                 <div class="ykt-pic-item">
-                  <img src="${esc(pic.thumb || pic.pic)}" alt="">
+                  <img src="${esc(pic.thumb || pic.pic)}" referrerpolicy="no-referrer" alt="">
                   ${!pr.isSubmitted ? `<button class="ykt-pic-del" data-pdel="${i}" aria-label="移除">${I.close}</button>` : ''}
                 </div>`).join('')}
               ${!pr.isSubmitted && subjPics.length < 9 ? `<button class="ykt-pic-add" id="yktPickPic" aria-label="添加图片">${I.image}</button>` : ''}
@@ -1644,7 +1644,7 @@ window.YktUI = (() => {
           </div>
           <button class="chip-btn small on" id="yktAskAi" ${aiLoading ? 'disabled' : ''}>${I.spark} 参考</button>
         </div>
-        ${coverUrl ? `<div class="ykt-qz-img" id="yktQzImg"><img src="${esc(coverUrl)}" alt=""></div>` : ''}
+        ${coverUrl ? `<div class="ykt-qz-img" id="yktQzImg"><img src="${esc(coverUrl)}" referrerpolicy="no-referrer" alt=""></div>` : ''}
         ${stem ? `<div class="ykt-qz-stem">${esc(stem)}</div>` : ''}
         ${aiHtml}
         ${officialHtml}
@@ -2063,7 +2063,7 @@ window.YktUI = (() => {
     const { openSheet, closeSheet, toast } = ctx;
     const sheet = openSheet(`
       <div class="sheet-title">${esc(item.typeLabel || '题目详情')}</div>
-      ${item.imageUrl ? `<div class="ykt-qz-img" id="yktRefImg"><img src="${esc(item.imageUrl)}" alt=""></div>` : ''}
+      ${item.imageUrl ? `<div class="ykt-qz-img" id="yktRefImg"><img src="${esc(item.imageUrl)}" referrerpolicy="no-referrer" alt=""></div>` : ''}
       <div class="ykt-qz-stem">${esc(item.questionText || item.title)}</div>
       <div class="info-rows" style="margin-bottom:12px">
         <div class="info-row"><span class="ik">参考结果</span><span class="iv">${esc(item.summary || '—')}</span></div>
@@ -2192,7 +2192,7 @@ window.YktUI = (() => {
           <span class="ykt-page-num">${q.idx + 1} / ${q.items.length}</span>
         </div>
         <div class="ykt-prog-track" style="margin:6px 0 12px"><i style="width:${pct}%"></i></div>
-        ${item.imageUrl ? `<div class="ykt-qz-img" id="yktRqImg"><img src="${esc(item.imageUrl)}" alt=""></div>` : ''}
+        ${item.imageUrl ? `<div class="ykt-qz-img" id="yktRqImg"><img src="${esc(item.imageUrl)}" referrerpolicy="no-referrer" alt=""></div>` : ''}
         <div class="ykt-qz-stem">${esc(item.questionText || item.title)}</div>
         ${isChoice ? `<div class="ykt-opt-list">${item.options.map(o => {
           const sel = q.picked.has(o.label);
@@ -2313,19 +2313,19 @@ window.YktUI = (() => {
     }));
   }
 
-  function refreshClassroom() {
+  async function refreshClassroom() {
     if (!cls || !cls.lessonId) return;
     if (cls.mode === 'live') {
       if (cls.presId) {
         delete cls.presMap[cls.presId];
-        clsLoadPres(cls.presId);
+        await clsLoadPres(cls.presId);
       }
       if (!cls.wsConnected) clsConnectWs();
       else ctxRef && ctxRef.toast('课堂已刷新');
     } else {
       cls.loading = true;
       drawClassroom();
-      clsInitHistory();
+      await clsInitHistory();
     }
   }
 

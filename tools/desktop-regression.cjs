@@ -200,8 +200,53 @@ async function checkLayout(p) {
     await checkLayout(p);
     await checkPortal(p);
     await checkRainAvatars(p);
+    // Reduced-motion desktop host must preserve functional refresh spinners and allow explicit motion=on.
+    await p.emulateMedia({ reducedMotion: 'reduce' });
+    await p.evaluate(() => {
+      Store.bindReal({ studentId: '2023000001', password: 'x', campus: 'xc', xcBuilding: '1', xcRoom: '101', cardYue: 6.19, cardPending: 3 });
+      Store.updateSettings({ motion: 'system' });
+      Appearance.apply();
+      window.__syncWait = new Promise(res => { window.__syncDone = res; });
+      HuiXin.queryXuancheng = async () => { await window.__syncWait; return { ok: true, yuan: 50, payload: {} }; };
+      HuiXin.cardInfo = async () => ({ data: { card: [{ db_balance: 619, unsettle_amount: 300 }] } });
+      HXOpenTab('home');
+    });
+    await p.waitForSelector('#hmRefresh:disabled');
+    const spinReduced = await p.evaluate(() => {
+      const svg = document.querySelector('#hmRefresh svg');
+      const cs = getComputedStyle(svg);
+      return { name: cs.animationName, dur: cs.animationDuration, count: cs.animationIterationCount };
+    });
+    assert.deepEqual(spinReduced, { name: 'rot', dur: '0.9s', count: 'infinite' });
+    // Re-rendering home while refresh is in flight must keep #hmRefresh disabled & spinning.
+    await p.evaluate(() => {
+      document.querySelector('#maskBalance').click();
+    });
+    assert(await p.isDisabled('#hmRefresh'));
+    await p.evaluate(() => { window.__syncDone(); });
+    await p.waitForSelector('#hmRefresh:enabled');
+    await p.evaluate(() => {
+      Store.updateSettings({ motion: 'on' });
+      Appearance.apply();
+    });
+    assert.equal(await p.getAttribute('html', 'data-motion'), 'on');
+    assert.equal(await p.evaluate(() => document.querySelector('meta[name=referrer]')?.content), 'no-referrer');
+    // Official HTTP pages and WebVPN pages route through desktop host overlay instead of mixed-content iframe or cookieless browser.
+    const msgBefore = await p.evaluate(() => calls.length);
+    await p.evaluate(() => {
+      HXOpenTab('lib');
+    });
+    await p.click('#libHome');
+    await p.evaluate(() => {
+      HXOpenTab('services');
+    });
+    await p.click('#page-services [data-act=weather]');
+    const desktopMsgs = await p.evaluate(n => calls.slice(n).filter(x => x.startsWith('{')).map(x => JSON.parse(x)), msgBefore);
+    assert(desktopMsgs.some(m => m.cmd === 'openOverlay' && m.webvpn === true && m.url.startsWith('https://webvpn.hfut.edu.cn/')));
+    assert(desktopMsgs.some(m => m.cmd === 'openOverlay' && m.webvpn === false && m.url.startsWith('http://121.251.19.62/weather/')));
+    await p.emulateMedia({ reducedMotion: 'no-preference' });
     assert.deepEqual(errors,[]);
-    console.log('Desktop updates, keyboard, theme, resizing, dialogs, timetable, portal login and Rain Classroom avatars passed');
+    console.log('Desktop updates, keyboard, theme, resizing, dialogs, timetable, portal login, Rain Classroom avatars, spinners and overlays passed');
   } finally { await browser.close(); }
 })().catch(e=>{ console.error(e);process.exitCode=1; });
 

@@ -325,6 +325,7 @@
     const safe = String(url || RELEASES_URL);
     if (!safe.startsWith('https://')) return;
     if (window.HXNative?.openUrl) HXNative.openUrl(safe);
+    else if (desktop) desktop.postMessage(JSON.stringify({ cmd: 'openExternal', url: safe }));
     else window.open(safe, '_blank', 'noopener');
   }
 

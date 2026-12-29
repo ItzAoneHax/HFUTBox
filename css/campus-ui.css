@@ -47,7 +47,6 @@ html[data-scene=plain] .campus-scene { --campus-cover:none!important; background
 .wallet-label button,#hmRefresh { display:grid; place-items:center; width:36px; height:36px; color:var(--ios-label3); border-radius:50%; flex:none }
 .wallet-label svg,#hmRefresh svg { width:17px; height:17px }
 #hmRefresh { margin-left:auto }
-#hmRefresh:disabled svg { animation:spin 1s linear infinite }
 .wallet-money { font-size:1.88rem; font-weight:700; gap:1px; flex-wrap:wrap; align-items:baseline; line-height:1.13; overflow-wrap:anywhere }
 .wallet-money small { font-size:.94rem }
 .wallet-money small:last-child { width:100%; font-size:.78rem; text-align:left; margin-top:4px }
@@ -107,6 +106,7 @@ html[data-scene=plain] .campus-scene { --campus-cover:none!important; background
 @media (min-width:580px) { .theme-choices:not(.classics) { grid-template-columns:repeat(3,minmax(0,1fr)) } }
 
 #hmRefresh { position:static; background:none; backdrop-filter:none }
+#hmRefresh:disabled { opacity:.72; cursor:default }
 #hmRefresh:disabled svg { animation:rot .9s linear infinite }
 #hmBind.campus-bind { box-shadow:none; border-radius:12px; background:var(--soft); color:var(--ios-blue); font-size:.93rem; gap:8px }
 #hmBind.campus-bind svg { width:19px; height:19px }

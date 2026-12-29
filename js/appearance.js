@@ -137,7 +137,7 @@ window.Appearance = (() => {
     typeface: { modern: '现代', system: '系统' },
     textSize: { normal: '标准', large: '大', larger: '特大' },
     density: { normal: '舒展', compact: '紧凑' },
-    motion: { system: '跟随系统', reduce: '减少动效' }
+    motion: { system: '跟随系统', on: '开启', reduce: '减少' }
   };
   const defaults = Object.fromEntries(
     Object.entries(choices).map(([key, options]) => [key, Object.keys(options)[0]])

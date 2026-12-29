@@ -30,6 +30,9 @@ class Backend(server.Handler):
         if not secrets.compare_digest(self.headers.get('X-Box', ''), key):
             return self.send_error(403)
         if os.getenv('HFUTBOX_OFFLINE'):
+            length = int(self.headers.get('Content-Length') or 0)
+            if length > 0:
+                self.rfile.read(min(length, 65536))
             return self._json(503, {'error': 'offline'})
         super().do_POST()
 

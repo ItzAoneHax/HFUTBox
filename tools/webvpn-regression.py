@@ -95,6 +95,12 @@ def regression(portal):
     old._save()  # 在途请求结束不能覆盖新会话
     assert any(c.name == 'auth' for c in server.WebVpnSession().jar)
     assert 'old' not in saved.read_text()
+    # 清空会话应同步清除内存 jar、待登录 challenge 与磁盘文件
+    pending = refresh()
+    assert server._webvpn_clear()['ok'] is True
+    assert not saved.exists()
+    assert not list(server._WEBVPN.jar)
+    assert not submit(pending)['ok']
 
 
 if __name__ == '__main__':

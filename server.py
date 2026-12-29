@@ -328,6 +328,26 @@ def _webvpn_auth(payload):
                 _WEBVPN = session
         return result
 
+def _webvpn_clear():
+    """清空门户内存会话与落盘 cookie，防止清空本机数据或退出登录后残留旧登录态。"""
+    global _pending_login, _WEBVPN
+    with _LOGIN_LOCK:
+        _pending_login = None
+        with _JAR_LOCK:
+            _WEBVPN.persistent = False
+            try:
+                if os.path.exists(WEBVPN_JAR):
+                    os.remove(WEBVPN_JAR)
+            except OSError:
+                try:
+                    with open(WEBVPN_JAR, 'w', encoding='utf-8') as f:
+                        json.dump({'cookies': [], 'execution': None}, f)
+                except OSError:
+                    pass
+            _WEBVPN = WebVpnSession(persistent=True)
+    return {'ok': True}
+
+
 # 安装版复用 Android 的离线模型，开发服务器仍可使用可选的 ddddocr。
 # 加载或识别失败时不返回 ocr 字段，前端改用手动输入。
 _OCR = {'eng': None, 'tried': False}
@@ -359,7 +379,7 @@ def _captcha_ocr(png_bytes):
 
 
 def _webvpn_handler(self):
-    """POST /webvpn_proxy  {action:'req'|'captcha'|'login', ...}"""
+    """POST /webvpn_proxy  {action:'req'|'captcha'|'login'|'clear', ...}"""
     if os.environ.get('HFUTBOX_OFFLINE'):
         # 测试模式：外发一律 503，客户端走"已有缓存+失败提示"分支，结果确定
         self._json(503, {'error': 'offline (HFUTBOX_OFFLINE)'})
@@ -373,7 +393,9 @@ def _webvpn_handler(self):
         return
     action = p.get('action', 'req')
     try:
-        if action in ('captcha', 'login'):
+        if action == 'clear':
+            out = _webvpn_clear()
+        elif action in ('captcha', 'login'):
             out = _webvpn_auth(p)
         elif action == 'req':
             path = str(p.get('path') or '')

@@ -255,6 +255,7 @@
     unbindReal() {
       if (window.HXNative && HXNative.clearAuth) HXNative.clearAuth();
       if (window.HuiXin) HuiXin.resetSnaps();
+      try { localStorage.removeItem('hfutbox-desktop-low-notify'); } catch {}
       state.real = defaultState().real;
       state.balances = defaultState().balances;
       state.settings.mode = 'demo';
@@ -508,18 +509,24 @@
       });
       return rows.map(r => r.join(',')).join('\r\n');
     },
-    resetAll() {
+    async resetAll() {
       if (window.HXNative && HXNative.clearAuth) HXNative.clearAuth();
       if (window.HuiXin) HuiXin.resetSnaps();
-      if (window.HXNative && HXNative.clearPortal) HXNative.clearPortal();
       if (window.HXNative && HXNative.pushTimetable) HXNative.pushTimetable('{"days":[]}');
       if (window.HXNative && HXNative.cancelWasherAlarm) HXNative.cancelWasherAlarm();
       if (window.YKT) YKT.clearAllData();
       if (window.XgUI && XgUI.clearCache) XgUI.clearCache();
       if (window.AppUpdater) AppUpdater.clearCache();
       for (const k of Object.keys(localStorage)) {
-        if (k === KEY || k === LEGACY_KEY || ['campus.tasks.v1','campus.focus.v1','campus.countdown.v1','campus.gpa.v1','campus.meals.v1','searchHist','hfutbox-xl-auth','hfutbox-xl-reg','huixin-xl-auth','huixin-xl-reg','__jjwhy'].includes(k) ||
+        if (k === KEY || k === LEGACY_KEY || ['campus.tasks.v1','campus.focus.v1','campus.countdown.v1','campus.gpa.v1','campus.meals.v1','searchHist','hfutbox-xl-auth','hfutbox-xl-reg','huixin-xl-auth','huixin-xl-reg','hfutbox-desktop-low-notify','__jjwhy'].includes(k) ||
             /^portal\.(e5\.|tt\.|holidays\.|xg\.)/.test(k) || /^ykt\./.test(k)) localStorage.removeItem(k);
+      }
+      if (window.WebVpn && WebVpn.clearSession) {
+        await Promise.race([WebVpn.clearSession(), new Promise(r => setTimeout(r, 1200))]).catch(() => {});
+      } else if (window.HXNative && HXNative.clearPortal) {
+        HXNative.clearPortal();
+      } else if (window.HXDesktop && window.chrome?.webview) {
+        try { window.chrome.webview.postMessage('clearPortal'); } catch (e) {}
       }
       location.reload();
     }

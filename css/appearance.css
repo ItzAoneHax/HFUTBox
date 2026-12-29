@@ -269,11 +269,18 @@ html[data-density=compact] .campus-banner h2 { margin:3px 0 10px; }
   html:not([data-motion=reduce]) .look-controls .group { transition:background-color .16s; }
   html:not([data-motion=reduce]) .day-list button { transition:background-color .14s,color .14s; }
 }
+html[data-motion=on] .svc-item:active .svc-ico { transform:scale(.95); }
+html[data-motion=on] .look-controls .group { transition:background-color .16s; }
+html[data-motion=on] .day-list button { transition:background-color .14s,color .14s; }
 html[data-motion=reduce] *,html[data-motion=reduce] *::before,html[data-motion=reduce] *::after {
   transition-duration:0s !important; animation-duration:.001ms !important; animation-delay:0s !important;
   animation-iteration-count:1 !important; scroll-behavior:auto !important;
 }
 html[data-motion=reduce] button:active { transform:none !important; }
+html[data-motion=reduce] :is(#hmRefresh,#navRefresh,#fsRefresh,#washProbeBtn,#navXgRefresh,#navXgSubRefresh,#navYktRefresh,#navYktClsRefresh,#navYktCkRefresh,#navYktStRefresh):disabled svg {
+  animation-duration:.9s !important; animation-iteration-count:infinite !important;
+}
+html[data-motion=reduce] .spin { animation-duration:.7s !important; animation-iteration-count:infinite !important; }
 
 
 @media(max-width:400px) {
@@ -439,7 +446,8 @@ html[data-density=compact] .service-column .service-section { margin:0; }
 .mp-item { min-width:0; box-shadow:none; }
 .mp-item.selected { box-shadow:none; }
 .mp-check { stroke:var(--ios-blue); }
-#fsRefresh:disabled svg,#navRefresh:disabled svg { animation:rot .9s linear infinite; }
+#fsRefresh:disabled svg,#navRefresh:disabled svg,#washProbeBtn:disabled svg { animation:rot .9s linear infinite; }
+#meCheckUpd .spin { border-color:color-mix(in srgb,var(--ios-blue) 26%,transparent); border-top-color:var(--ios-blue); }
 .bill-filters select { background:var(--ios-fill); padding:7px; border:0; border-radius:8px; color:var(--ios-label); }
 #cbStats { margin-bottom:12px; }
 .washer-modes { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
@@ -762,5 +770,5 @@ html[data-theme=dark] .oc-front { box-shadow:inset 0 0 0 1px rgba(255,255,255,.0
 @keyframes skelShimmer { from { background-position:200% 0; } to { background-position:-200% 0; } }
 
 @media(prefers-reduced-motion:reduce) {
-  .skel-ico,.skel-lines b,.skel-lines em { animation:none !important; }
+  html:not([data-motion=on]) :is(.skel-ico,.skel-lines b,.skel-lines em) { animation:none !important; }
 }

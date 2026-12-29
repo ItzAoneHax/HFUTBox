@@ -6,8 +6,8 @@
   'use strict';
 
   /* 版本号唯一出处：改这里，build_apk.py 会解析后注入 APK 的 versionCode/Name */
-  const APP_VERSION = '4.1.1';
-  const APP_VERSION_CODE = 78;
+  const APP_VERSION = '4.1.2';
+  const APP_VERSION_CODE = 79;
 
   const $ = s => document.querySelector(s);
   const $$ = s => Array.from(document.querySelectorAll(s));
@@ -70,7 +70,59 @@
   /* ---------- 弹层 ---------- */
   window.addEventListener('storage-failed', () => toast('本机存储空间不足或不可用，修改未保存',false));
   const systemMotion = matchMedia('(prefers-reduced-motion: reduce)');
-  const reducedMotion = { get matches() { return systemMotion.matches || st().settings.motion === 'reduce'; } };
+  const reducedMotion = {
+    get matches() {
+      const m = st().settings.motion;
+      return m === 'reduce' || (m !== 'on' && systemMotion.matches);
+    }
+  };
+  const desktopBridge = () => (window.HXDesktop && window.chrome?.webview) || null;
+  function desktopPost(payload) {
+    const b = desktopBridge();
+    if (!b) return false;
+    try { b.postMessage(typeof payload === 'string' ? payload : JSON.stringify(payload)); return true; }
+    catch { return false; }
+  }
+  function desktopNotify(title, body) {
+    if (!window.HXDesktop) return false;
+    return desktopPost({ cmd: 'notify', title: String(title || '工大盒子'), body: String(body || '') });
+  }
+  function checkDesktopLowPower() {
+    if (!window.HXDesktop || !isReal()) return;
+    const s = st(), r = s.real, th = Number(s.settings.lowThreshold || 0);
+    if (!(th > 0)) return;
+    const yuan = k => {
+      const v = s.balances[k];
+      if (v == null) return null;
+      return ((r.units && r.units[k]) || 'yuan') === 'kwh'
+        ? +(v * (k === 'light' ? s.settings.lightPrice : s.settings.acPrice)).toFixed(2) : +v;
+    };
+    const ac = yuan('ac'), lt = yuan('light');
+    const acLow = ac != null && ac < th, ltLow = lt != null && lt < th;
+    const key = 'hfutbox-desktop-low-notify';
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem(key) || '{}') || {}; } catch {}
+    if (!acLow && !ltLow) {
+      if (saved.lowKey) try { localStorage.removeItem(key); } catch {}
+      return;
+    }
+    const lowKey = (acLow ? 'ac' : '') + '|' + (ltLow ? 'light' : '');
+    const now = Date.now();
+    if (saved.lowKey === lowKey && now - (saved.ts || 0) < 12 * 60 * 60 * 1000) return;
+    const title = acLow && ltLow ? '宿舍空调与照明电费偏低' : acLow ? '宿舍空调用电偏低' : '宿舍照明用电偏低';
+    const parts = [];
+    if (acLow) parts.push(`空调剩 ¥${money(ac)}`);
+    if (ltLow) parts.push(`照明剩 ¥${money(lt)}`);
+    desktopNotify(title, `${parts.join('，')}，已低于 ¥${th} 提醒阈值`);
+    try { localStorage.setItem(key, JSON.stringify({ lowKey, ts: now })); } catch {}
+  }
+  if (desktopBridge()) {
+    window.chrome.webview.addEventListener('message', e => {
+      if (e.data?.type === 'downloadSaved') {
+        toast(e.data.name ? `已保存 ${e.data.name}` : '文件已保存');
+      }
+    });
+  }
   let sheetTrigger;
   function openSheet(html) {
     const root = $('#sheetRoot');
@@ -409,6 +461,7 @@
         const { bal, payloads, units } = await this.attempt(auth => this.queryAll(auth,r));
         if (r !== st().real || !isReal()) return false;
         Store.applyRealSnapshot(bal, payloads, units);
+        checkDesktopLowPower();
         r.cardUpdated = false;
         // APK 模式：把账号、房间绑定与低电费阈值交给原生层，供后台每 12 小时定时巡检与预警
         if (HuiXin.saveSchedule) {
@@ -719,11 +772,13 @@
       if (!quickbar().includes('search')) action(right,'navSearch','搜索',I.search,() => switchTab('search'));
       if (tab==='home' && !quickbar().includes('scan')) action(right,'navScan','扫一扫',I.scan,() => switchTab('scan'));
     }
-    if (tab === 'overview' && isReal()) action(right,'navRefresh','同步电费',I.refresh,async e => {
+    const spinAction = (parent, id, title, icon, fn) => action(parent, id, title, icon, async e => {
       const button = e.currentTarget;
+      if (button.disabled) return;
       button.disabled = true;
-      try { await Real.sync(false); } finally { button.disabled = false; }
+      try { await fn(e); } finally { if (button.isConnected) button.disabled = false; }
     });
+    if (tab === 'overview' && isReal()) spinAction(right,'navRefresh','同步电费',I.refresh,() => Real.sync(false));
     if (tab === 'agenda') action(right,'navAdd','新建日程',I.plus,() => editEvent({date:agendaDate}));
     if (tab === 'records') action(right,'navExport','导出 CSV',I.export,exportCSV);
     if (tab === 'devices' && isReal()) action(right,'navLogs','登录日志',I.clock||I.doc,()=>switchTab('logs'));
@@ -745,20 +800,20 @@
         YktUI.openClassroom({ mode:'live', lessonId:info.lesson_id, server:info.server, lessonToken:info.lesson_token, bearerToken:info.bearer_token, presId:info.active_presentation_id, presList:info.presentation_list }, yktCtx());
         switchTab('yktclass');
       }));
-      action(right,'navYktRefresh','刷新课堂',I.refresh,() => YktUI.renderHub(ensurePage('ykt'), yktCtx(), { refresh:true, loud:true }));
+      spinAction(right,'navYktRefresh','刷新课堂',I.refresh,() => YktUI.renderHub(ensurePage('ykt'), yktCtx(), { refresh:true, loud:true }));
     }
     if (tab === 'yktclass' && window.YktUI) {
-      action(right,'navYktClsRefresh','刷新课件',I.refresh,() => YktUI.refreshClassroom());
+      spinAction(right,'navYktClsRefresh','刷新课件',I.refresh,() => YktUI.refreshClassroom());
       action(right,'navYktClsSet','随堂设置',I.settings,() => YktUI.openSettingsSheet(yktCtx()));
     }
     if (tab === 'yktcheckin' && window.YktUI) {
-      action(right,'navYktCkRefresh','刷新记录',I.refresh,() => YktUI.renderCheckin(ensurePage('yktcheckin'), yktCtx(), { refresh:true, loud:true }));
+      spinAction(right,'navYktCkRefresh','刷新记录',I.refresh,() => YktUI.renderCheckin(ensurePage('yktcheckin'), yktCtx(), { refresh:true, loud:true }));
     }
     if (tab === 'yktrefs' && window.YktUI) {
       action(right,'navYktRefsBatch','批量管理',I.edit,() => YktUI.toggleRefsBatch());
     }
     if (tab === 'yktstatus' && window.YktUI) {
-      action(right,'navYktStRefresh','重新测速',I.refresh,() => YktUI.renderStatus(ensurePage('yktstatus'), yktCtx()));
+      spinAction(right,'navYktStRefresh','重新测速',I.refresh,() => YktUI.renderStatus(ensurePage('yktstatus'), yktCtx()));
     }
     if (tab === 'xg' && window.XgUI) {
       action(right,'navXgSearch','搜索学工',I.search,() => XgUI.openSearchSheet(xgCtx()));
@@ -1332,7 +1387,11 @@
       b.classList.add('selected', 'sel-' + sel.meter);
     });
     const h5 = $('#h5PayLink');
-    if (h5) h5.onclick = e => { e.preventDefault(); window.open(h5PayUrl(), '_blank'); };
+    if (h5) h5.onclick = e => {
+      e.preventDefault();
+      if (desktopBridge()) UI.openEmbedViewer('学校缴费页', h5PayUrl());
+      else window.open(h5PayUrl(), '_blank');
+    };
   }
 
   function renderSettings(p) {
@@ -1409,6 +1468,7 @@
     a.download = `宿舍电费记录_${fmtDate(new Date())}.csv`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    if (!window.HXDesktop) toast('已导出 CSV');
   }
 
   /* =========================================================
@@ -1704,7 +1764,7 @@
       const granted = hasNativeNotify ? !!HXNative.hasNotificationPermission() : false;
       const sheet = openSheet(`
         <div class="sheet-title">低余额提醒（元）</div>
-        <div class="sheet-sub">任一电表低于阈值时首页标红${hasNativeNotify ? '，后台巡检自动推送系统通知' : ''}（填 0 关闭）</div>
+        <div class="sheet-sub">任一电表低于阈值时首页标红${hasNativeNotify ? '，后台巡检自动推送系统通知' : window.HXDesktop ? '，应用运行时低于阈值将推送桌面通知' : ''}（填 0 关闭）</div>
         <input class="ios-input" id="inTh" type="number" min="0" step="1" placeholder="填 0 关闭" value="${s.lowThreshold}" style="margin-top:8px">
         ${hasNativeNotify && !granted ? `<div class="notify-tip" id="thNotifyTip"><span>尚未开启系统通知权限，后台低电费无法弹窗提醒</span><button type="button" class="text-link" id="thGrantNotify">开启通知</button></div>` : ''}
         <button class="btn primary" id="saveTh" style="margin-top:16px">保存</button>
@@ -1925,6 +1985,12 @@
     },
 
     openEmbedViewer(name, url) {
+      /* Windows 桌面端运行在 https://hfutbox.local，iframe 加载 http:// 校内页会触发混合内容拦截，
+       * 改由宿主内嵌独立顶层 WebView2 覆盖层承载（免拦截、支持前进返回与另存为）。 */
+      if (desktopBridge() && /^https?:\/\//i.test(url)) {
+        desktopPost({ cmd: 'openOverlay', url, title: name || '官方页', webvpn: false });
+        return;
+      }
       /* 挂到 #screen 而非 #sheetRoot：closeSheet 会清空 sheetRoot，销毁确认弹层后打开的内嵌页 */
       const root = $('#screen') || document.body;
       const view = document.createElement('div');
@@ -1985,15 +2051,14 @@
     async checkForUpdate(opts = {}) {
       if (!window.AppUpdater) return;
       const { force = true } = opts;
-      const btn = $('#meCheckUpd .row-value');
-      if (btn) {
-        btn.disabled = true;
-        btn.innerHTML = '<span class="spin"></span> 正在检查…';
-      }
+      const rowBtn = $('#meCheckUpd');
+      const valEl = rowBtn?.querySelector('.row-value');
+      if (rowBtn) rowBtn.disabled = true;
+      if (valEl) valEl.innerHTML = '<span class="spin"></span> 正在检查…';
       const res = await AppUpdater.check(APP_VERSION, { force });
-      if (btn && btn.isConnected) {
-        btn.disabled = false;
-        btn.textContent = res.hasUpdate ? `新版本 v${res.version}` : 'v' + APP_VERSION;
+      if (rowBtn && rowBtn.isConnected) rowBtn.disabled = false;
+      if (valEl && valEl.isConnected) {
+        valEl.textContent = res.hasUpdate ? `新版本 v${res.version}` : 'v' + APP_VERSION;
       }
       if (!res.ok) {
         if (!res.busy) toast(res.error || '检查更新失败', false);
@@ -2588,17 +2653,26 @@
       status.textContent = Real.homeStatus.message;
       p.querySelector('.balance-strip').after(status);
     }
+    const refBtn = p.querySelector('#hmRefresh');
+    if (Real.homeRefreshing === r) refBtn.disabled = true;
     const refresh = async loud => {
+      if (Real.homeRefreshing === r) return;
       const btn = p.querySelector('#hmRefresh');
-      btn.disabled = true;
-      const [ok, fees] = await Promise.all([Real.sync(true),Real.syncFeeServices()]);
+      Real.homeRefreshing = r;
+      if (btn) btn.disabled = true;
+      let ok = false, fees = false;
+      try {
+        [ok, fees] = await Promise.all([Real.sync(true),Real.syncFeeServices()]);
+      } finally {
+        if (Real.homeRefreshing === r) Real.homeRefreshing = null;
+      }
       if (currentTab !== 'home' || r !== st().real) return;
       const success = ok && fees && r.cardUpdated;
       Real.homeStatus = {account:r, message:success ? '' : Real.problem?.message || '部分余额未更新'};
       renderHome(p,{auto:false});
       if (success && loud) toast('余额已更新');
     };
-    p.querySelector('#hmRefresh').onclick = () => {
+    refBtn.onclick = () => {
       renderHome._yktAt = 0;
       if (window.YKT && window.YktUI && YKT.getSession() && !YKT.getSession().isExpired) {
         YKT.getOnLesson().then(async list => {
@@ -2718,6 +2792,8 @@
       if (!t.notified) {
         Store.markWasherTimerNotified();
         if (navigator.vibrate) navigator.vibrate([80, 50, 80]);
+        const modeTxt = t.modeName ? ` · ${t.modeName}` : '';
+        desktopNotify('洗衣已完成，记得去取衣', `${t.label || '洗衣机'}${modeTxt} 已完成，记得及时前往取衣`);
         toast('洗衣已完成，记得去取衣', true, { label: '查看', fn: () => switchTab('washer') });
       }
       if (currentTab === 'washer') renderWasherExtras($('#page-washer'), false);
@@ -2826,7 +2902,7 @@
           <div class="wt-meta">${escHtml(timer.label)}${timer.modeName ? ' · ' + escHtml(timer.modeName) : ''} · 预计 ${fmtWashClock(timer.endAt)} 完成</div>
           <div class="wt-track" aria-hidden="true"><i id="washTimerBar" style="width:${pct.toFixed(1)}%"></i></div>
           <div class="wt-actions">
-            <span class="wt-hint">${window.HXNative ? '到期将推送系统通知' : '保持页面打开将震动提示'}</span>
+            <span class="wt-hint">${window.HXNative ? '到期将推送系统通知' : window.HXDesktop ? '保持应用打开将推送系统通知' : '保持页面打开将提示'}</span>
             <button type="button" class="text-link" id="washTimerDismiss">${done ? '已取衣' : '结束计时'}</button>
           </div>
         </section>`;
@@ -5148,6 +5224,8 @@
     const url = /^https?:\/\//i.test(path) ? path : 'https://webvpn.hfut.edu.cn' + path;
     if (window.HXNative && HXNative.openWebVpnPage) {
       HXNative.openWebVpnPage(url);
+    } else if (desktopBridge()) {
+      desktopPost({ cmd: 'openOverlay', url, title: name || '学校门户', webvpn: true });
     } else {
       window.open(url, '_blank');
       toast('已打开学校门户');
@@ -7865,6 +7943,11 @@
       if (changed && currentTab === 'overview') renderOverview($('#page-overview'),false);
       if (changed && currentTab === 'home') renderHome($('#page-home'),{auto:false});
     });
+  }
+  if (window.HXDesktop) {
+    setInterval(() => {
+      if (isReal() && !document.hidden) Real.sync(true);
+    }, 2 * 60 * 60 * 1000);
   }
   /* 启动后静默检查新版本（24 小时最多一次，可通过设置关闭） */
   if (window.AppUpdater && st().settings.autoCheckUpdate !== false) {

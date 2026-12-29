@@ -55,9 +55,12 @@ function New-DesktopInstaller([string]$Version, [switch]$Smoke) {
             if ((Test-LowIntegrity $pending) -or (Get-FileHash -LiteralPath $pending).Hash -ne $hash) {
                 throw 'Invalid staged installer'
             }
-            [IO.File]::Move($pending, $dest, $true)
+            if (Test-Path -LiteralPath $dest) { [IO.File]::Delete($dest) }
+            [IO.File]::Move($pending, $dest)
+            $pending = $null
         } else {
-            [IO.File]::Move($output, $dest, $true)
+            if (Test-Path -LiteralPath $dest) { [IO.File]::Delete($dest) }
+            [IO.File]::Move($output, $dest)
         }
         if ((Test-LowIntegrity $dest) -or (Get-FileHash -LiteralPath $dest).Hash -ne $hash) {
             throw "Installer integrity check failed: $dest"

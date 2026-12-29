@@ -532,15 +532,26 @@
     myBorrow() { return CIPHER.lib + '/portal/portal/myBorrow'; }
   };
 
+  async function clearSession() {
+    if (window.HXNative && HXNative.clearPortal) {
+      try { HXNative.clearPortal(); } catch (e) {}
+    } else {
+      try { await call({ action: 'clear' }); } catch (e) {}
+    }
+    if (window.HXDesktop && window.chrome?.webview) {
+      try { window.chrome.webview.postMessage('clearPortal'); } catch (e) {}
+    }
+  }
+
   window.WebVpn = {
     CIPHER, E5_BASE, STU_BASE,
     hooks: {},
-    call, check, ensureLogin, req,
+    call, check, ensureLogin, req, clearSession,
     E5, XG, LIB,
     async logout() {
       Store.updateSettings({ webvpnPwd: '' });
       if (window.XgUI && XgUI.clearCache) XgUI.clearCache();
-      /* webvpn 退出登录（清服务端 jar 需专用端点，v1 仅清本地密码与学工桌面缓存） */
+      await clearSession();
     }
   };
 })();

@@ -71,6 +71,11 @@ internal sealed partial class Desktop
         var dir = Directory.CreateDirectory(Path.Combine(Profile,"updates")).FullName;
         var file = Path.Combine(dir,p.Url.Segments.Last());
         var tmp = file + ".part";
+        foreach (var stale in Directory.GetFiles(dir, "HFUTBox-v*-win-x64-Setup.exe*"))
+        {
+            if (!stale.Equals(file, StringComparison.OrdinalIgnoreCase) && !stale.Equals(tmp, StringComparison.OrdinalIgnoreCase))
+                try { File.Delete(stale); } catch { }
+        }
         pending = null;
         downloading = cancel;
         try
@@ -124,7 +129,36 @@ internal sealed partial class Desktop
                 case string frame when System.Text.RegularExpressions.Regex.IsMatch(frame, @"\A(dark|light):#[0-9a-fA-F]{6}\z"):
                     dark = frame.StartsWith("dark:", StringComparison.Ordinal);
                     BackColor = ColorTranslator.FromHtml(frame[^7..]);
+                    ApplyOverlayTheme();
                     Invalidate();
+                    break;
+                case "clearPortal":
+                    await ClearPortalCookies();
+                    break;
+                case string json when json.StartsWith('{'):
+                    using (var doc = JsonDocument.Parse(json))
+                    {
+                        var root = doc.RootElement;
+                        var action = root.TryGetProperty("cmd", out var cEl) ? cEl.GetString() : null;
+                        if (action == "openOverlay")
+                        {
+                            var url = root.TryGetProperty("url", out var uEl) ? uEl.GetString() ?? "" : "";
+                            var title = root.TryGetProperty("title", out var tEl) ? tEl.GetString() ?? "" : "";
+                            var webvpn = root.TryGetProperty("webvpn", out var wEl) && wEl.ValueKind == JsonValueKind.True;
+                            await OpenOverlay(url, title, webvpn);
+                        }
+                        else if (action == "openExternal")
+                        {
+                            var url = root.TryGetProperty("url", out var uEl) ? uEl.GetString() ?? "" : "";
+                            External(url);
+                        }
+                        else if (action == "notify")
+                        {
+                            var title = root.TryGetProperty("title", out var tEl) ? tEl.GetString() ?? "" : "";
+                            var body = root.TryGetProperty("body", out var bEl) ? bEl.GetString() ?? "" : "";
+                            ShowDesktopNotice(title, body);
+                        }
+                    }
                     break;
                 case "check":
                     if (downloading==null && pending==null) await Check();
@@ -142,7 +176,7 @@ internal sealed partial class Desktop
         {
             var msg = ex is InvalidDataException ? "更新校验失败" : "无法连接更新服务";
             if (cmd=="check") Reply(new {type="check",ok=false,error=msg});
-            else Reply(new {type="download",state=ex is OperationCanceledException?"cancelled":"error",message=msg});
+            else if (cmd=="download") Reply(new {type="download",state=ex is OperationCanceledException?"cancelled":"error",message=msg});
         }
     }
     internal void ApplyUpdate()
