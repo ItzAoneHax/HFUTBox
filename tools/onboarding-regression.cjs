@@ -73,12 +73,14 @@ const errors = [];
         Store.updateSettings({ webvpnUser: credentials.user, webvpnPwd: credentials.pwd });
         return true;
       };
-      WebVpn.E5.timetable = async () => ({});
+      WebVpn.E5.meta = async () => ({semesters:[{id:123,startDate:'2020-01-01',endDate:'2099-12-31'}]});
+      WebVpn.E5.courseTable = async id => { window.syncedSemester = id; return {scheduleList:[]}; };
       WebVpn.E5.exams = async () => ([]);
     });
     await p.fill('#obPtPwd', 'portalpass');
     await p.click('#obPtSubmit');
     await p.waitForSelector('#obPtNext');
+    await p.waitForFunction(()=>window.syncedSemester===123);
     assert.match(await p.innerText('#page-obportal .ob-bound-card'), /20261234/);
     await shot(p, 'ob-portal-bound');
 

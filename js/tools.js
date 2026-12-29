@@ -225,6 +225,7 @@ window.CampusTools = (() => {
     const st = focusState;
     const pct = Math.round((ws.doneDays / 7) * 100);
     box.classList.add('focus-widget');
+    box.classList.toggle('unused',!st.running && !ws.doneDays);
     box.innerHTML = `
       <div class="fw-top">
         <div class="fw-title-wrap">

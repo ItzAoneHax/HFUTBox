@@ -108,8 +108,6 @@ html[data-scene=plain] .campus-scene { --campus-cover:none!important; background
 #hmRefresh { position:static; background:none; backdrop-filter:none }
 #hmRefresh:disabled { opacity:.72; cursor:default }
 #hmRefresh:disabled svg { animation:rot .9s linear infinite }
-#hmBind.campus-bind { box-shadow:none; border-radius:12px; background:var(--soft); color:var(--ios-blue); font-size:.93rem; gap:8px }
-#hmBind.campus-bind svg { width:19px; height:19px }
 .campus-wallet .balance-strip,#page-home .day-column>:is(.day-preview,.home-widget),#page-services .service-section,.look-controls .group { border-inline:0; border-bottom:0 }
 .look-controls .group { border-top:0 }
 #page-overview { --light-bar:#b46813; --ac-bar:#3174c4 }
@@ -179,3 +177,63 @@ html[data-scene=plain] .campus-scene { --campus-cover:none!important; background
   .campus-main .campus-scene { min-height:148px; padding-block:44px 24px }
 }
 
+
+
+/* 日常操作共用触控尺寸，在窄屏保留地点和错误恢复入口。 */
+.home-account,.schedule-sync,.home-account button,#searchDate {
+  display:flex; align-items:center; gap:8px; min-width:0;
+}
+.home-account { margin:10px 0; gap:10px }
+.home-account button,.schedule-sync {
+  padding:10px 12px; min-height:46px; background:var(--soft); color:var(--ios-blue);
+  font-size:.9rem; font-weight:550; border-radius:12px;
+}
+.home-account button { flex:1; justify-content:center }
+.schedule-sync { width:100%; text-align:left; margin-block:8px }
+.schedule-sync span { flex:1; overflow-wrap:anywhere }
+.home-account svg,.schedule-sync svg,#searchDate svg { flex:none; width:19px; height:19px }
+.schedule-sync svg:last-child,#searchDate svg:last-child { margin-left:auto; width:15px }
+#page-home .campus-event + .campus-event { padding-top:0 }
+#page-home .leading + .campus-event { margin-top:-2px; padding-bottom:14px }
+#page-home .event-detail small { color:var(--ios-label2); line-height:1.45 }
+#page-home .event-detail small:not(:empty) { display:flex; flex-wrap:wrap; column-gap:.65em }
+#page-home .event-detail small > * { max-width:100%; overflow-wrap:anywhere }
+.campus-event.urgent :is(strong,em,.event-time) { color:var(--warm-deep) }
+.campus-alert .hlp-right { min-width:0; overflow-wrap:anywhere; text-align:right }
+.campus-alert .hlp-text { flex:none }
+.campus-wallet .balance-strip .bal-cell { min-height:50px; overflow-wrap:anywhere; text-align:left }
+.campus-wallet .balance-strip .bal-cell.low strong:has(br) { font-size:.81rem; line-height:1.45 }
+.campus-wallet .balance-retry { width:100%; min-height:40px; text-align:left; margin:0; padding:6px 0; font-size:.8rem }
+.card-only { display:block; margin:0 auto; min-height:44px; font-size:.89rem }
+#nextPref:not([hidden]) { display:flex; justify-content:space-between; align-items:center; min-height:48px }
+#nextPref .ios-switch { pointer-events:none }
+.focus-widget.unused > :not(.fw-top) { display:none }
+#page-tasks .task-row [data-task] { white-space:normal; padding:8px 0 }
+#page-tasks .section-head button,#page-home .task-plus { min-height:40px }
+#page-search [data-task-hit] { overflow-wrap:anywhere; gap:9px }
+#page-search [data-task-hit] small { flex:none; color:var(--ios-label2) }
+#agTasks { margin-left:auto }
+#agToday { margin-left:0 }
+#page-agenda .week-heading { flex-wrap:wrap }
+#page-agenda .week-heading button { min-height:44px }
+#ttMode { min-height:44px }
+#ttSemBtn { min-height:36px }
+.tt-nav,#ttWeekBtn { min-height:42px }
+@media (max-width:839px) {
+  #page-home .day-column>.day-preview.summary-only { padding-block:2px }
+  .summary-only .section-head { justify-content:flex-end }
+  .summary-only .section-head h2 { display:none }
+  .summary-only:not(:has(#allAgenda)) { display:none }
+}
+@media (max-width:374px) {
+  .home-account button { padding-inline:6px; gap:5px; font-size:.84rem }
+  .campus-alert { padding-inline:8px; gap:5px; font-size:.82rem }
+}
+
+.wallet-label { flex-wrap:wrap }
+.wallet-label small { font-size:.7rem; font-variant-numeric:tabular-nums }
+.campus-wallet .balance-retry svg { width:14px; height:14px; vertical-align:middle }
+.pending-charge .row-main { overflow-wrap:anywhere }
+.pending-charge button { flex:none; min-height:44px }
+.campus-wallet .balance-strip .balance-time { margin-top:3px; font-size:.7rem; font-variant-numeric:tabular-nums; color:var(--ios-label2) }
+.info-rows > button.info-row.clickable { width:100%; text-align:left }

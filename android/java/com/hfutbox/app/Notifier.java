@@ -170,7 +170,7 @@ public class Notifier {
     String who = (label != null && !label.trim().isEmpty()) ? label.trim()
         : (deviceNo != null && !deviceNo.trim().isEmpty() ? "设备 " + deviceNo.trim() : "洗衣机");
     String mode = (modeName != null && !modeName.trim().isEmpty()) ? " · " + modeName.trim() : "";
-    String text = who + mode + " 已完成，记得及时前往取衣";
+    String text = who + mode + " 预计已洗完，记得及时前往取衣";
 
     Intent open = new Intent(ctx, MainActivity.class);
     open.putExtra(TimetableWidget.EXTRA_TAB, "washer");
@@ -180,7 +180,7 @@ public class Notifier {
 
     Notification n = newBuilder(ctx, CH_WASHER)
         .setSmallIcon(R.drawable.ic_stat_notify)
-        .setContentTitle("洗衣已完成，记得去取衣")
+        .setContentTitle("预计已洗完，记得去取衣")
         .setContentText(text)
         .setStyle(new Notification.BigTextStyle().bigText(text))
         .setContentIntent(pi)

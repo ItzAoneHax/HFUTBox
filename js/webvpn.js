@@ -126,6 +126,15 @@
           execution: cap.execution, challenge: cap.challenge, capcha: code
         });
         if (!r.ok) throw new Error(r.error || '统一认证未通过，请核对学号、密码和验证码');
+        if (s.webvpnUser && s.webvpnUser!==user) {
+          // 学期编号全校通用，账号变更后旧课表不能作为新账号的离线结果。
+          e5Cache.meta = null;
+          e5Cache.table = {};
+          e5Cache.generation++;
+          for (const key of Object.keys(localStorage)) {
+            if (/^portal\.e5\.(meta$|exams$|table\.|failed\.)/.test(key)) localStorage.removeItem(key);
+          }
+        }
         Store.updateSettings({ webvpnUser: user, webvpnPwd: pwd });
         return true;
       } finally {
@@ -173,12 +182,13 @@
   /* =========================================================
    * 教务系统（EAMS5）
    * ========================================================= */
-  const e5Cache = { meta: null, table: {} };
+  const e5Cache = { meta: null, table: {}, generation: 0 };
 
   /* 课表本地缓存：结构瘦身（room/teacher 展开字段压平），读回时复活成
    * 与在线结构同形，渲染层不感知数据来源 */
   function slimTable(t) {
     return {
+      verified: true,
       units: t.units || [],
       weeks: t.weeks || [],
       currentWeek: t.currentWeek || 0,
@@ -201,7 +211,7 @@
   function reviveTable(o) {
     // 已同步的空课表仍有学期和节次，离线时考试与本地日程也要能显示。
     if (!o || !Array.isArray(o.scheduleList) ||
-        (!o.scheduleList.length && !(o._ts && Array.isArray(o.weeks) && o.weeks.length))) return null;
+        (!o.scheduleList.length && !(o._ts && (o.verified || (Array.isArray(o.weeks) && o.weeks.length))))) return null;
     return {
       units: o.units || [],
       weeks: o.weeks || [],
@@ -232,12 +242,14 @@
       if (!force && saved) {
         try { e5Cache.meta = JSON.parse(saved); return e5Cache.meta; } catch (e) { /* 重新拉取 */ }
       }
+      const generation = e5Cache.generation;
       const r = await req(E5_BASE + '/for-std/course-table', { maxHops: 10, quiet });
       const html = r.body || '';
       const dataId = pageVar(html, 'dataId');
       const studentId = pageVar(html, 'studentId');
       const semesters = pageJson(html, 'semesters');
       if (!dataId || !Array.isArray(semesters)) throw new Error('课表页解析失败（会话可能已失效）');
+      if (generation!==e5Cache.generation) throw new Error('账号已切换，请刷新课表');
       e5Cache.meta = { dataId, studentId, semesters };
       try { localStorage.setItem('portal.e5.meta', JSON.stringify(e5Cache.meta)); } catch (e) { /* 满 */ }
       return e5Cache.meta;
@@ -259,6 +271,7 @@
         const c = this.cachedTable(semesterId);
         if (c) return c;
       }
+      const generation = e5Cache.generation;
       const meta = await this.meta();
       await ensureLogin({ quiet: !!opts.quiet });
       const raw = (path, opt = {}) => call(Object.assign({ action: 'req', path }, opt));
@@ -289,7 +302,8 @@
         maxHops: 4
       });
       const dj = safeJson(dt.body);
-      const result = (dj && dj.result) || {};
+      const result = dj?.result;
+      if (!result || !Array.isArray(result.scheduleList)) throw new Error('课表数据不完整，请稍后重试');
       /* lessonList 为数组：转 id->lesson 映射（courseName 是真实课程名） */
       const lessonMap = {};
       (result.lessonList || []).forEach(l => { lessonMap[l.id] = l; });
@@ -302,6 +316,7 @@
         lessonMap,
         _ts: Date.now()   // 拉取时间：页脚「更新于」与缓存同口径
       };
+      if (generation!==e5Cache.generation) throw new Error('账号已切换，请刷新课表');
       e5Cache.table[semesterId] = out;
       try { localStorage.setItem('portal.e5.table.' + semesterId, JSON.stringify(slimTable(out))); } catch (e) { /* 满 */ }
       return out;
@@ -362,13 +377,17 @@
     /* 考试安排（当前批次，无学期参数）。
      * 成功后写 localStorage 缓存供课表叠加层秒显；quiet=true 供课表后台拉取（不弹登录） */
     async exams(opts = {}) {
+      const generation = e5Cache.generation;
       await req(E5_BASE + '/neusoft-sso/login', { maxHops: 10, quiet: !!opts.quiet });
       const r = await req(E5_BASE + '/for-std/exam-arrange', { maxHops: 10, quiet: !!opts.quiet });
       const rows = tableRows(dom(r.body || ''), '课程名称');
+      if (!rows.length || !rows[0].some(col=>col.includes('课程名称')))
+        throw new Error('未能读取考试安排，请稍后重试');
       rows.shift();
       const list = rows.filter(r2 => r2.length >= 5).map(r2 => ({
         name: r2[0], time: r2[1], room: r2[2], building: r2[3], campus: r2[4]
       }));
+      if (generation!==e5Cache.generation) throw new Error('账号已切换，请刷新考试安排');
       try { localStorage.setItem('portal.e5.exams', JSON.stringify({ ts: Date.now(), list })); } catch (e) { /* 满 */ }
       return list;
     },

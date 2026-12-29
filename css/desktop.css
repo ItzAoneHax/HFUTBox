@@ -281,3 +281,9 @@
 }
 .sheet,.sheet:not(.show) { transition:opacity .16s,transform .18s var(--ease-out) }
 .sheet:not(.show) { opacity:0; transform:translate(-50%,8px); pointer-events:none }
+
+@container content (min-width:640px) {
+  #page-home .day-preview.summary-only { display:block }
+  #page-home .summary-only .section-head { justify-content:space-between }
+  #page-home .summary-only .section-head h2 { display:block }
+}

@@ -78,12 +78,47 @@
   gap: 6px;
 }
 .ob-prog-seg {
-  height: 5px;
+  height: 36px;
+  position: relative;
+  padding: 15px 0;
+}
+.ob-prog-seg::before {
+  content: "";
+  position: absolute;
+  inset: 15px 0;
   border-radius: 999px;
   background: var(--ios-fill);
-  overflow: hidden;
-  padding: 0;
-  position: relative;
+}
+.ob-prog-head { margin-bottom: 0 }
+.ob-progress { margin-bottom: 2px }
+.ob-goals {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  gap: 8px;
+  margin: 14px 0;
+}
+.ob-goals button {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 10px 13px;
+  gap: 9px;
+  background: var(--ios-card);
+  border: 1px solid var(--ios-sep);
+  border-radius: 12px;
+  min-height: 48px;
+  font-weight: 550;
+  font-size: .94rem;
+}
+.ob-goals button:last-child { grid-column: 1/-1 }
+.ob-goals button:is(:hover,:focus-visible,:active) { background:var(--soft); color:var(--ios-blue) }
+.ob-goals svg { width: 21px; height: 21px; flex: none; color: var(--ios-blue) }
+#obDormFields:not([hidden]) { display:grid; gap:12px }
+@media (max-height:740px) {
+  #page-onboarding .welcome-cover .campus-scene { min-height:112px; padding-block:20px }
+  #page-onboarding .ob-goals { margin-block:8px; gap:6px }
+  #page-onboarding .ob-goals button { min-height:44px; padding:8px }
+  #page-onboarding .ob-actions { margin-top:8px }
 }
 .ob-prog-seg > i {
   display: block;

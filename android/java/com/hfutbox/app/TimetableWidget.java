@@ -19,7 +19,7 @@ import java.util.Locale;
  *
  * 数据链路：网页侧把「自今天起 21 天」的课表（含考试/自定义日程/调课叠加、
  * 休息日/上课日/学校通知日视图）经 Bridge.pushTimetable 落盘到 widget_timetable.json，结构：
- *   {v:1, updated:ts, days:[{date:'2026-10-01', wk:'周四', week:'第4周',
+ *   {v:2, updated:ts, days:[{date:'2026-10-01', wk:'周四', week:'第4周',
  *                            holiday:{label:'国庆节'}|null,
  *                            courses:[{n:课程名, s:开始hhmm, e:结束hhmm,
  *                                      r:教室, c:色值, t:类型}]}]}
@@ -105,6 +105,16 @@ public class TimetableWidget extends AppWidgetProvider {
       String lb = hol.optString("label", "");
       if (!lb.isEmpty()) dateLine += " · " + lb;
     }
+    String state = day == null ? "" : day.optString("status", "missing");
+    long synced = day == null ? 0 : day.optLong("updated", 0);
+    String hint = "";
+    if ("missing".equals(state)) hint = "课表尚未同步";
+    else if ("outside".equals(state)) hint = "当前日期不在已同步学期内";
+    else if ("stale".equals(state) || ("ready".equals(state) &&
+        (synced <= 0 || System.currentTimeMillis() - synced >= 86400000L))) {
+      hint = "本地课表" + (synced > 0 ? " · " + android.text.format.DateFormat.format("M-d HH:mm", synced) : "");
+    }
+    if (n > 0 && !hint.isEmpty()) dateLine = hint + " · " + dateLine;
     v.setTextViewText(R.id.w_date, dateLine.trim());
 
     v.setViewVisibility(R.id.w_empty, n > 0 ? View.GONE : View.VISIBLE);
@@ -113,7 +123,7 @@ public class TimetableWidget extends AppWidgetProvider {
       boolean stale = all != null && all.length() > 0;   // 有数据但今天不在推送范围内
       v.setTextViewText(R.id.w_empty, day == null
           ? (stale ? "课表数据已过期\n打开应用更新课表" : "未获取课表\n打开工大盒子查看课表")
-          : "今日没有课程\n点按查看整周课表");
+          : !hint.isEmpty() ? hint + "\n点按查看课表" : "今日没有课程\n点按查看整周课表");
     }
   }
 

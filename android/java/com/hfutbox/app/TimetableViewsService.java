@@ -65,6 +65,7 @@ public class TimetableViewsService extends RemoteViewsService {
       v.setTextColor(R.id.w_time, col);
       v.setTextViewText(R.id.w_name, c.optString("n", ""));
       String room = c.optString("r", "");
+      if (c.optBoolean("conflict")) room = room.isEmpty() ? "时间重叠" : "时间重叠 · " + room;
       if (room.isEmpty()) {
         v.setViewVisibility(R.id.w_meta, View.GONE);
       } else {

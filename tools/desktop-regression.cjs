@@ -203,15 +203,16 @@ async function checkLayout(p) {
     // Reduced-motion desktop host must preserve functional refresh spinners and allow explicit motion=on.
     await p.emulateMedia({ reducedMotion: 'reduce' });
     await p.evaluate(() => {
-      Store.bindReal({ studentId: '2023000001', password: 'x', campus: 'xc', xcBuilding: '1', xcRoom: '101', cardYue: 6.19, cardPending: 3 });
+      Store.bindReal({ studentId: '2023000001', password: 'x', auth: 'fixture', authTs: Date.now(), campus: 'xc', xcBuilding: '1', xcRoom: '101', cardYue: 6.19, cardPending: 3 });
       Store.updateSettings({ motion: 'system' });
       Appearance.apply();
       window.__syncWait = new Promise(res => { window.__syncDone = res; });
-      HuiXin.queryXuancheng = async () => { await window.__syncWait; return { ok: true, yuan: 50, payload: {} }; };
+      HuiXin.queryXuancheng = async () => { window.__queryStarted = true; await window.__syncWait; return { ok: true, yuan: 50, payload: {} }; };
       HuiXin.cardInfo = async () => ({ data: { card: [{ db_balance: 619, unsettle_amount: 300 }] } });
       HXOpenTab('home');
     });
     await p.waitForSelector('#hmRefresh:disabled');
+    await p.waitForFunction(()=>window.__queryStarted);
     const spinReduced = await p.evaluate(() => {
       const svg = document.querySelector('#hmRefresh svg');
       const cs = getComputedStyle(svg);

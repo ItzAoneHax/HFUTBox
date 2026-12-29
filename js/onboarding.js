@@ -30,7 +30,7 @@ window.OnboardingUI = (() => {
     campus: '',
     studentId: '',
     phone: '',
-    editHuixin: false,
+    editHuixin: false, cardOnly:false, goal:null,
     editPortal: false,
     editYkt: false,
     yktTab: 'qr',
@@ -50,9 +50,11 @@ window.OnboardingUI = (() => {
 
   function resetDraft() {
     cleanup();
+    draft.goal = null;
     draft.studentId = '';
     draft.phone = '';
     draft.editHuixin = false;
+    draft.cardOnly = false;
     draft.editPortal = false;
     draft.editYkt = false;
   }
@@ -67,6 +69,7 @@ window.OnboardingUI = (() => {
 
   function dormLabel(r) {
     if (!r) return '';
+    if (r.cardOnly) return '未设置宿舍';
     if (r.campus === 'xc') {
       const b = XC_BUILDINGS.find(x => x.v === String(r.xcBuilding));
       return `${b ? b.n : r.xcBuilding + ' 号楼'} ${r.xcRoom || ''}`.trim();
@@ -77,8 +80,8 @@ window.OnboardingUI = (() => {
   function accountSummary(ctx) {
     const s = Store.state.settings;
     const r = Store.state.real;
-    const hxOk = ctx ? ctx.isReal() : (s.mode === 'huixin' && !!r.studentId &&
-      (r.campus === 'xc' ? /^\d{3}$/.test(r.xcRoom || '') : !!(r.hf && r.hf.acRoom && r.hf.lightRoom)));
+    const hxOk = ctx ? ctx.isReal() : (s.mode === 'huixin' && !!r.studentId && (r.cardOnly ||
+      (r.campus === 'xc' ? /^\d{3}$/.test(r.xcRoom || '') : !!(r.hf && r.hf.acRoom && r.hf.lightRoom))));
     const ptOk = !!(s.webvpnUser || '').trim();
     const yktSess = window.YKT ? YKT.getSession() : null;
     const yktOk = !!(yktSess && !yktSess.isExpired);
@@ -98,7 +101,7 @@ window.OnboardingUI = (() => {
         ok: hxOk,
         badge: hxOk ? '已绑定' : '未绑定',
         desc: '校园卡余额、付款码、宿舍空调/照明电费查询与充值',
-        detail: hxOk ? `${r.studentId} · ${dormLabel(r)}` : '需要学号、密码与宿舍房间'
+        detail: hxOk ? `${r.studentId} · ${dormLabel(r)}` : '登录校园卡后可另行设置宿舍'
       },
       {
         key: 'portal', route: 'obportal', name: '信息门户（统一认证）', icon: 'portal', ink: '#1888BA',
@@ -196,6 +199,14 @@ window.OnboardingUI = (() => {
     });
   }
 
+  function wireNext(button, ctx, next) {
+    const goal = draft.goal;
+    if (goal && goal.route===button.closest('.page').id.slice(5)) {
+      button.textContent = goal.label;
+      button.onclick = () => ctx.finishOnboarding(goal.tab);
+    } else button.onclick = () => ctx.switchTab(next,true,false);
+  }
+
   function wireEye(btn, input, I) {
     if (!btn || !input) return;
     btn.onclick = () => {
@@ -241,6 +252,7 @@ window.OnboardingUI = (() => {
     const I = ctx.I;
     const summary = accountSummary(ctx);
     const curCampus = activeCampus(ctx);
+    draft.cardOnly = false;
     const primaryLabel = summary.doneCount > 0 ? '继续配置账号' : '开始配置账号';
 
     p.innerHTML = wrapShell(0, ctx, `
@@ -262,17 +274,17 @@ window.OnboardingUI = (() => {
         </div>
       </section>
 
-      <div class="section-title">校园账号</div>
-      ${accountChecklistHtml(summary, ctx)}
-
-      <div class="ob-privacy">
-        ${I.lock}
-        <span>账号与密码仅保存在本机。</span>
+      <div class="ob-goals">
+        <button data-ob-go="obportal">${I.calendar}查课表</button>
+        <button data-ob-go="obhuixin" id="obCardGoal">${I.card}用校园卡</button>
+        <button data-ob-go="obhuixin">${I.zap}交电费</button>
+        <button data-ob-go="obykt">${I.rain}进雨课堂</button>
+        <button data-ob-go="oblife">${I.washer}洗衣与热水</button>
       </div>
-
       <div class="ob-actions">
         <button class="btn primary" id="obStart">${esc(primaryLabel)} ${ctx.TT_CHEV_R}</button>
-      </div>`);
+      </div>
+      <div class="ob-privacy">${I.lock}<span>账号与密码仅保存在本机。</span></div>`);
 
     wireShell(p, 0, ctx);
     p.querySelectorAll('[data-ob-campus]').forEach(btn => {
@@ -283,7 +295,7 @@ window.OnboardingUI = (() => {
           Store.state.real.campus = next;
           Store.persist();
         } else if (Store.state.real.campus !== next) {
-          ctx.toast('已绑定宿舍，可在下一步修改校区与房间');
+          ctx.toast('可在慧新易校设置中修改校区与房间');
         }
         p.querySelectorAll('[data-ob-campus]').forEach(b =>
           b.setAttribute('aria-pressed', String(b.dataset.obCampus === next))
@@ -291,9 +303,22 @@ window.OnboardingUI = (() => {
       };
     });
     p.querySelectorAll('[data-ob-go]').forEach(btn => {
-      btn.onclick = () => ctx.switchTab(btn.dataset.obGo, true, false);
+      btn.onclick = () => {
+        const [tab,label] = ({
+          obportal:['timetable','打开课表'], obhuixin:btn.id==='obCardGoal' ? ['home','查看校园卡余额'] : ['overview','查看宿舍用电'],
+          obykt:['ykt','进入雨课堂'], oblife:['home','保存并进入首页']
+        })[btn.dataset.obGo];
+        draft.goal = {route:btn.dataset.obGo,tab,label};
+        draft.cardOnly = btn.id === 'obCardGoal' && !ctx.isReal();
+        draft.editHuixin = btn.dataset.obGo === 'obhuixin' && ctx.isReal() && !ctx.hasRoom() && btn.id !== 'obCardGoal';
+        ctx.switchTab(btn.dataset.obGo, true, false);
+      };
     });
-    p.querySelector('#obStart').onclick = () => ctx.switchTab(nextUnconfiguredRoute(summary), true, false);
+    p.querySelector('#obStart').onclick = () => {
+      draft.goal = null;
+      draft.cardOnly = draft.editHuixin = false;
+      ctx.switchTab(nextUnconfiguredRoute(summary), true, false);
+    };
   }
 
   /* =========================================================
@@ -321,14 +346,14 @@ window.OnboardingUI = (() => {
           <span class="ob-bound-badge">${I.tick}</span>
           <div class="ob-bound-info">
             <b>已绑定 · ${esc(r.studentId)}</b>
-            <small>${r.campus === 'xc' ? '宣城校区' : '合肥校区'} · ${esc(dormLabel(r))}</small>
+            <small>${r.campus === 'xc' ? '宣城校区' : '合肥校区'} · ${ctx.hasRoom()?esc(dormLabel(r)):'校园卡'}</small>
           </div>
           <span class="ykt-pill ok">已连接</span>
         </div>
         <div class="ob-bound-metrics">
           <div class="ob-metric"><small>校园卡</small><strong>${r.cardYue != null ? '¥' + ctx.money(r.cardYue) : '—'}</strong></div>
-          <div class="ob-metric"><small>照明电表</small><strong>${esc(unitText('light'))}</strong></div>
-          <div class="ob-metric"><small>空调电表</small><strong>${esc(unitText('ac'))}</strong></div>
+          ${ctx.hasRoom()?`<div class="ob-metric"><small>照明电表</small><strong>${esc(unitText('light'))}</strong></div>
+          <div class="ob-metric"><small>空调电表</small><strong>${esc(unitText('ac'))}</strong></div>` : ''}
         </div>
         <div class="ob-bound-foot">
           <button class="text-link" id="obHxEdit">修改账号 / 宿舍</button>
@@ -355,6 +380,7 @@ window.OnboardingUI = (() => {
               <button type="button" id="obHxEye" aria-label="显示密码">${I.eye}</button>
             </div>
           </div>
+          <div id="obDormFields" ${draft.cardOnly ? 'hidden' : ''}>
           <div class="ob-field">
             <div class="ob-label"><span>宿舍校区与房间</span><span>同时验证空调与照明双表</span></div>
             <div class="seg" id="obHxCampusSeg" role="group" aria-label="宿舍校区">
@@ -377,8 +403,10 @@ window.OnboardingUI = (() => {
               <input class="ios-input" id="obHxXcRoom" aria-label="寝室号" placeholder="3 位寝室号" inputmode="numeric" maxlength="3" value="${esc(r.xcRoom || '')}">
             </div>
           </div>
+          </div>
+          ${!ctx.hasRoom() ? `<button type="button" class="text-link card-only" id="obCardOnly">${draft.cardOnly?'同时绑定宿舍':'仅登录校园卡'}</button>` : ''}
           <div class="ob-status" id="obHxMsg" role="status"></div>
-          <button type="button" class="btn primary" id="obHxSubmit">登录并绑定</button>
+          <button type="button" class="btn primary" id="obHxSubmit">${draft.cardOnly?"登录校园卡":"登录并绑定"}</button>
           ${bound ? '<button type="button" class="btn ghost" id="obHxCancelEdit">取消修改</button>' : ''}
         </div>
       </section>
@@ -416,7 +444,7 @@ window.OnboardingUI = (() => {
         draft.editHuixin = true;
         renderHuixin(p, ctx);
       };
-      p.querySelector('#obHxNext').onclick = () => ctx.switchTab('obportal', true, false);
+      wireNext(p.querySelector('#obHxNext'),ctx,'obportal');
       return;
     }
 
@@ -534,14 +562,29 @@ window.OnboardingUI = (() => {
       }
     };
 
+    const toggle = p.querySelector('#obCardOnly');
+    if (toggle) toggle.onclick = () => {
+      draft.cardOnly = !draft.cardOnly;
+      fctx.lookup = null;
+      p.querySelector('#obDormFields').hidden = draft.cardOnly;
+      toggle.textContent = draft.cardOnly ? '同时绑定宿舍' : '仅登录校园卡';
+      p.querySelector('#obHxSubmit').textContent = draft.cardOnly ? '登录校园卡' : '登录并绑定';
+      msgEl.textContent = '';
+      if (draft.goal?.route==='obhuixin') {
+        draft.goal.tab = draft.cardOnly?'home':'overview';
+        draft.goal.label = draft.cardOnly?'查看校园卡余额':'查看宿舍用电';
+      }
+      if (!draft.cardOnly) window.dispatchEvent(new Event('resize'));
+    };
     p.querySelector('#obHxSubmit').onclick = async () => {
+      const cardOnly = draft.cardOnly;
       const sid = sidInput.value.trim();
       const pwd = pwdInput.value;
       if (!sid) return setStatus(msgEl, '请输入学号', 'err');
-      if (fctx.campus === 'xc' && !/^\d{3}$/.test(p.querySelector('#obHxXcRoom').value.trim())) {
+      if (!cardOnly && fctx.campus === 'xc' && !/^\d{3}$/.test(p.querySelector('#obHxXcRoom').value.trim())) {
         return setStatus(msgEl, '请输入 3 位宣城寝室号', 'err');
       }
-      if (fctx.campus === 'hf' && (!fctx.hf?.acRoom || !fctx.hf?.lightRoom)) {
+      if (!cardOnly && fctx.campus === 'hf' && (!fctx.hf?.acRoom || !fctx.hf?.lightRoom)) {
         p.querySelector(fctx.hf?.acBuilding ? '#obHxRoom' : '#obHxBld').click();
         return;
       }
@@ -561,20 +604,22 @@ window.OnboardingUI = (() => {
           ends: { light: null, ac: null }
         };
         if (pwd) patch.password = pwd;
-        if (fctx.campus === 'xc') {
+        if (cardOnly) Object.assign(patch,{cardOnly:true,hf:null,xcRoom:''});
+        else if (fctx.campus === 'xc') {
           patch.xcBuilding = p.querySelector('#obHxXcBld').value;
           patch.xcRoom = p.querySelector('#obHxXcRoom').value.trim();
         } else {
           patch.hf = fctx.hf;
         }
-        setStatus(msgEl, '正在验证宿舍电费…');
-        const snapshot = await ctx.Real.queryAll(auth, patch);
-        if (!p.isConnected) return;
+        if (!cardOnly) setStatus(msgEl, '正在验证宿舍电费…');
+        const snapshot = cardOnly ? null : await ctx.Real.queryAll(auth, patch);
+        if (!formEl.isConnected || !p.classList.contains('active') || Store.state.real!==r) return;
 
         const commit = () => {
           draft.studentId = sid;
           draft.campus = fctx.campus;
           draft.editHuixin = false;
+          draft.cardOnly = false;
           ctx.applyBinding(patch, snapshot);
           ctx.toast('慧新易校绑定成功');
           renderHuixin(p, ctx);
@@ -599,7 +644,7 @@ window.OnboardingUI = (() => {
         if (formEl.isConnected) formEl.inert = false;
         if (btn.isConnected) {
           btn.disabled = false;
-          btn.textContent = '登录并绑定';
+          btn.textContent = draft.cardOnly ? '登录校园卡' : '登录并绑定';
         }
       }
     };
@@ -692,7 +737,7 @@ window.OnboardingUI = (() => {
         draft.editPortal = true;
         renderPortal(p, ctx);
       };
-      p.querySelector('#obPtNext').onclick = () => ctx.switchTab('obykt', true, false);
+      wireNext(p.querySelector('#obPtNext'),ctx,'obykt');
       return;
     }
 
@@ -727,8 +772,7 @@ window.OnboardingUI = (() => {
         ctx.toast('统一认证登录成功');
         // 静默预拉课表与考试缓存（失败不影响登录结果）
         if (window.WebVpn && WebVpn.E5) {
-          WebVpn.E5.timetable({ quiet: true }).catch(() => {});
-          WebVpn.E5.exams({ quiet: true }).catch(() => {});
+          ctx.prefetchSchedule();
         }
         if (p.isConnected) renderPortal(p, ctx);
       } catch (e) {
@@ -852,7 +896,7 @@ window.OnboardingUI = (() => {
         draft.editYkt = true;
         renderYkt(p, ctx);
       };
-      p.querySelector('#obYktNext').onclick = () => ctx.switchTab('oblife', true, false);
+      wireNext(p.querySelector('#obYktNext'),ctx,'oblife');
       return;
     }
 
@@ -1307,6 +1351,7 @@ window.OnboardingUI = (() => {
       ctx.toast('已填入手机号');
     };
 
+    if (draft.goal?.route==='oblife') p.querySelector('#obLifeSave').textContent = draft.goal.label;
     p.querySelector('#obLifeSave').onclick = () => {
       const wp = wInput.value.trim();
       const bp = bInput.value.trim();
@@ -1327,6 +1372,7 @@ window.OnboardingUI = (() => {
         if (wp) draft.phone = wp;
         else if (bp) draft.phone = bp;
       }
+      if (draft.goal?.route==='oblife') return ctx.finishOnboarding(draft.goal.tab);
       ctx.switchTab('obdone', true, false);
       if (saved) ctx.toast('生活服务配置已保存');
     };

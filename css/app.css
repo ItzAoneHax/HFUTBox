@@ -1007,8 +1007,6 @@ html[data-theme="dark"] .seg-thumb {
 }
 .campus-banner h2 { font-size:1.4375rem; margin:9px 0 18px; letter-spacing:.4px; }
 .banner-date { font-size:0.8125rem; font-weight:500; opacity:.95; }
-#hmBind { display:flex; gap:4px; align-items:center; padding:10px 11px 10px 14px; background:#fff; color:var(--solid); font-size:0.8125rem; font-weight:700; border-radius:22px; }
-#hmBind svg { width:14px; }
 .balance-heading { display:flex; align-items:center; font-size:0.875rem; margin-top:14px; }
 #maskBalance,#hmRefresh { display:grid; place-items:center; width:36px; height:36px; border-radius:50%; }
 #maskBalance svg,#hmRefresh svg { width:19px; height:19px; }

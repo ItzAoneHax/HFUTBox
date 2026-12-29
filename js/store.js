@@ -35,6 +35,7 @@
         roomName: '',
         washerPhone: '',      // 智慧笑联（洗衣机充值 feeitemid=416）绑定手机号
         bathPhone: '',        // 凯路水控（浴室充值 feeitemid=448/445）绑定手机号
+        showNext: true, singleDay: false, recentServices: [],
         homeCards: ['agenda','tasks','exam','power','focus'],
         quickbar: [],         // 自定义快捷栏（页面 key，最多 3 个；首页/我的固定）
         monthlyBudget: 0,
@@ -58,6 +59,7 @@
         xcBuilding: 5,                // 北1-5号楼 → 1-5, 南6-10号楼 → 6-10
         xcRoom: '',                   // 3 位寝室号
         ends: { light: null, ac: null },  // 宣城表尾号（11/21 照明, 12/22 空调）
+        cardOnly: false, cardSyncedAt: 0, pendingCharges: [],
         cardYue: null,                // 校园卡余额
         cardPending: null,            // 校园卡待圈存（getCampusCards.unsettle_amount）
         snaps: [],                    // 电表余额快照 [{date, light, ac, room}]
@@ -109,6 +111,7 @@
     if (!Array.isArray(saved.readings)) saved.readings = [];
     if (!Array.isArray(saved.transactions)) saved.transactions = [];
     if (!Array.isArray(saved.real.snaps)) saved.real.snaps = [];
+    if (!Array.isArray(saved.real.pendingCharges)) saved.real.pendingCharges = [];
     if (!Array.isArray(saved.scans)) saved.scans = [];
     if (!Array.isArray(saved.washerDevices)) saved.washerDevices = [];
     if (saved.washerTimer && typeof saved.washerTimer !== 'object') saved.washerTimer = null;
@@ -116,7 +119,7 @@
     // 绑定不完整时回退未绑定状态
     if (saved.settings.mode === 'huixin') {
       const r = saved.real;
-      const ok = !!r.studentId && (r.campus === 'xc' ? /^\d{3}$/.test(r.xcRoom || '') : !!(r.hf && r.hf.acRoom && r.hf.lightRoom));
+      const ok = !!r.studentId && (r.cardOnly === true || (r.campus === 'xc' ? /^\d{3}$/.test(r.xcRoom || '') : !!(r.hf && r.hf.acRoom && r.hf.lightRoom)));
       if (!ok) saved.settings.mode = 'demo';
     }
     // 旧版 demo 可能含样例，真实抄表和解绑后的流水不能随模式切换丢失。
@@ -221,6 +224,8 @@
       state.meters = defaultState().meters;
       state.balances = defaultState().balances;
       state.real.snaps = [];
+      state.real.lastSync = 0;
+      state.real.units = {};
       state.real.payloads = {};
       state.transactions = [];
       save(state);

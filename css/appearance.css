@@ -118,8 +118,6 @@ html[data-theme=dark] .campus-banner::before {
 }
 .campus-banner h2 { font-size:1.48rem; font-weight:720; letter-spacing:.01em; margin:6px 0 14px; text-shadow:0 1px 6px rgba(8,14,28,.24); }
 .banner-date { font-weight:520; font-size:.8rem; opacity:.92; text-shadow:0 1px 4px rgba(8,14,28,.2); }
-#hmBind { padding:9px 13px 9px 15px; min-height:40px; box-shadow:0 2px 10px rgba(8,18,48,.16); }
-#hmBind svg { width:16px; transition:transform .16s var(--ease-out); }
 .balance-heading { margin-top:12px; }
 .campus-money { font-size:1.95rem; letter-spacing:-.02em; line-height:1.38; }
 .campus-money svg { width:20px; }
@@ -262,7 +260,6 @@ html[data-density=compact] .campus-banner h2 { margin:3px 0 10px; }
 }
 @media(hover:hover) and (pointer:fine) {
   .svc-item:hover .svc-ico { transform:none; background:color-mix(in srgb,var(--ink) 16%,var(--ios-card)); }
-  #hmBind:hover svg { transform:translateX(2px); }
 }
 @media(prefers-reduced-motion:no-preference) {
   html:not([data-motion=reduce]) .svc-item:active .svc-ico { transform:scale(.95); }
