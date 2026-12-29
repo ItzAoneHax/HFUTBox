@@ -233,7 +233,7 @@ window.CampusTools = (() => {
           <b>${st.running ? (st.phase === 'break' ? '休息中' : '专注中 · ' + esc(st.tag)) : '专注自习'}</b>
         </div>
         <button class="fw-pill${st.running ? ' active' : ''}" id="fwToggle" aria-label="${st.running ? '暂停专注' : '开始专注'}">
-          ${st.running ? `${I.pause} <span class="fw-time">${fmtTimer(st.leftSec)}</span>` : `${I.play} <span>${st.preset}m</span>`}
+          ${st.running ? `${I.pause} <span class="fw-time">${fmtTimer(st.leftSec)}</span>` : `${I.play} <span>${st.preset} 分钟</span>`}
         </button>
       </div>
       <div class="fw-progress-row">

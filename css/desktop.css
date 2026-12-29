@@ -1,7 +1,7 @@
 /* 桌面窗口。标题栏、外框和导航共用主题纸色，内容区只画一层连续的底。 */
 #screen {
   --edge:clamp(8px,1vw,16px);
-  --rail:clamp(164px,14.5vw,218px);
+  --rail:clamp(188px,15.6vw,220px);
   --bar:clamp(48px,8dvh,68px);
   --gutter:clamp(18px,2.3vw,38px);
   --safe-bottom:0px;
@@ -12,7 +12,7 @@
 .win #screen { --edge:6px }
 #screen:is([data-route=home],[data-route=timetable],[data-route=services],[data-route=yktclass]) { --limit:1350px }
 #screen:is([data-route=agenda],[data-route=overview],[data-route=appearance],[data-route=me],[data-route=settings]) { --limit:1150px }
-#screen:is([data-route=home],[data-route=timetable],[data-route=services],[data-route=appearance],[data-route=agenda],[data-route=overview],[data-route=recharge]) {
+#screen:is([data-route=home],[data-route=timetable],[data-route=services],[data-route=appearance],[data-route=agenda],[data-route=overview],[data-route=recharge],[data-route=me],[data-route=settings]) {
   --paper:var(--ios-card);
 }
 #screen[data-onboarding="1"] { --rail:var(--edge) }
@@ -53,7 +53,7 @@
 .win .rail-brand { display:none }
 .tabbar .tab-item {
   flex:none; flex-direction:row; justify-content:flex-start;
-  height:clamp(42px,7dvh,50px); padding:0 14px; gap:12px;
+  height:clamp(42px,6dvh,46px); padding:0 14px; gap:12px;
   color:var(--ios-label2); font-size:.94rem; border-radius:11px;
 }
 .tab-item span { max-width:100% }
@@ -68,6 +68,19 @@
   width:3px; border-radius:3px; background:var(--ios-blue);
 }
 .tabbar [data-tab=me] { margin-top:auto }
+@media (min-width:1050px) {
+  .rail-services { display:grid; gap:4px; flex:none }
+  .rail-label { color:var(--ios-label3); font-size:.8rem; font-weight:550; margin:14px 14px 4px }
+  .rail-services button { display:flex; text-align:left; align-items:center; gap:11px; padding:8px 13px; min-height:43px; color:var(--ios-label2); font-size:.93rem; font-weight:500 }
+  .rail-services svg { width:23px; height:23px; flex:none }
+  .rail-services :is(button:hover,button:focus-visible) { background:var(--ios-fill) }
+  .rail-services button[aria-current] { color:var(--ios-blue); background:var(--soft) }
+  .rail-services button,.tabbar .tab-item { border-radius:var(--radius-control) }
+  .tab-item.active .tab-marker::before { display:none }
+  .campus-main .campus-links { display:none }
+  .navbar #pinEdit { display:flex; align-items:center; width:auto; padding-inline:10px; gap:7px }
+  #pinEdit::after { content:'编辑首页'; font-size:.89rem }
+}
 @media (max-width:1049px) {
   #screen { --rail:84px }
   .tabbar { padding:0 6px }
@@ -105,10 +118,10 @@
   mask-image:linear-gradient(90deg,transparent,black 65%);
 }
 .campus-main .campus-scene {
-  margin:0; min-height:0; aspect-ratio:2.28; max-height:clamp(140px,32dvh,268px);
+  margin:0; min-height:0; aspect-ratio:3.1; max-height:clamp(120px,21dvh,204px);
   padding:18px; border-radius:var(--radius); justify-content:center;
 }
-.campus-date b { font-size:clamp(1.8rem,3.4vw,2.95rem) }
+.campus-date b { font-size:clamp(1.6rem,2.6vw,2.2rem) }
 .campus-main > :is(.campus-wallet,.campus-bind,.campus-alert) { margin:var(--campus-space) 0 0 }
 .campus-main > .campus-event + :is(.campus-wallet,.campus-bind,.campus-alert) { margin-top:0 }
 .campus-links { margin-inline:0; padding-bottom:0 }
@@ -120,7 +133,7 @@
 @media (min-height:460px) {
   .home-week {
     display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:3px;
-    margin:6px 0 12px; padding:5px; background:var(--ios-fill); border-radius:14px;
+    margin:10px 0 12px;
   }
   .home-week button {
     position:relative; padding:7px 0 12px; border-radius:10px; color:var(--ios-label2);
@@ -132,7 +145,7 @@
     width:4px; height:4px; border-radius:50%; background:var(--ios-blue);
   }
   .home-week button:hover { background:var(--soft) }
-  .home-week [aria-current] { background:var(--solid); color:white }
+  .home-week [aria-current] { background:var(--soft); color:var(--ios-blue) }
   .home-week [aria-current] strong { color:inherit }
   .home-week [aria-current] i { background:currentColor }
 }
@@ -141,12 +154,28 @@
     display:grid; grid-template-columns:minmax(0,1fr) minmax(0,.94fr);
     gap:var(--gutter); align-items:start;
   }
-  .dash:not(:has(.day-column > *)) { display:block; max-width:620px; margin:auto }
-  #page-home .day-column:has(> *) {
-    padding-left:var(--gutter); border-left:1px solid var(--campus-line);
-    align-self:stretch;
-  }
-  #page-home .day-column > :first-child { border-top:none; padding-top:0 }
+  #page-home .campus-main>.day-preview { padding:12px 0 0; background:none; box-shadow:none; border:0; border-bottom:1px solid var(--campus-line); margin:0; border-radius:0 }
+  #page-home .campus-main>.day-preview .section-head { justify-content:space-between }
+  .campus-main>.summary-only .section-head h2 { display:block }
+  #page-home .day-column>:is(.campus-wallet,.home-account) { margin:0 0 6px }
+  #page-home .day-column>:is(.campus-wallet,.home-account)+.home-widget { border-top:0 }
+  #page-home .campus-main>.campus-event.leading { padding-top:18px }
+  .day-column .wallet-head { gap:4px }
+  .day-column .wallet-pay { padding-inline:10px }
+  .day-column .campus-wallet { padding-inline:12px }
+  .day-column .home-account { flex-wrap:wrap }
+  .day-column .home-account button { flex-basis:130px }
+  .day-column .home-account svg { flex:none }
+  #page-home .day-column > .home-widget:first-child { border-top:none; padding-top:0 }
+}
+@container content (min-width:900px) {
+  .dash { grid-template-columns:minmax(0,1.2fr) minmax(0,1fr); gap:var(--space-2xl) }
+  .day-column .wallet-head { padding-block:12px; min-height:94px; gap:9px }
+  .day-column .wallet-money { font-size:1.9rem }
+  .day-column .campus-wallet { padding-inline:18px }
+  .day-column .balance-strip { padding-block:14px }
+  .day-column .wallet-pay { padding-inline:16px }
+  .campus-main .campus-event { gap:18px; padding-block:14px }
 }
 @container content (width < 640px) {
   .campus-main { margin-bottom:var(--campus-space) }
@@ -165,7 +194,7 @@
   .campus-links svg.serviceArt { width:30px; height:30px }
   .campus-event.leading { font-size:.98rem }
   .day-column .section-head { min-height:34px }
-  .campus-main:has(.campus-wallet) .campus-scene { max-height:clamp(100px,24dvh,132px) }
+  .campus-main .campus-scene { max-height:clamp(100px,24dvh,132px) }
   .campus-wallet .wallet-head { min-height:72px; padding:2px 0 8px }
   .campus-wallet .balance-strip { padding:6px 0 }
   .campus-wallet .sync-note { margin:0 0 6px }
@@ -197,9 +226,9 @@
 @container content (min-width:540px) {
   #page-timetable { padding-top:0 }
   .tt-toolbar { display:flex; justify-content:space-between; gap:8px; margin-bottom:8px }
-  .tt-semester { height:40px; padding:0 6px; font-size:.9rem; color:var(--ios-label) }
+  .tt-semester { height:40px; padding:0 6px; font-size:.84rem; color:var(--ios-label3) }
   .tt-bar { display:flex; align-items:center; gap:2px; background:var(--ios-fill); padding:2px; border-radius:12px }
-  .tt-weekbtn { min-width:7em; font-size:.92rem }
+  .tt-weekbtn { min-width:7em; font-size:1rem }
   .tt-nav { background:transparent; width:36px; height:36px }
   .tt-bar button:hover:enabled { background:var(--ios-card) }
   .tt-day { font-size:.86rem }
@@ -231,20 +260,19 @@
   #page-me .profile-block { margin-bottom:16px; background:linear-gradient(115deg,var(--soft),var(--ios-card)); box-shadow:none }
   #page-me #meAccount { padding-block:20px }
   #page-me .settings-column:last-child { grid-column:1; align-self:start }
-  .settings-column .menu-row { padding-inline:14px }
-  .settings-column .group { box-shadow:none; border-color:var(--campus-line) }
+  .settings-column .group { box-shadow:none }
   .agenda-layout,.customize {
     display:grid; grid-template-columns:minmax(0,.86fr) minmax(0,1.14fr); gap:var(--gutter); align-items:start;
   }
   .customize > * { min-width:0 }
   .look-preview-col,.week-strip { position:sticky; top:10px }
   .look-preview-col:has(details[open]) { position:static }
-  #page-overview.active:has(.weekly-usage) {
+  #page-overview.active:has(.power-bars) {
     display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 var(--gutter);
     align-content:start;
   }
   #page-overview > * { grid-column:1 }
-  #page-overview .weekly-usage { grid-column:2; grid-row:1 / span 4; align-self:start }
+  #page-overview .weekly-usage:has(.power-bars) { grid-column:2; grid-row:1 / span 4; align-self:start }
 }
 .scene-preview .campus-scene { aspect-ratio:2.25 }
 @container content (min-width:960px) {

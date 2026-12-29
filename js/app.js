@@ -6,8 +6,8 @@
   'use strict';
 
   /* 版本号唯一出处：改这里，build_apk.py 会解析后注入 APK 的 versionCode/Name */
-  const APP_VERSION = '4.1.2';
-  const APP_VERSION_CODE = 79;
+  const APP_VERSION = '4.2.0';
+  const APP_VERSION_CODE = 80;
 
   const $ = s => document.querySelector(s);
   const $$ = s => Array.from(document.querySelectorAll(s));
@@ -697,6 +697,8 @@
     onboarding: 'home', obhuixin: 'onboarding', obportal: 'obhuixin',
     obykt: 'obportal', oblife: 'obykt', obdone: 'oblife'
   };
+  const fullRail = matchMedia('(min-width:1050px)');
+  fullRail.addEventListener('change',()=>markActiveTab(currentTab));
   function renderTabbar() {
     const items = [
       { key: 'home', label: '首页', svg: I.home },
@@ -711,11 +713,31 @@
       <button class="tab-item" data-tab="${it.key}">
         <i class="tab-marker"></i>${it.svg}<span>${it.label}</span>
       </button>`).join('');
+    renderRail();
+  }
+
+  function renderRail() {
+    const bar = $('#tabbar');
+    bar.querySelector('.rail-services')?.remove();
+    const pins = [...homePins(), {act:'services',route:'services',name:'全部服务'}];
+    bar.querySelector('[data-tab=me]').insertAdjacentHTML('beforebegin',`
+      <div class="rail-services" aria-label="常用服务" role="group">
+        <div class="rail-label">常用服务</div>
+        ${pins.map(it=>`<button data-rail="${it.act}" data-route-key="${it.route}">
+          ${CampusUI.icon(it.act==='services'?'all':it.act)}<span>${it.name}</span></button>`).join('')}
+      </div>`);
     if (currentTab) markActiveTab(currentTab);
   }
 
   function markActiveTab(tab) {
-    const activeTab = ownerTab(tab);
+    const pins = $$('#tabbar [data-rail]');
+    const current = fullRail.matches && (pins.find(b=>b.dataset.routeKey===tab)
+      || (!isRoot(tab) && pins.find(b=>b.dataset.routeKey===trail[0]?.tab)));
+    pins.forEach(b=>{
+      if (b===current) b.setAttribute('aria-current','page');
+      else b.removeAttribute('aria-current');
+    });
+    const activeTab = current ? null : ownerTab(tab);
     $$('.tab-item').forEach(b => {
       b.classList.toggle('active', b.dataset.tab === activeTab);
       if (b.dataset.tab === activeTab) b.setAttribute('aria-current','page');
@@ -765,6 +787,7 @@
       skip.onclick = () => finishOnboarding();
       right.appendChild(skip);
     }
+    if (tab==='services') action(right,'pinEdit','编辑首页',I.edit,()=>UI.openPinnedSheet());
     if (tab === 'home' || tab === 'services') {
       if (!quickbar().includes('search')) action(right,'navSearch','搜索',I.search,() => switchTab('search'));
       if (tab==='home' && !quickbar().includes('scan')) action(right,'navScan','扫一扫',I.scan,() => switchTab('scan'));
@@ -877,6 +900,8 @@
   }
 
   $('#tabbar').addEventListener('click', e => {
+    const pin = e.target.closest('[data-rail]');
+    if (pin) return openService(pin.dataset.rail,true);
     const btn = e.target.closest('.tab-item');
     if (btn) {
       switchTab(btn.dataset.tab,false,false,true);
@@ -974,9 +999,23 @@
   let rechargeMeter = null;
   let lastGradeList = null;
 
+  // 缺测断线，零用量落在基线。两张卡共用纵轴，避免相同高度代表不同用量。
+  function meterSpark(values, max) {
+    if (!values.some(v=>v!=null)) return '';
+    let line = '', dots = '';
+    values.forEach((v,i)=>{
+      if (v==null) return;
+      const x = 4+i*22, y = +(29-25*v/max).toFixed(2);
+      line += (values[i-1]==null?'M':'L')+x+' '+y;
+      dots += `<circle cx="${x}" cy="${y}" r="${i===6?3:2}" fill="currentColor"/>`;
+    });
+    return `<svg class="meter-spark" viewBox="0 0 140 34" aria-hidden="true">
+      <path d="M4 29H136" stroke="currentColor" opacity=".18"/>
+      <path d="${line}" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round"/>${dots}</svg>`;
+  }
+
   function renderOverview(p, auto = true) {
     const s = st(), r = s.real;
-    const t = Store.today();
     const week = Store.lastNDays(7);
     const month = Store.monthTotal();
     const ms = meters();
@@ -1015,15 +1054,17 @@
     const budget = s.settings.monthlyBudget;
     const manual = !isReal();
     const room = manual ? '手动抄表' : r.campus === 'xc' ? r.xcBuilding + ' 号楼 · ' + r.xcRoom + ' 室' : r.hf.base + ' · ' + r.hf.roomName;
-    const weekTotal = Store.rangeTotal(week);
     const recorded = new Set(s.days.map(d=>d.date));
-    const spanDays = Math.max(1, week.filter(d=>recorded.has(d.date)).length);
+    const hasWeek = week.some(d=>recorded.has(d.date));
+    // 余额快照只在发生扣费时写入 until_ 标记，另一表的缺测值不能用于估算。
+    const measured = (d,key)=>recorded.has(d.date) && Number.isFinite(d[key]) &&
+      (manual || d[key]>0 || (!d.until_ac && !d.until_light));
     const monthKnown = s.days.some(d=>d.date.startsWith(week[6].date.slice(0,7)));
     const max = Math.max(1,...week.flatMap(d=>[d.ac,d.light]));
     const step = max <= 2 ? Math.ceil(max) : Math.ceil(max / 4) * 4;
     const selected = p.querySelector('[data-day][aria-pressed=true]')?.dataset.day || week[6].date;
     const short = m=>m.name.replace('用电','');
-    const usage = (d,m)=>`${short(m)} ${d[m.key]} 度`;
+    const usage = (d,m)=>`${short(m)} ${measured(d,m.key)?d[m.key]+' 度':'未记录'}`;
     p.innerHTML = `
       <section class="power-location"><h2>${escHtml(room)}</h2>
         ${!manual?`<small>${I.pin} ${campusName()} ${r.lastSync ? ' · ' + fmtTs(r.lastSync) + ' 更新' : ''}</small>`:''}
@@ -1031,27 +1072,33 @@
       <div class="meter-grid">
         ${ms.map(m => {
           const low = !manual && s.balances[m.key]!=null && balYuan(m.key)<s.settings.lowThreshold;
-          const avg = weekTotal[m.key]*(m.key==='light'?s.settings.lightPrice:s.settings.acPrice)/spanDays;
-          const days = !manual && balYuan(m.key)>0 && avg>.02 ? Math.max(1,Math.round(balYuan(m.key)/avg)) : null;
+          const values = week.map(d=>measured(d,m.key)?d[m.key]:null);
+          const history = values.slice(0,-1).filter(v=>v!=null);
+          const avg = history.length>=3 ? history.reduce((a,b)=>a+b,0)/history.length : 0;
+          const price = unitOf(m.key)==='kwh' ? 1 : s.settings[m.key+'Price'];
+          const remaining = !manual && s.balances[m.key]>0 && avg>0 && price>0
+            ? s.balances[m.key]/(avg*price) : null;
+          const estimate = remaining==null ? '' : remaining<1 ? '预计不足 1 天' : '约可用 '+Math.floor(remaining)+' 天';
           const reading = s.meters[m.key];
-          return `<button type="button" class="meter-card ${m.key}" data-meter="${m.key}">
+          return `<button type="button" class="meter-card ${m.key}${low?' low':''}" data-meter="${m.key}">
             <div class="mc-head">${m.icon}<span class="mc-name">${short(m)}</span>${low?'<span class="mc-warn">偏低</span>':''}</div>
             <div class="mc-balance">${manual ? reading==null?'—':reading+'<small> 度</small>' : balText(m.key)}</div>
-            <div class="mc-sub">今日 ${t ? t[m.key]+' 度':'—'}${days?` · 约 ${days} 天`:''}</div>
+            <div class="mc-sub">${values[6]!=null?`<span>今日 ${values[6]} 度</span>`:''}${estimate?`<strong>${estimate}</strong>`:''}</div>
+            ${hasWeek ? meterSpark(values,max) : ''}
             <div class="meter-action">${manual?'抄表':'充'+short(m)} ${TT_CHEV_R}</div>
           </button>`;
         }).join('')}
       </div>
       <section class="weekly-usage">
-        <div class="section-head"><h2>近 7 天用电</h2><button class="text-link" data-goto="trend">用电趋势 ${TT_CHEV_R}</button></div>
-        <div class="usage-key"><span>照明</span><span>空调</span><small>单位 · 度</small></div>
+        <div class="section-head"><h2>${hasWeek?'近 7 天用电':'近 7 天暂无记录'}</h2><button class="text-link" data-goto="trend">用电趋势 ${TT_CHEV_R}</button></div>
+        ${hasWeek?`<div class="usage-key"><span>照明</span><span>空调</span><small>单位 · 度</small></div>
         <div class="power-bars">
           <div class="bar-scale">${[1,.75,.5,.25,0].map(k=>`<span>${+(step*k).toFixed(2)}</span>`).join('')}</div>
           ${week.map((d,i)=>`<button data-day="${d.date}" aria-label="${d.date} ${recorded.has(d.date)?ms.map(m=>usage(d,m)).join('，'):'未记录'}">
-            <span>${recorded.has(d.date)?ms.map(m=>`<i style="height:${100*d[m.key]/step}%"></i>`).join(''):'—'}</span>${i===6?'今天':Number(d.date.slice(-2))+'日'}
+            <span>${recorded.has(d.date)?ms.map(m=>measured(d,m.key)?`<i style="height:${100*d[m.key]/step}%"></i>`:'<i class="missing"></i>').join(''):'—'}</span>${i===6?'今天':Number(d.date.slice(-2))+'日'}
           </button>`).join('')}
         </div>
-        <output class="power-readout" aria-live="polite"></output>
+        <output class="power-readout" aria-live="polite"></output>`:''}
       </section>
       <div class="month-usage">
         <div class="section-head"><h2>本月预估电费</h2><b>${monthKnown?'¥'+money(monthCost):'—'}</b></div>
@@ -1063,10 +1110,10 @@
     const selectDay = d => {
       buttons.forEach(b=>b.setAttribute('aria-pressed',b.dataset.day===d.date));
       p.querySelector('.power-readout').textContent = d.date.slice(5).replace('-','月')+'日　'+
-        (recorded.has(d.date) ? ms.map(m=>usage(d,m)).join('　')+'　约 ¥'+money(Store.costOf(d)) : '未记录');
+        (recorded.has(d.date) ? ms.map(m=>usage(d,m)).join('　')+(ms.every(m=>measured(d,m.key))?'　约 ¥'+money(Store.costOf(d)):'') : '未记录');
     };
     buttons.forEach((btn,i)=>btn.onclick=()=>selectDay(week[i]));
-    selectDay(week.find(d=>d.date===selected)||week[6]);
+    if (hasWeek) selectDay(week.find(d=>d.date===selected)||week[6]);
     p.querySelectorAll('.meter-card[data-meter]').forEach(card => card.onclick = () => {
       if (manual) UI.openMeterSheet(card.dataset.meter);
       else { rechargeMeter = card.dataset.meter; switchTab('recharge'); }
@@ -2229,6 +2276,7 @@
     let drag;
     function save(sel) {
       Store.updateSettings({[mode]:sel});
+      if (mode === 'pinned') renderRail();
       if (mode === 'quickbar') {
         renderTabbar();
         setNav(currentTab);
@@ -2260,7 +2308,7 @@
       const positions = new Map([...list.children].map(el=>[el.dataset.key,el.getBoundingClientRect().top]));
       const row = (it,on) => `<div class="choice-row" data-key="${key(it)}">
         <button class="group-row ${quick?'':'pin-row'}" data-act="${it.act}" data-k="${key(it)}" aria-pressed="${on}">
-          <span class="menu-icon">${I[it.icon]}</span>${it.name}
+          <span class="menu-icon">${cards || quick ? I[it.icon] : CampusUI.icon(it.act)}</span>${it.name}
           <span class="choice-check">${on ? I.tick : I.plus}</span>
         </button>
         ${on && !matches && chosen.length>1 ? `<button class="sort-grip" aria-label="调整${it.name}顺序" title="拖动或用方向键排序">${I.grip}</button>` : ''}
@@ -2331,7 +2379,7 @@
     };
     paint();
   }
-  function openService(act) {
+  function openService(act,fromRail=false) {
     const official = OFFICIALS.find(o => o.act === act);
     if (official) return UI.openOfficial(official.name, official.path, {});
     if (Campus.find(act) && !['search','settings','me','profile','onboarding'].includes(act)) {
@@ -2340,7 +2388,7 @@
     }
     if (act === 'cardyue') return UI.openCardSheet();
     if (act === 'agenda') return openAgenda(fmtDate(new Date()));
-    switchTab(Campus.find(act)?.route || act);
+    switchTab(Campus.find(act)?.route || act,false,false,fromRail);
   }
   function serviceGrid(items) {
     return `<div class="svc-grid">${items.map(it => `
@@ -2366,15 +2414,11 @@
     }));
     groups.push({title:'更多工具',items:[...more].map(Campus.find)});
     const recent = recentServices().map(Campus.find);
-    p.innerHTML = `<section class="service-section">
-      <div class="section-head"><h2>${recent.length?'最近使用':'全部应用'}</h2>
-        <button class="text-link" id="pinEdit">${I.edit} 编辑首页</button></div>
-      ${recent.length ? serviceGrid(recent) : ''}
-    </section>${groups.map(g=>`<section class="service-section">
+    if (recent.length) groups.unshift({title:'最近使用',items:recent});
+    p.innerHTML = groups.map(g=>`<section class="service-section">
       <div class="section-head"><h2>${g.title}</h2></div>${serviceGrid(g.items)}
-    </section>`).join('')}`;
+    </section>`).join('');
     wireServices(p);
-    p.querySelector('#pinEdit').onclick = () => UI.openPinnedSheet();
   }
 
   function wireServices(p) {
@@ -2524,8 +2568,8 @@
           .find(x=>x.tm && !x.ended && !shownExams.has(x.tm.date+x.ex.name));
         if (entry) {
           const {ex,tm,days} = entry;
-          card.innerHTML = `<span class="exam-count">${days?`<b>${days}</b>天后`:'今天'}</span>
-            <span><small>考试 · ${tm.date.slice(5)} ${hhmm(tm.start)}</small><b>${escHtml(ex.name)}</b>
+          card.innerHTML = `<span class="exam-count">${days===1?'明天':days?`<b>${days}</b>天后`:'今天'}</span>
+            <span><small>考试 · ${days>1?tm.date.slice(5)+' ':''}${hhmm(tm.start)}</small><b>${escHtml(ex.name)}</b>
             ${examPlace(ex)?`<small>${escHtml(examPlace(ex))}</small>`:''}</span>${TT_CHEV_R}`;
           card.onclick = ()=>openAgenda(tm.date);
         } else {
@@ -2537,9 +2581,11 @@
         }
       } else if (key==='power') {
         if (!st().days.some(d=>d.date>=addDays(today,-6) && d.date<=today)) continue;
-        const data = Store.lastNDays(7).map(d=>d.ac+d.light), max = Math.max(...data,0.01);
+        const measured = new Set(st().days.map(d=>d.date));
+        const data = Store.lastNDays(7).map(d=>measured.has(d.date)?d.ac+d.light:null);
+        const max = Math.max(...data,0.01);
         card.innerHTML = `<span><small>近七天用电</small><b>${+data.reduce((a,b)=>a+b,0).toFixed(2)} 度</b></span>
-          <span class="micro-bars" aria-hidden="true">${data.map(v=>`<i style="height:${Math.max(6,100*v/max)}%"></i>`).join('')}</span>${TT_CHEV_R}`;
+          <span class="micro-bars" aria-hidden="true">${data.map(v=>v==null?'<i class="gap"></i>':`<i style="height:${Math.max(6,100*v/max)}%"></i>`).join('')}</span>${TT_CHEV_R}`;
         card.onclick = ()=>switchTab('trend');
       } else continue;
       column.append(card);
@@ -2595,10 +2641,10 @@
       const urgent = c.t==='exam' || c.conflict;
       const note = lead.includes(c) || live ? when : '';
       return `<button class="campus-event${leading?' leading':''}${urgent?' urgent':''}" data-preview="${preview.indexOf(c)}"
-        style="--dot:${urgent?'var(--warm-deep)':leading?'var(--ios-blue)':c.c};--elapsed:${progress*100}%">
+        style="--dot:${urgent?'var(--warm-deep)':leading?'var(--ios-blue)':'var(--ios-label3)'};--elapsed:${progress*100}%">
         <span class="event-time">${hhmm(c.s)}<small>${hhmm(c.e)}</small></span><i></i>
         <span class="event-detail"><b>${escHtml(c.n)}</b>
-          <small>${c.conflict?'<strong>时间重叠</strong> ':''}${note?`<em>${note}</em>`:''}${c.r?`<span>${escHtml(c.r)}</span>`:''}</small>
+          <small>${c.conflict?'<strong>时间重叠</strong> ':''}${c.r?`<span>${escHtml(c.r)}</span>`:''}${note?`<em>${note}</em>`:''}</small>
         </span>${TT_CHEV_R}</button>`;
     };
     const shortcut = act => pinned.some(x=>x.act===act) || quick.includes(Campus.find(act).route);
@@ -2722,21 +2768,39 @@
       // 手机仅保留日程入口，桌面保留可选日期条。
       p.querySelector('.day-preview')?.classList.add('summary-only');
     }
-    // 桌面双栏将后续安排接在第一项后面，移动端仍按用户的卡片顺序呈现。
+    // 跨过双栏断点时移动原节点，保留监听器和用户选择的卡片顺序。
     p._timelineObserver?.disconnect();
-    const agenda = p.querySelector('.day-preview');
-    if (agenda && visible.length && lead.length && window.ResizeObserver) {
-      const rows = [...agenda.querySelectorAll('[data-preview]')];
-      const anchor = p.querySelectorAll('.campus-main > [data-preview]')[lead.length-1];
-      const title = agenda.querySelector('h2');
-      p._timelineObserver = new ResizeObserver(()=>{
-        if (!agenda.isConnected) return;
-        const wide = getComputedStyle(p.querySelector('.dash')).display==='grid';
-        if (wide === (rows[0].parentNode!==agenda)) return;
-        if (wide) anchor.after(...rows); else agenda.append(...rows);
-        title.textContent = wide ? '本周日程' : '后续安排';
-      });
+    const main = p.querySelector('.campus-main'), column = p.querySelector('.day-column');
+    const wallet = main.querySelector('.campus-wallet,.home-account');
+    const agenda = column.querySelector('.day-preview');
+    const links = main.querySelector('.campus-links');
+    const agendaSlot = document.createComment('agenda');
+    agenda?.before(agendaSlot);
+    const mobileTitle = agenda?.querySelector('h2').textContent;
+    const rows = agenda ? [...agenda.querySelectorAll('[data-preview]')] : [];
+    const lastLead = [...main.querySelectorAll('[data-preview]')].pop();
+    let split = false;
+    function arrange() {
+      if (!p.classList.contains('active')) return;
+      const wide = getComputedStyle(main.parentElement).display==='grid';
+      if (wide===split) return;
+      split = wide;
+      if (wide) column.prepend(wallet);
+      else links.before(wallet);
+      if (!agenda) return;
+      agenda.querySelector('h2').textContent = wide ? '未来七天' : mobileTitle;
+      if (wide) {
+        main.querySelector('.campus-scene').after(agenda);
+        if (lastLead) lastLead.after(...rows);
+      } else {
+        agendaSlot.after(agenda);
+        agenda.append(...rows);
+      }
+    }
+    if (window.ResizeObserver) {
+      p._timelineObserver = new ResizeObserver(arrange);
       p._timelineObserver.observe(p);
+      arrange();
     }
     const hmYktHead = p.querySelector('#hmYktHead');
     if (hmYktHead) hmYktHead.onclick = () => switchTab('ykt');
@@ -2854,6 +2918,7 @@
   function renderMe(p) {
     const {real:r,settings:s} = st(), bound = isReal();
     const row = menuRow;
+    const summary = window.OnboardingUI?.accountSummary(obCtx());
     p.innerHTML = `
       <section class="profile-block">
         <button id="meAccount"><span class="avatar">${I.user}</span><span>
@@ -2868,7 +2933,7 @@
           ${bound ? row('meProfile','user','个人信息') + row('meDevices','lock','设备管理') : ''}
           ${row('meWasherPhone','washer','洗衣机手机号',s.washerPhone || '未设置')}
           ${row('meBathPhone','droplet','浴室手机号',s.bathPhone || '未设置')}
-          ${window.OnboardingUI ? row('meGuide','flag','账号配置向导',(() => { const sm = OnboardingUI.accountSummary(obCtx()); return `${sm.doneCount} / ${sm.total} 已配置`; })()) : ''}
+          ${summary ? row('meGuide','flag','账号配置向导',`${summary.doneCount} / ${summary.total}${summary.doneCount===summary.total?' 已配置':''}`) : ''}
         </div>
       </div>
       <div class="settings-column">
@@ -2880,6 +2945,11 @@
         </div>
         ${bound ? `<div class="group">${row('meUnbind','user','解除绑定','',true)}</div>` : ''}
       </div>`;
+    const progress = p.querySelector('#meGuide .row-value');
+    if (progress) {
+      const {doneCount,total} = summary;
+      progress.insertAdjacentHTML('afterbegin',`<span class="guide-steps" aria-hidden="true">${Array.from({length:total},(_,i)=>`<i class="${i<doneCount?'done':''}"></i>`).join('')}</span>`);
+    }
     const handlers = {
       meAccount:() => UI.openAccountSheet(false,!hasRoom()), meRoom:() => UI.openAccountSheet(true),
       mePortal:() => switchTab('portal'), meYkt:() => switchTab('ykt'), meProfile:() => switchTab('profile'),
@@ -6565,7 +6635,7 @@
   }
   function syncLink(day) {
     const status = scheduleStatus(day);
-    return status ? `<button class="schedule-sync" data-sync-table>${I.calendar}<span>${escHtml(status)}</span>${TT_CHEV_R}</button>` : '';
+    return status ? `<button class="schedule-sync" data-sync-table="${day.status}">${I.calendar}<span>${escHtml(status)}</span>${TT_CHEV_R}</button>` : '';
   }
   async function prefetchSchedule() {
     const today = fmtDate(new Date());
@@ -6996,7 +7066,11 @@
       const tabbar=$('#tabbar').getBoundingClientRect(), pages=pagesEl.getBoundingClientRect();
       const bottom=tabbar.top>pages.top ? Math.min(pages.bottom,tabbar.top) : pages.bottom;
       const sideRail=tabbar.top<=pages.top;
-      const controls=sideRail && pages.width>=540 ? 118 : 148;
+      // 学期栏会随字号换行，整周总览按实际控件高度分配每节课的空间。
+      const toolbar=p.querySelector('.tt-toolbar'), header=p.querySelector('.tt-head');
+      const controls=toolbar?.offsetHeight && header?.offsetHeight
+        ? toolbar.offsetHeight+header.offsetHeight+12
+        : sideRail && pages.width>=540 ? 118 : 148;
       return Math.max(30,Math.min(normalHeight,Math.floor((bottom-pages.top-controls)/count)));
     }
 
@@ -7057,12 +7131,12 @@
       const progress = live ? 100*(ttMinutes(time)-ttMinutes(start))/(ttMinutes(end)-ttMinutes(start)) : 0;
       const left = ttMinutes(live ? end : start)-ttMinutes(time);
       const when = live ? `剩 ${ttDuration(left)}` : lead ? (left<=60 ? `${left} 分钟后` : '下一项') : '';
-      const detail = [room,teacher].filter(Boolean).join(' · ');
+      const detail = [room,teacher].filter(Boolean).map(v=>`<span>${escHtml(v)}</span>`).join(' ');
       return `<button class="campus-event tt-entry${lead?' leading':''}" data-item="${item.index}"
         style="--dot:${color};--elapsed:${progress}%">
         <span class="event-time">${hhmm(start)}<small>${hhmm(end)}</small></span><i></i>
         <span class="event-detail"><b>${type ? `<em>${type}</em> `:''}${escHtml(name)}</b>
-          <small>${when ? `<em>${when}</em> `:''}${conflict?'<strong>时间重叠</strong> ':''}${escHtml(detail)}</small>
+          <small>${conflict?'<strong>时间重叠</strong> ':''}${detail}${when ? ` <em>${when}</em>`:''}</small>
           ${note ? `<small>${escHtml(note)}</small>` : ''}</span>${TT_CHEV_R}</button>`;
     }
 
@@ -7141,7 +7215,7 @@
       return `<button class="tt-block ${cls}" data-item="${item.index}" style="--tt-color:${item.color};${style}"
         aria-label="${title}" title="${title}">
         ${sc?.__move ? `<i class="tt-mv">${sc.__move.roomOnly?'换教室':'调入'}</i>`:''}
-        <b>${escHtml(name)}</b><span>${escHtml(sub)}</span>${note && !item.stopped?`<span>${escHtml(note)}</span>`:''}</button>`;
+        <b>${escHtml(name)}</b><span>${escHtml(sub).replace(/([A-Za-z]?\d{2,4}[A-Za-z]?)$/,'<wbr><em>$1</em>')}</span>${note && !item.stopped?`<span>${escHtml(note)}</span>`:''}</button>`;
     }
 
     function weekBlocks() {
@@ -7261,7 +7335,7 @@
         (current<0 && t.weeks.includes(ttWeekNo(sem.startDate,todayStr))));
       p.innerHTML = `
         <div class="tt-toolbar">
-          <button class="tt-semester" id="ttSemBtn"><span>${escHtml(sem.nameZh || sem.nameEn)}</span>${I.down}</button>
+          <button class="tt-semester" id="ttSemBtn" title="${escHtml(sem.nameZh || sem.nameEn)}"><span>${escHtml(sem.nameZh || sem.nameEn).replace(/^(\d{4})-(\d{4})学年/,'$1–$2<wbr>学年')}</span>${I.down}</button>
           <div class="tt-bar">
             <button class="tt-nav" id="ttPrev" ${state.week===t.weeks[0]?'disabled':''} aria-label="上一周">${TT_CHEV_L}</button>
             <button class="tt-weekbtn" id="ttWeekBtn">第 ${state.week} 周${current>=0?' · 本周':''}${I.down}</button>
@@ -8163,7 +8237,9 @@
    * settings.theme = auto(默认) | light | dark；auto 跟随系统并监听变化。
    * CSS 变量层在 app.css 的 html[data-theme="dark"]，切换后重绘当前页（图表 canvas 需重画） */
   function applyTheme() {
+    const iconStyle = document.documentElement.dataset.iconStyle;
     const dark = Appearance.apply();
+    if (iconStyle !== document.documentElement.dataset.iconStyle && $('#tabbar .rail-services')) renderRail();
     /* APK 内（edge-to-edge）：注入真实系统栏高度覆盖 CSS 默认值，
      * 状态栏图标明暗随主题切换（浅色主题→深色图标） */
     if (window.HXNative && HXNative.statusBarCss) {

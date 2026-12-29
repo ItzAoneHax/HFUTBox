@@ -4,7 +4,7 @@
   font-style:normal; font-weight:100 900; font-display:swap;
 }
 :root {
-  --solid:#225bcc; --start:#2246b3; --end:#398bf5; --radius:16px;
+  --solid:#225bcc; --start:#2246b3; --end:#398bf5;
   --c1:#EDF4FF; --c2:#398BF5; --c3:#2246B3; --c4:#101622; --deep:#101622;
 }
 html[data-typeface=modern] body { font-family:Campus,system-ui,"PingFang SC","Microsoft YaHei",sans-serif; }
@@ -25,7 +25,7 @@ html { accent-color:var(--solid); }
     --nav-bar-bg:color-mix(in srgb,var(--ios-bg) 86%,transparent);
     --tab-bar-bg:color-mix(in srgb,var(--ios-card) 86%,transparent);
     --card-border:rgba(15,23,42,.05);
-    --shadow:0 1px 2px rgba(15,23,42,.035),0 4px 12px rgba(15,23,42,.035);
+    --shadow:0 1px 3px rgba(15,23,42,.035);
     --ios-fill:color-mix(in srgb,var(--ios-blue) 5.5%,color-mix(in srgb,var(--c1) 22%,var(--ios-card)));
     --ios-sep:color-mix(in srgb,var(--c4) 8.5%,var(--ios-card));
   }
@@ -152,7 +152,7 @@ html[data-theme=dark] .campus-banner::before {
 .section-head .text-link { gap:4px; font-size:.83rem; }
 .service-section { padding:10px 16px 18px; }
 .service-section .section-head { margin-bottom:10px; }
-.svc-ico { width:48px; height:48px; border-radius:15px; transition:background-color .16s; }
+.svc-ico { width:48px; height:48px; border-radius:var(--radius-panel); transition:background-color var(--state-time),transform var(--press-time) var(--ease-out); }
 .svc-ico svg { width:25px; height:25px; }
 .svc-name { font-weight:520; }
 html[data-icon-style=mono] .svc-item,html[data-icon-style=line] .svc-item { --ink:var(--ios-blue) !important; }
@@ -519,6 +519,7 @@ input,textarea { scroll-margin-block:14px; }
 .micro-bars { display:flex; gap:4px; align-items:end; height:36px; }
 .micro-bars i { width:7px; background:var(--ios-blue); opacity:.48; border-radius:4px; }
 .micro-bars i:last-child { opacity:1; }
+.micro-bars i.gap { height:1px; background:var(--ios-label3); opacity:.4; }
 .task-row { gap:0; margin-left:-10px; }
 .task-row button { min-height:43px; }
 .task-row [data-check] { width:42px; display:grid; place-items:center; flex:none; }
