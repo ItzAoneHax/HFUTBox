@@ -45,6 +45,166 @@ const SLIDES_FIXTURE = [
   }
 ];
 
+// The desktop host serves local assets under HTTPS and issues a loopback WebSocket ticket.
+async function checkDesktopLive(browser) {
+  const p = await browser.newPage({ viewport: { width: 960, height: 650 } });
+  p.setDefaultTimeout(5000);
+  p.on('pageerror', e => errors.push(e.stack));
+  const origin = 'https://hfutbox.local';
+  const pres = '1827364518273645182';
+  const sent = [], tickets = [], requests = [], danmuReqs = [];
+  let socket, resume, finishOld;
+  const slow = new Promise(resolve => { resume = resolve; });
+  const old = new Promise(resolve => { finishOld = resolve; });
+  await p.clock.install();
+  await p.addInitScript(() => {
+    window.HXDesktop = { port: 12345 };
+    window.chrome.webview = Object.assign(new EventTarget(), { postMessage() {} });
+  });
+  await p.route(/^https?:/, async route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (url.origin === 'https://slides.test') return route.fulfill({ path: path.join(root, 'favicon.png') });
+    if (url.origin !== origin) return route.abort();
+    if (/^\/(index\.html|favicon\.png|(js|css)\/[\w.-]+)$/.test(url.pathname)) {
+      return route.fulfill({ path: path.join(root, url.pathname) });
+    }
+    if (url.pathname === '/ykt_ws_ticket') {
+      tickets.push(req.postDataJSON());
+      return route.fulfill({ json: { ticket: 'test/' + tickets.length } });
+    }
+    if (url.pathname !== '/ykt_proxy') return route.abort();
+    const payload = req.postDataJSON();
+    const target = new URL(payload.url);
+    const ok = (data, headers = {}) => route.fulfill({ json: { status: 200, headers, body: JSON.stringify({ code: 0, data }) } });
+    if (target.pathname.endsWith('/on-lesson')) return ok({ onLessonClassrooms: [{ lessonId: '701', courseName: '软件工程' }] });
+    if (target.pathname.endsWith('/checkin')) return ok({ lessonToken: 'live', identityId: 'id-42' }, { 'set-auth': 'ppt' });
+    if (target.pathname.endsWith('/lesson_info_v2')) return ok({ presentationList: [] });
+    if (target.pathname.endsWith('/danmu/send')) {
+      danmuReqs.push({ url: payload.url, method: payload.method, headers: payload.headers, body: payload.body });
+      if (payload.body?.message === '敏感词测试') {
+        return route.fulfill({ json: { status: 200, headers: {}, body: JSON.stringify({ code: 50094, msg: 'censor' }) } });
+      }
+      return ok({ id: 'dm-ok-' + danmuReqs.length }, { 'set-auth': 'ppt-next' });
+    }
+    if (!target.pathname.endsWith('/presentation/fetch')) return route.abort();
+    const id = target.searchParams.get('presentation_id');
+    requests.push([id, target.hostname, payload.headers.Authorization]);
+    if (id === pres) await slow;
+    if (id === 'old') await old;
+    if (id === 'bad' && requests.filter(([x]) => x === id).length === 1) return route.fulfill({ status: 503 });
+    return ok({ slides: [1, 2, 3].map(i => ({ id: 'slide-' + i, cover: 'relative', coverAlt: 'https://slides.test/' + id + '/' + i })) });
+  });
+  await p.routeWebSocket(/.*/, ws => {
+    socket = ws;
+    ws.onMessage(raw => sent.push(JSON.parse(raw)));
+  });
+  await p.goto(origin + '/index.html#home');
+  await p.evaluate(() => {
+    YKT.saveSession({ user_id: '42', server: 'pro', cookie: 'sessionid=fixture' });
+    HXOpenTab('ykt');
+  });
+  await p.waitForSelector('[data-lidx="0"]');
+  // An older home request can finish after the hub has rendered.
+  await p.evaluate(() => YktUI.setLiveLessons([{ lessonId: '999', courseName: '旧课程' }]));
+  await p.click('[data-lidx="0"]');
+  await p.waitForSelector('#yktStageBox');
+  const waitSent = async op => {
+    for (let i = 0; i < 100 && sent.at(-1)?.op !== op; i++) await p.waitForTimeout(20);
+    assert.equal(sent.at(-1)?.op, op);
+  };
+  await waitSent('hello');
+  assert.deepEqual(tickets, [{ server: 'pro', cookie: 'sessionid=fixture' }]);
+  assert.equal(socket.url(), 'ws://127.0.0.1:12345/ykt_ws?ticket=test%2F1');
+  assert.equal(sent[0].auth, 'live');
+  assert.equal(sent[0].lessonid, '701');
+  await p.evaluate(() => YktUI.refreshClassroom());
+  await p.clock.fastForward(15001);
+  await p.waitForSelector('.ykt-stage-tools .ykt-pill:text-is("重连中")');
+  assert.equal(tickets.length, 1);
+  sent.length = 0;
+  await p.clock.fastForward(1501);
+  await waitSent('hello');
+  assert.equal(tickets.length, 2);
+  // No presentation in the check-in result. The timeline supplies an unquoted 64-bit ID.
+  socket.send(`{"op":"hello","danmu":false,"timeline":[{"type":"slide","pres":${pres},"si":1}],"unlockedproblem":["901"]}`);
+  await waitSent('probleminfo');
+  assert.equal(sent.at(-1).problemid, '901');
+  await p.waitForSelector('.ykt-stage-tools .ykt-pill:text-is("在线")');
+  await p.waitForSelector('#yktDanmuCard .ykt-pill:text-is("未开启")');
+  assert.equal(await p.isDisabled('#yktDanmuInput'), true);
+  // Turn on danmu via WS, verify exact HTTP POST contract, set-auth refresh, echo dedupe & focus preservation.
+  socket.send('{"op":"turnondanmu","event":{"title":"老师已开启弹幕","dt":1735520000}}');
+  await p.waitForSelector('#yktDanmuCard .ykt-pill:text-is("已开启")');
+  assert.equal(await p.isDisabled('#yktDanmuInput'), false);
+  await p.fill('#yktDanmuInput', '老师讲得很清楚');
+  assert.equal(await p.innerText('#yktDanmuCnt'), '7/50');
+  await p.click('#yktDanmuSend');
+  await p.waitForSelector('#yktDanmuFeed .ykt-danmu-item');
+  assert.equal(danmuReqs.length, 1);
+  assert.equal(danmuReqs[0].url, 'https://pro.yuketang.cn/api/v3/lesson/danmu/send');
+  assert.equal(danmuReqs[0].method, 'POST');
+  assert.equal(danmuReqs[0].headers.Authorization, 'Bearer ppt');
+  assert.equal(danmuReqs[0].headers.Cookie, 'sessionid=fixture');
+  assert.equal(danmuReqs[0].headers.xtbz, 'ykt');
+  assert.equal(danmuReqs[0].headers['X-Client'], 'h5');
+  assert.equal(danmuReqs[0].headers['X-UID'], 'id-42');
+  assert.deepEqual(danmuReqs[0].body, {
+    lessonId: '701', target: '', userName: '', message: '老师讲得很清楚',
+    extra: '', requiredCensor: false, wordCloud: true, showStatus: true, fromStart: '50'
+  });
+  // Self WS echo must deduplicate; classmate danmu arrives without blurring active input.
+  await p.fill('#yktDanmuInput', '正在输入中');
+  socket.send('{"op":"newdanmu","danmu":"老师讲得很清楚","userid":"id-42"}');
+  socket.send('{"op":"newdanmu","danmu":"同感+1","userid":"999"}');
+  socket.send('{"op":"systemdanmu","danmu":"系统提示"}');
+  await p.waitForFunction(() => document.querySelectorAll('#yktDanmuFeed .ykt-danmu-item').length === 3);
+  assert.equal(await p.evaluate(() => document.activeElement?.id), 'yktDanmuInput');
+  assert.equal(await p.inputValue('#yktDanmuInput'), '正在输入中');
+  // Censor error (50094) preserves draft text and uses refreshed set-auth bearer token.
+  await p.fill('#yktDanmuInput', '敏感词测试');
+  await p.click('#yktDanmuSend');
+  await p.waitForFunction(() => document.querySelector('#toast')?.textContent.includes('不合规'));
+  assert.equal(danmuReqs.length, 2);
+  assert.equal(danmuReqs[1].headers.Authorization, 'Bearer ppt-next');
+  assert.equal(await p.inputValue('#yktDanmuInput'), '敏感词测试');
+  socket.send('{"op":"turnoffdanmu","event":{"title":"老师已关闭弹幕","dt":1735520060}}');
+  await p.waitForSelector('#yktDanmuCard .ykt-pill:text-is("未开启")');
+  assert.equal(await p.isDisabled('#yktDanmuInput'), true);
+  assert.match(await p.innerText('#yktClsList'), /第 1 页/);
+  socket.send('{"op":"slidenav","event":{"slideid":"slide-3"}}');
+  socket.send('{"op":"notification","notifications":[{"text":"新通知"}]}');
+  await p.waitForSelector('#yktClsList :text("新通知")');
+  resume();
+  await p.waitForFunction(() => document.querySelector('#yktStageImg')?.naturalWidth > 0);
+  assert.deepEqual(requests, [[pres, 'pro.yuketang.cn', 'Bearer ppt']]);
+  assert.equal(await p.getAttribute('#yktStageImg', 'src'), 'https://slides.test/' + pres + '/3');
+  const loadingOld = p.waitForRequest(req => req.url().endsWith('/ykt_proxy') && req.postData().includes('presentation_id=old'));
+  socket.send('{"op":"showpresentation","presentation":"old","si":1}');
+  await loadingOld;
+  socket.send('{"op":"showpresentation","presentation":"bad","si":2}');
+  await p.click('#yktRetryPres');
+  await p.waitForSelector('#yktStageImg[src="https://slides.test/bad/2"]');
+  const completedOld = p.waitForResponse(res => res.request().postData()?.includes('presentation_id=old'));
+  finishOld();
+  await completedOld;
+  await p.clock.fastForward(20001);
+  await waitSent('heartbeat');
+  assert.equal(await p.getAttribute('#yktStageImg', 'src'), 'https://slides.test/bad/2');
+  socket.close();
+  await p.waitForSelector('.ykt-stage-tools .ykt-pill:text-is("重连中")');
+  await p.clock.fastForward(1501);
+  await waitSent('hello');
+  assert.equal(tickets.length, 3);
+  assert.equal(socket.url(), 'ws://127.0.0.1:12345/ykt_ws?ticket=test%2F3');
+  socket.send('{"op":"hello","presentation":"bad","data":{"page":3}}');
+  await p.waitForSelector('#yktStageImg[src="https://slides.test/bad/3"]');
+  await p.click('#navBack');
+  await waitSent('leavelesson');
+  await p.close();
+  console.log('Desktop ticket, live timeline, delayed slides, retry and reconnect passed');
+}
+
 (async () => {
   const browser = await chromium.launch({ channel: process.env.HX_BROWSER || 'msedge' });
   try {
@@ -95,6 +255,8 @@ const SLIDES_FIXTURE = [
         qrImage: ''
       });
       YKT.pollQrLogin = async () => ({ code: 50002, message: '等待扫码' });
+      YKT.fetchCourses = async () => [{ id: '101', name: '计算机网络', classroom: '计科23-1班', teacher: '张老师' }];
+      YKT.fetchRecordings = async () => [];
       YKT.getOnLesson = async () => ([
         { lessonId: '77001', courseName: '计算机网络', classroomName: '计科23-1班', teacherName: '张老师', isCheckedIn: false },
         { lessonId: '77002', courseName: '操作系统原理', classroomName: '计科23-1班', teacherName: '李老师', isCheckedIn: false, requiresDynamicCode: true }
@@ -156,7 +318,6 @@ const SLIDES_FIXTURE = [
 
     // 3. Live Classroom WebSocket simulation, slide marks, lightbox, quiz, overtime retry, AI ref, PDF export
     await p.evaluate((slides) => {
-      window.__wsHandlers = null;
       window.__wsSent = [];
       window.__submitted = [];
       YKT.fetchPresentation = async (pid) => ({
@@ -164,14 +325,16 @@ const SLIDES_FIXTURE = [
         title: pid === 'pres-2' ? '第二章 传输层' : '第一章 网络概论',
         slides
       });
-      YKT.openLessonSocket = (opts) => {
-        window.__wsHandlers = opts;
-        setTimeout(() => opts.onOpen && opts.onOpen(), 20);
-        return {
-          send: msg => window.__wsSent.push(msg),
-          close: () => {}
-        };
+      // Only replace the Java bridge. Exercise the real UI -> YKT socket contract.
+      window.HXNative = {
+        yktWsOpen(id, server, cookie) {
+          window.__ws = { id, server, cookie };
+          window.__yktWsCB(id, 'open', '');
+        },
+        yktWsSend(id, text) { window.__wsSent.push(JSON.parse(text)); },
+        yktWsClose(id) { window.__wsClosed = id; }
       };
+      window.__wsMessage = msg => window.__yktWsCB(window.__ws.id, 'message', JSON.stringify(msg));
       YKT.submitAnswer = async args => {
         window.__submitted.push(args);
         return { ok: true, code: 0, message: args.retry ? '补交成功' : '已提交' };
@@ -199,17 +362,41 @@ const SLIDES_FIXTURE = [
     // Enter classroom via Home Hero Live Pill
     await p.click('#hmYktCard [data-hmykt="0"]');
     await p.waitForSelector('#yktStageBox');
-    await p.waitForTimeout(80);
+    await p.waitForFunction(() => window.__wsSent.length);
+    assert.deepEqual(await p.evaluate(() => [window.__ws.server, window.__ws.cookie, window.__wsSent[0]]),
+      ['changjiang', 'sessionid=mock1', { op: 'hello', userid: '10086', avatar: '', role: 'student',
+        auth: 'lt-mock', lessonid: '77001', ver: 1 }]);
 
     // Emit WS hello + slidenav + unlockproblem + extendtime + callroll(self)
     await p.evaluate(() => {
-      const m = msg => window.__wsHandlers.onMessage(msg);
-      m({ op: 'hello', presentation: 'pres-1', slideindex: 1, unlockedproblem: ['9001001'], timeline: [] });
+      const m = window.__wsMessage;
+      m({ op: 'hello', danmu: true, presentation: 'pres-1', slideindex: 0, unlockedproblem: ['9001001'], timeline: [] });
     });
     await p.waitForSelector('#yktStageImg');
+    await p.waitForSelector('.ykt-stage-tools .ykt-pill:text-is("在线")');
+    await p.waitForSelector('#yktDanmuCard .ykt-pill:text-is("已开启")');
+    assert.equal(await p.innerText('.ykt-page-num'), '1 / 4');
+    // Test WS-echo-before-HTTP-resolve dedupe + sending identical danmu twice
     await p.evaluate(() => {
-      const m = msg => window.__wsHandlers.onMessage(msg);
-      m({ op: 'slidenav', presentation: 'pres-1', slideindex: 2 });
+      window.__danmuSent = [];
+      YKT.sendDanmu = async args => {
+        window.__danmuSent.push(args);
+        if (window.__danmuSent.length === 1) {
+          window.__wsMessage({ op: 'newdanmu', danmu: args.message, userid: '10086' });
+        }
+        return { ok: true, code: 0, message: '弹幕已发送', text: args.message };
+      };
+    });
+    await p.fill('#yktDanmuInput', '666');
+    await p.click('#yktDanmuSend');
+    await p.waitForFunction(() => document.querySelectorAll('#yktDanmuFeed .ykt-danmu-item').length === 1);
+    await p.fill('#yktDanmuInput', '666');
+    await p.click('#yktDanmuSend');
+    await p.waitForFunction(() => document.querySelectorAll('#yktDanmuFeed .ykt-danmu-item').length === 2);
+    assert.equal(await p.evaluate(() => window.__danmuSent.length), 2);
+    await p.evaluate(() => {
+      const m = window.__wsMessage;
+      m({ op: 'slidenav', presentation: 'pres-1', slideindex: 1 });
       m({ op: 'unlockproblem', problemid: '9001001', limit: 60, dt: Date.now(), now: Date.now() });
       m({ op: 'unlockproblem', problemid: '9001002', limit: 30, dt: Date.now(), now: Date.now() });
       m({ op: 'unlockproblem', problemid: '9001003', limit: 120, dt: Date.now(), now: Date.now() });
@@ -257,7 +444,7 @@ const SLIDES_FIXTURE = [
     assert.equal(await p.evaluate(() => window.__submitted.length), 1);
 
     // Close problem 9001002 -> Overtime Makeup submission
-    await p.evaluate(() => window.__wsHandlers.onMessage({ op: 'problemfinished', problemid: '9001002' }));
+    await p.evaluate(() => window.__wsMessage({ op: 'problemfinished', problemid: '9001002' }));
     await p.click('[data-open-pid="9001002"]');
     await p.waitForSelector('[data-bidx="0"]');
     await p.fill('[data-bidx="0"]', '3次');
@@ -299,6 +486,7 @@ const SLIDES_FIXTURE = [
     }, SLIDES_FIXTURE);
 
     await p.click('#navBack');
+    assert(await p.evaluate(() => window.__wsClosed === window.__ws.id && window.__wsSent.at(-1).op === 'leavelesson'));
     await p.click('#page-home [data-act=ykt]');
     await p.click('#yktGoCheckin');
     await p.waitForSelector('#yktCkMore');
@@ -306,11 +494,19 @@ const SLIDES_FIXTURE = [
     await p.waitForSelector('[data-ckidx="1"]');
     await p.waitForFunction(() => document.querySelector('.ykt-rate-num')?.textContent.includes('50%'));
     await shot('ykt-checkin-list');
+    await p.evaluate(() => YktUI.setLiveLessons([{ lessonId: '66002', courseName: '数据结构' }]));
+    await p.click('[data-ckidx="1"]');
+    await p.click('#yktCkEnter:text-is("进入直播课堂")');
+    await p.waitForFunction(() => window.__wsSent.at(-1)?.lessonid === '66002');
+    await p.evaluate(() => window.__wsMessage({ op: 'hello', status: true }));
+    await p.waitForSelector('.ykt-stage-tools .ykt-pill:text-is("在线")');
+    await p.click('#navBack');
     await p.click('[data-ckidx="0"]');
     await p.waitForSelector('#yktCkEnter');
     await shot('ykt-checkin-detail');
     await p.click('#yktCkEnter');
     await p.waitForSelector('#yktStageImg');
+    assert.equal(await p.locator('#yktDanmuCard').count(), 0);
     assert.match(await p.innerText('#page-yktclass'), /回放/);
     console.log('Check-in history, pagination & replay passed');
 
@@ -364,12 +560,24 @@ const SLIDES_FIXTURE = [
     // 7. Dynamic QR Check-in Sheet paste flow
     await p.click('#navBack');
     await p.waitForSelector('#navYktScan');
-    await p.click('#navYktScan');
+    await p.click('[data-lidx="1"]');
     await p.waitForSelector('#yktScanPaste');
     await p.fill('#yktScanPaste', 'https://changjiang.yuketang.cn/v/lesson/checkin?lesson_id=77002&code=abc');
     await p.click('#yktScanPasteForm button[type=submit]');
-    await p.waitForTimeout(300);
+    await p.waitForFunction(() => window.__wsSent.at(-1)?.auth === 'lt-qr');
     assert.equal(await p.evaluate(() => document.getElementById('screen').dataset.route), 'yktclass');
+    await p.evaluate(() => window.__wsMessage({ op: 'hello', status: false, message: 'authorize failed' }));
+    await p.waitForSelector('#yktReconnect:text-is("重新进班")');
+    await p.click('#yktReconnect');
+    await p.waitForFunction(() => window.__wsSent.at(-1)?.auth === 'lt-mock');
+    await p.evaluate(() => window.__wsMessage({ op: 'hello', presentation: 'pres-1', si: 2 }));
+    await p.waitForSelector('.ykt-stage-tools .ykt-pill:text-is("在线")');
+    assert.equal(await p.innerText('.ykt-page-num'), '2 / 4');
+    await p.click('#navBack');
+    await p.click('#navYktScan');
+    await p.fill('#yktScanPaste', 'https://changjiang.yuketang.cn/v/lesson/checkin?lesson_id=77002&code=abc');
+    await p.click('#yktScanPasteForm button[type=submit]');
+    await p.waitForFunction(() => window.__wsSent.at(-1)?.auth === 'lt-qr');
     console.log('Dynamic QR checkin flow passed');
 
     // 8. High-res 45-slide History Replay multi-resolution layout & lightbox checks (regresses mobile slide overflow)
@@ -469,7 +677,6 @@ const SLIDES_FIXTURE = [
         await p.evaluate(() => window.HXBack());
         // Also check 全部课件 45-slide grid has zero overflow
         await p.click('#yktClsSeg [data-value=ppt]');
-        await p.click('[data-psub=files]');
         await p.waitForSelector('.ykt-slides-grid');
         const gOv = await p.evaluate(() => {
           const pg = document.getElementById('page-yktclass');
@@ -522,27 +729,34 @@ const SLIDES_FIXTURE = [
     assert.equal(await p.evaluate(() => document.getElementById('screen').dataset.route), 'yktclass');
     console.log('Home empty-room alignment, live-card auto-hide & #scan YKT QR passed');
 
-    // 9. 320px large-text compact zero-overflow sweep across ALL 5 YKT routes + dark mode check
+    // 9. 320px large-text compact zero-overflow sweep across live danmu card + all YKT routes
     await p.setViewportSize({ width: 320, height: 680 });
     await p.evaluate(() => {
       Store.updateSettings({ textSize: 'larger', density: 'compact' });
       Appearance.apply();
     });
-    for (const tab of ['ykt', 'yktclass', 'yktcheckin', 'yktrefs', 'yktstatus']) {
+    await p.waitForSelector('#yktDanmuCard');
+    const liveDanmuOverflow = await p.evaluate(() => {
+      const nodes = document.querySelectorAll('#page-yktclass, #yktDanmuCard, #yktDanmuCard :is(.ykt-danmu-head,.ykt-danmu-label,.ykt-danmu-form,.ykt-danmu-input,.ykt-danmu-send,.ykt-pill)');
+      return [...nodes].filter(el => el.scrollWidth > el.clientWidth + 2).map(el => el.id || el.className);
+    });
+    assert.deepEqual(liveDanmuOverflow, [], `Overflow on live #yktDanmuCard @320px larger/compact: ${JSON.stringify(liveDanmuOverflow)}`);
+    for (const tab of ['ykt', 'yktcourse', 'yktclass', 'yktcheckin', 'yktrefs', 'yktstatus']) {
       await p.goto(url + '?ov=' + tab + '#' + tab);
       await p.waitForTimeout(100);
       const overflow = await p.evaluate(() => {
-        const nodes = document.querySelectorAll('.page.active, .page.active :is(.card,.group,.seg,.seg-item,.menu-row,.btn,.ios-input,.info-row,.ykt-qcell,.ykt-lesson-card,.ykt-tl-card,.ykt-live-bar,.ykt-stage-head,.ykt-stage-foot)');
+        const nodes = document.querySelectorAll('.page.active, .page.active :is(.card,.group,.seg,.seg-item,.menu-row,.btn,.ios-input,.info-row,.ykt-account,.ykt-lesson-card,.ykt-tl-card,.ykt-live-bar,.ykt-stage-head,.ykt-stage-foot)');
         return [...nodes].filter(el => el.scrollWidth > el.clientWidth + 2).map(el => el.id || el.className);
       });
       assert.deepEqual(overflow, [], `Overflow on ${tab} @320px larger/compact: ${JSON.stringify(overflow)}`);
     }
-    console.log('320px large-text compact overflow checks on all 5 YKT routes passed');
+    console.log('320px large-text compact overflow checks on all 6 YKT routes passed');
 
     // 9. Clear data check
     await p.evaluate(() => YKT.clearAllData());
     assert.equal(await p.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('ykt.')).length), 0);
 
+    await checkDesktopLive(browser);
     assert.deepEqual(errors, []);
     console.log('ALL YKT REGRESSION CHECKS PASSED');
   } finally {

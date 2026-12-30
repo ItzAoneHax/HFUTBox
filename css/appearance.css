@@ -459,6 +459,16 @@ html[data-density=compact] .service-column .service-section { margin:0; }
 #gdBody .row-value { max-width:32%; overflow-wrap:anywhere; white-space:normal; }
 #gradeStatus .seg-item { font-size:clamp(12px,3.66vw,.84rem); }
 #page-grades .group:empty { display:none; }
+#gdBody .stat-cell span { display:block; }
+.grade-actions,.grade-actions label { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; }
+.grade-actions { justify-content:space-between; font-size:.86rem; margin:0 0 10px; }
+.grade-actions button,.grade-actions label { min-height:40px; color:var(--ios-blue); }
+.grade-actions input { appearance:auto; width:17px; height:17px; accent-color:var(--ios-blue); }
+.grade-notice,#homeGrades,.grade-mark { background:var(--soft); border-radius:12px; color:var(--ios-blue); }
+.grade-notice { padding:2px 12px; }
+#gradeChanged { font-weight:650; }
+#homeGrades { width:100%; min-height:44px; font-size:.92rem; margin:8px 0; font-weight:600; }
+.grade-mark { display:inline-block; margin-left:6px; padding:2px 6px; font-size:.75rem; }
 /* 扫码 */
 #xlCopyNo svg,#xlScanCam svg { width:18px; height:18px; flex:none; }
 #xlScanAlbum,#xlPasteForm { margin-top:10px; }
@@ -528,7 +538,25 @@ input,textarea { scroll-margin-block:14px; }
 .task-row [aria-pressed=true]+button { text-decoration:line-through; color:var(--ios-label3); }
 .task-row [data-task] { text-align:left; font-size:.94rem; overflow-wrap:anywhere; flex:1; }
 .home-widget [data-task]:not(.task-plus) { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.task-form { display:grid; gap:14px; }
+.task-form { display:grid; grid-template-columns:minmax(0,1fr); gap:14px; }
+.task-row [data-task] small { display:block; color:var(--ios-label2); font-size:.8rem; margin-top:3px; }
+.task-row [data-task] .late { color:var(--danger); }
+.task-time,.repeat-range,.repeat-range label { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; }
+.task-time,.repeat-range { font-size:.9rem; margin-top:6px; }
+.task-time input,.task-time select,.repeat-range input,.repeat-range select {
+  font:inherit; max-width:100%; min-width:0; color:var(--ios-blue); background:var(--soft);
+  padding:7px 9px; border:0; border-radius:10px; min-height:40px;
+}
+.plan-choices { display:flex; flex-wrap:wrap; gap:4px; }
+.plan-choices button { flex:1 0 auto; min-height:40px; font-size:.86rem; color:var(--ios-label2); border-radius:10px; padding:0 6px; }
+.plan-choices button[aria-pressed=true] { color:var(--ios-blue); background:var(--soft); font-weight:650; }
+#evRepeat summary { cursor:pointer; color:var(--ios-blue); padding:12px 0; font-size:.95rem; }
+#evRepeat .plan-choices { margin:10px 0; }
+#evRepeat [role=status] { color:var(--ios-label2); font-size:.82rem; }
+.repeat-dates { max-height:145px; overflow:auto; margin-top:6px; }
+.repeat-dates label { display:flex; align-items:center; gap:8px; min-height:40px; cursor:pointer; font-size:.9rem; }
+.repeat-dates input { appearance:auto; accent-color:var(--ios-blue); width:17px; height:17px; flex:none; }
+.repeat-dates small { flex:1; text-align:right; color:var(--warm-deep); overflow-wrap:anywhere; }
 .task-delete { margin-top:8px; }
 .sheet .srch-bar[hidden],.inbox-top button[hidden] { display:none; }
 html[data-density=compact] .home-widget { margin-top:10px; }

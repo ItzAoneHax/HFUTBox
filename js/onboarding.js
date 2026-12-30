@@ -516,7 +516,7 @@ window.OnboardingUI = (() => {
         });
         const paired = Object.keys(groups)
           .filter(b => groups[b].ac && groups[b].light)
-          .sort((a, b) => a.localeCompare(b, 'zh'))
+          .sort((a, b) => a.localeCompare(b, 'zh', { numeric: true }))
           .map(b => ({ name: b, ac: groups[b].ac, light: groups[b].light }));
         if (!paired.length) return setStatus(msgEl, '暂无可选楼栋', 'err');
         setStatus(msgEl, '');
@@ -547,7 +547,7 @@ window.OnboardingUI = (() => {
         const rooms = (acList || [])
           .filter(it => lightMap.has(strip(it.name)))
           .map(it => ({ name: strip(it.name), ac: it.value, light: lightMap.get(strip(it.name)).value }))
-          .sort((a, b) => a.name.localeCompare(b.name, 'zh'));
+          .sort((a, b) => a.name.localeCompare(b.name, 'zh', { numeric: true }));
         if (!rooms.length) return setStatus(msgEl, '该楼栋暂无可用房间', 'err');
         setStatus(msgEl, '');
         openPickerSheet('选择房间', rooms, item => {

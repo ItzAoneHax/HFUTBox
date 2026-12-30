@@ -32,7 +32,7 @@ const errors = [];
     await click('[data-check="0"]');
     await click('.task-plus');
     await fill('.task-form input','提交实验报告');
-    await click('.task-form button');
+    await click('.task-form [type=submit]');
     await p.reload();
     assert.equal(await p.getAttribute('[data-check="1"]','aria-pressed'),'true');
     await shot('dashboard');

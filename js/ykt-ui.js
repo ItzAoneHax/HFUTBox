@@ -1,5 +1,5 @@
 /* =========================================================
- * 雨课堂 UI 模块：总控、登录、扫码签到、实时课堂/回放、签到记录、题库重温、节点测速
+ * 雨课堂 UI 模块：我的课程、课堂回放、登录、扫码签到、实时课堂、签到记录、题库重温、节点测速
  * ========================================================= */
 window.YktUI = (() => {
   'use strict';
@@ -17,7 +17,7 @@ window.YktUI = (() => {
   /* 课堂状态 */
   let cls = null;
   /* 签到历史分页状态 */
-  let checkinState = { list: [], nextId: '', loading: false, attendance: {} };
+  let activeCheckin = null;
   /* 题库重温状态 */
   let refState = { filter: 'all', batch: false, selected: new Set(), quiz: null };
 
@@ -49,7 +49,7 @@ window.YktUI = (() => {
     return true;
   }
 
-  function openLightbox(slides, startIdx) {
+  function openLightbox(slides, startIdx, onPage) {
     closeLightbox();
     const list = (Array.isArray(slides) ? slides : []).filter(Boolean);
     if (!list.length) return;
@@ -81,8 +81,8 @@ window.YktUI = (() => {
       el.querySelector('#yktLbBody').onclick = () => { zoomed = !zoomed; draw(); };
       const prev = el.querySelector('#yktLbPrev');
       const next = el.querySelector('#yktLbNext');
-      if (prev) prev.onclick = e => { e.stopPropagation(); if (idx > 0) { idx--; zoomed = false; draw(); } };
-      if (next) next.onclick = e => { e.stopPropagation(); if (idx < list.length - 1) { idx++; zoomed = false; draw(); } };
+      if (prev) prev.onclick = e => { e.stopPropagation(); if (idx > 0) { idx--; zoomed = false; onPage?.(idx); draw(); } };
+      if (next) next.onclick = e => { e.stopPropagation(); if (idx < list.length - 1) { idx++; zoomed = false; onPage?.(idx); draw(); } };
     };
     draw();
     document.body.appendChild(el);
@@ -91,154 +91,335 @@ window.YktUI = (() => {
   /* =========================================================
    * 1. 雨课堂总控页 (#ykt)
    * ========================================================= */
+  let library = null;
+  let hubRequest = 0;
+  YKT.subscribe(event => {
+    if (event !== 'session') return;
+    library = null;
+    hubLessons = [];
+    hubRequest++;
+    hubLoading = false;
+    activeCheckin = null;
+    if (cls?.mode === 'history' && !cls.destroyed) {
+      closeLightbox();
+      cls.recording?.replaceChildren();
+      drawClassroom();
+    }
+  });
+
+  function courseLibrary() {
+    const s = YKT.getSession();
+    if (!s || s.isExpired) return null;
+    const owner = `${s.user_id}_${s.server}`;
+    if (library?.owner !== owner) {
+      library = { owner, archived: false, query: '', lists: [{}, {}], log: null };
+    }
+    return library;
+  }
+
   async function renderHub(p, ctx, opts = {}) {
     ctxRef = ctx;
     const { I, switchTab, toast } = ctx;
     const sess = YKT.getSession();
+    const lib = courseLibrary();
     const prefs = YKT.getPrefs();
     const srv = YKT.serverOf(sess ? sess.server : YKT.activeServer());
-    const refCount = YKT.getRefs().length;
+    const accounts = YKT.getAccounts().length;
+    const refresh = () => renderHub(p, ctx, { refresh: true });
+    const request = ++hubRequest;
+    const current = () => request === hubRequest && library === lib;
+    const live = document.createElement('section');
 
-    const renderBody = () => {
-      const sNow = YKT.getSession();
-      const pNow = YKT.getPrefs();
-      const srvNow = YKT.serverOf(sNow ? sNow.server : YKT.activeServer());
-      const liveCount = hubLessons.length;
-
-      const accountsCount = YKT.getAccounts().length;
-      const lessonHtml = !sNow ? `
-        <div class="card bind-prompt">
-          <div class="ykt-acc-avatar" style="margin:auto">${I.rain}</div>
-          <h2>雨课堂</h2>
-          <div class="ykt-node-chips" id="yktHubNodes">${YKT.SERVERS.map(n => `
-            <button class="chip-btn small${n.id === srvNow.id ? ' on' : ''}" data-srv="${n.id}">${esc(n.short)}</button>
-          `).join('')}</div>
-          <button class="btn primary" id="yktGoLogin">登录雨课堂</button>
-          ${accountsCount ? `<button class="btn ghost" id="yktPickSaved">已有账号 (${accountsCount})</button>` : ''}
-        </div>` : `
-        <div class="ykt-quick-bar">
-          <div class="ykt-qcell">
-            <div class="ykt-qcell-txt"><small>正在上课</small><b>${hubLoading ? '…' : liveCount + ' 门'}</b></div>
-            <span class="ykt-pill${liveCount ? ' ok' : ' muted'}">${liveCount ? '在线' : '空闲'}</span>
-          </div>
-          <div class="ykt-qcell">
-            <div class="ykt-qcell-txt"><small>自动签到</small><b>${pNow.autoCheckin ? '已开启' : '手动'}</b></div>
-            <button class="ios-switch${pNow.autoCheckin ? ' on' : ''}" id="yktAutoSwitch" role="switch" aria-checked="${pNow.autoCheckin}" aria-label="自动签到"></button>
+    p.innerHTML = `
+      <div class="ykt-hub-grid">
+        <div class="ykt-hub-side">
+          ${lib ? `<section class="profile-block ykt-account">
+            <button class="ykt-acc-btn" id="yktAccBtn">
+              <span class="ykt-acc-avatar" aria-hidden="true"></span>
+              <span class="ykt-acc-meta">
+                <span class="ykt-acc-name"><b>${esc(sess.name || sess.school || '已登录')}</b></span>
+                <span class="ykt-acc-sub">${esc(srv.short)}${sess.school ? `<span>${esc(sess.school)}</span>` : ''}</span>
+              </span>
+              <i class="chev"></i>
+            </button>
+            <div class="ykt-auto">
+              <span>自动签到</span>
+              <button class="ios-switch${prefs.autoCheckin ? ' on' : ''}" id="yktAutoSwitch" role="switch" aria-checked="${prefs.autoCheckin}" aria-label="自动签到"></button>
+            </div>
+          </section>` : `<div class="card bind-prompt">
+            <div class="ykt-acc-avatar" style="margin:auto">${I.rain}</div>
+            <h2>雨课堂</h2>
+            <div class="ykt-node-chips" id="yktHubNodes">${YKT.SERVERS.map(n => `
+              <button class="chip-btn small${n.id === srv.id ? ' on' : ''}" data-srv="${n.id}">${esc(n.short)}</button>
+            `).join('')}</div>
+            <button class="btn primary" id="yktGoLogin">登录雨课堂</button>
+            ${accounts ? `<button class="btn ghost" id="yktPickSaved">已有账号 (${accounts})</button>` : ''}
+          </div>`}
+          <div class="group ykt-shortcuts">
+            <button id="yktGoCheckin">${I.records}签到记录</button>
+            <button id="yktGoRefs">${I.book}题库重温</button>
+            <button id="yktGoStatus">${I.wifi}节点测速</button>
+            <button id="yktGoSettings">${I.settings}随堂设置</button>
           </div>
         </div>
-        <div class="section-title">正在上课</div>
-        ${hubLoading && !hubLessons.length ? ctx.skeletonHtml(2) : hubLessons.length ? `
-          <div class="group">${hubLessons.map((it, idx) => {
-            const lid = String(it.lessonId || it.id || '');
-            const checked = it.isCheckedIn || YKT.isLessonCheckedIn(it);
-            const needQr = !checked && (it.requiresDynamicCode || YKT.dynamicQrLessons.has(lid));
-            const badge = checked
-              ? '<span class="ykt-pill ok">已签到</span>'
-              : needQr
-              ? '<span class="ykt-pill warn">需动态码</span>'
-              : '<span class="ykt-pill">未签到</span>';
-            return `
-              <button class="ykt-lesson-card clickable" data-lidx="${idx}">
-                <span class="ykt-lesson-ico">${I.slides}</span>
-                <span class="ykt-lesson-info">
-                  <div class="ykt-lesson-title">${esc(it.courseName || it.title || '进行中课堂')}</div>
-                  <div class="ykt-lesson-sub">${esc([it.classroomName, it.teacherName].filter(Boolean).join(' · ') || '点击进入')}</div>
-                </span>
-                <span class="ykt-lesson-end">${badge}</span>
-              </button>`;
-          }).join('')}</div>` : `
-          <div class="card empty-hint" style="padding:20px 16px">当前无进行中课堂</div>`}`;
+        ${lib ? '<section id="yktCourses"></section>' : ''}
+      </div>`;
 
-      p.innerHTML = `
-        ${sNow ? `<section class="profile-block">
-          <button class="ykt-acc-btn" id="yktAccBtn">
-            <span class="ykt-acc-avatar" aria-hidden="true"></span>
-            <span class="ykt-acc-meta">
-              <span class="ykt-acc-name">
-                <b>${esc(sNow.name || sNow.school || '已登录')}</b>
-                ${sNow.isExpired ? '<span class="ykt-pill danger">已过期</span>' : ''}
-              </span>
-              <div class="ykt-acc-sub">${esc(srvNow.name)}${sNow.school ? ' · ' + esc(sNow.school) : ''}</div>
-            </span>
-            <i class="chev"></i>
-          </button>
-        </section>` : ''}
-        ${lessonHtml}
-        <div class="section-title">课堂服务</div>
-        <div class="group">
-          <button class="group-row clickable menu-row" id="yktGoCheckin">
-            <span class="menu-icon">${I.records}</span>
-            <span class="row-main">签到记录</span>
-            <span class="row-value"></span><span class="chev"></span>
-          </button>
-          <button class="group-row clickable menu-row" id="yktGoRefs">
-            <span class="menu-icon">${I.book}</span>
-            <span class="row-main">题库重温</span>
-            <span class="row-value">${refCount ? refCount + ' 题' : ''}</span><span class="chev"></span>
-          </button>
-          <button class="group-row clickable menu-row" id="yktGoStatus">
-            <span class="menu-icon">${I.wifi}</span>
-            <span class="row-main">节点测速</span>
-            <span class="row-value">${esc(srvNow.short)}</span><span class="chev"></span>
-          </button>
-          <button class="group-row clickable menu-row" id="yktGoSettings">
-            <span class="menu-icon">${I.settings}</span>
-            <span class="row-main">随堂设置</span>
-            <span class="row-value">${pNow.allowOvertime ? '补交已开' : ''}</span><span class="chev"></span>
-          </button>
-        </div>`;
-
-      const accBtn = p.querySelector('#yktAccBtn');
-      if (accBtn) {
-        loadAccountAvatar(accBtn.querySelector('.ykt-acc-avatar'), sNow);
-        accBtn.onclick = () => openAuthSheet(ctx, () => renderHub(p, ctx, { refresh: true }));
-      }
-      const loginBtn = p.querySelector('#yktGoLogin');
-      if (loginBtn) loginBtn.onclick = () => openAuthSheet(ctx, () => renderHub(p, ctx, { refresh: true }), { forceLogin: true });
-      const savedBtn = p.querySelector('#yktPickSaved');
-      if (savedBtn) savedBtn.onclick = () => openAuthSheet(ctx, () => renderHub(p, ctx, { refresh: true }));
+    p.querySelector('#yktGoCheckin').onclick = () => switchTab('yktcheckin');
+    p.querySelector('#yktGoRefs').onclick = () => switchTab('yktrefs');
+    p.querySelector('#yktGoStatus').onclick = () => switchTab('yktstatus');
+    p.querySelector('#yktGoSettings').onclick = () => openSettingsSheet(ctx, () => renderHub(p, ctx, { refresh: false }));
+    if (!lib) {
+      p.querySelector('#yktGoLogin').onclick = () => openAuthSheet(ctx, refresh, { forceLogin: true });
+      const saved = p.querySelector('#yktPickSaved');
+      if (saved) saved.onclick = () => openAuthSheet(ctx, refresh);
       p.querySelectorAll('#yktHubNodes [data-srv]').forEach(b => b.onclick = () => {
         YKT.setActiveServer(b.dataset.srv);
-        renderBody();
+        renderHub(p, ctx);
       });
-      const autoSw = p.querySelector('#yktAutoSwitch');
-      if (autoSw) autoSw.onclick = () => {
-        const next = !YKT.getPrefs().autoCheckin;
-        YKT.updatePrefs({ autoCheckin: next });
-        renderBody();
-        if (next && hubLessons.length) {
-          YKT.autoCheckinAll(hubLessons).then(() => { if (p.isConnected) renderBody(); });
-        }
-      };
-      p.querySelectorAll('[data-lidx]').forEach(el => el.onclick = async () => {
-        const item = hubLessons[+el.dataset.lidx];
-        if (!item) return;
-        await enterLiveLesson(item, ctx);
+      return;
+    }
+
+    const acc = p.querySelector('#yktAccBtn');
+    loadAccountAvatar(acc.querySelector('.ykt-acc-avatar'), sess);
+    acc.onclick = () => openAuthSheet(ctx, refresh);
+    p.querySelector('.ykt-shortcuts').before(live);
+    const drawLive = () => {
+      // 首页也会异步刷新课堂，点击时只使用对应这一批的结果。
+      const lessons = hubLessons;
+      live.innerHTML = lessons.length ? `
+        <div class="section-title">正在上课</div>
+        <div class="group">${lessons.map((it, idx) => {
+          const lid = String(it.lessonId || it.id || '');
+          const checked = it.isCheckedIn || YKT.isLessonCheckedIn(it);
+          const qr = !checked && (it.requiresDynamicCode || YKT.dynamicQrLessons.has(lid));
+          return `<button class="ykt-lesson-card clickable" data-lidx="${idx}">
+            <span class="ykt-lesson-ico">${I.slides}</span>
+            <span class="ykt-lesson-info">
+              <span class="ykt-lesson-title">${esc(it.courseName || it.title || '进行中课堂')}</span>
+              <span class="ykt-lesson-sub">${esc([it.classroomName, it.teacherName].filter(Boolean).join(' · '))}</span>
+            </span>
+            <span class="ykt-pill${checked ? ' ok' : qr ? ' warn' : ''}">${checked ? '已签到' : qr ? '需动态码' : '未签到'}</span>
+          </button>`;
+        }).join('')}</div>` : hubLoading ? ctx.skeletonHtml(1) : '';
+      live.querySelectorAll('[data-lidx]').forEach(b => b.onclick = () => {
+        if (current()) enterLiveLesson(lessons[+b.dataset.lidx], ctx);
       });
-      p.querySelector('#yktGoCheckin').onclick = () => switchTab('yktcheckin');
-      p.querySelector('#yktGoRefs').onclick = () => switchTab('yktrefs');
-      p.querySelector('#yktGoStatus').onclick = () => switchTab('yktstatus');
-      p.querySelector('#yktGoSettings').onclick = () => openSettingsSheet(ctx, () => { if (p.isConnected) renderBody(); });
+    };
+    const autoSw = p.querySelector('#yktAutoSwitch');
+    autoSw.onclick = async () => {
+      const next = !YKT.getPrefs().autoCheckin;
+      YKT.updatePrefs({ autoCheckin: next });
+      autoSw.classList.toggle('on', next);
+      autoSw.setAttribute('aria-checked', next);
+      if (next && hubLessons.length) {
+        await YKT.autoCheckinAll(hubLessons);
+        if (current()) drawLive();
+      }
     };
 
-    renderBody();
-    if (!sess || sess.isExpired || opts.offline) return;
-    if (opts.refresh !== false) {
-      hubLoading = true;
-      renderBody();
+    const courses = renderCourses(p.querySelector('#yktCourses'), ctx, lib, opts);
+    hubLoading = opts.refresh !== false && !opts.offline;
+    drawLive();
+    if (hubLoading) {
       try {
         const list = await YKT.getOnLesson(sess.server);
+        if (!current()) return;
         hubLessons = Array.isArray(list) ? list : [];
-        if (YKT.getPrefs().autoCheckin && hubLessons.length) {
-          await YKT.autoCheckinAll(hubLessons, sess.server);
-        }
+        if (YKT.getPrefs().autoCheckin && hubLessons.length) await YKT.autoCheckinAll(hubLessons, sess.server);
       } catch (e) {
-        if (opts.loud) toast(e.message || '课堂刷新失败', false);
+        if (current() && opts.loud) toast('正在上课列表刷新失败', false);
       } finally {
-        hubLoading = false;
-        if (p.isConnected) renderBody();
+        if (current()) { hubLoading = false; drawLive(); }
+        else if (!YKT.getSession() && p.classList.contains('active')) renderHub(p, ctx);
       }
     }
+    await courses;
+  }
+
+  const matchesSearch = (query, ...fields) => {
+    const text = fields.join(' ').toLowerCase();
+    return query.trim().toLowerCase().split(/\s+/).every(word => text.includes(word));
+  };
+  const courseMeta = course => esc([course.teacher, course.classroom].filter(Boolean).join(' · '));
+  const readingId = (course, row) => row.type === 2 ? `cards:${course.id}:${row.id}` : row.id;
+
+  function openReplay(ctx, item) {
+    if (!courseLibrary()) return ctx.switchTab('ykt');
+    openClassroom({ ...item, mode: 'history', server: YKT.getSession().server }, ctx);
+    ctx.switchTab('yktclass');
+  }
+
+  async function renderCourses(root, ctx, lib, opts) {
+    const { I } = ctx;
+    const recent = YKT.getReading()[0];
+    root.innerHTML = `
+      ${recent ? `<button class="group ykt-lesson-card ykt-resume" id="yktResume">
+        <span class="ykt-lesson-ico">${I.play}</span>
+        <span class="ykt-lesson-info">
+          <span class="ykt-lesson-title">${esc(recent.courseName)}</span>
+          <span class="ykt-lesson-sub">${esc(recent.subject && recent.subject !== recent.courseName ? recent.subject + ' · ' : '')}第 ${Number(recent.page)} / ${Number(recent.total)} 页</span>
+        </span>
+        <span>继续看</span>
+      </button>` : ''}
+      <div class="ykt-courses-head">
+        <h2>我的课程</h2>
+        <div class="seg" role="group" aria-label="课程范围">
+          <button class="seg-item${!lib.archived ? ' active' : ''}" data-value="current">在学</button>
+          <button class="seg-item${lib.archived ? ' active' : ''}" data-value="archive">已归档</button>
+        </div>
+      </div>
+      <label class="srch-bar">${I.search}<input type="search" id="yktCourseSearch" placeholder="搜索课程、教师或班级" aria-label="搜索课程、教师或班级" maxlength="80" value="${esc(lib.query)}"></label>
+      <div id="yktCourseList"></div>`;
+    if (recent) root.querySelector('#yktResume').onclick = () => { if (lib === library) openReplay(ctx, recent); };
+    const container = root.querySelector('#yktCourseList');
+    const draw = () => {
+      if (!root.isConnected || lib !== library) return;
+      const state = lib.lists[+lib.archived];
+      const rows = (state.rows || []).filter(c => matchesSearch(lib.query, c.name, c.classroom, c.teacher));
+      container.innerHTML = `
+        ${state.failed ? `<div class="ykt-retry" role="status">${state.rows ? '刷新失败，显示上次结果' : '课程列表加载失败'}<button class="chip-btn" id="yktCoursesRetry">重试</button></div>` : ''}
+        ${rows.length ? `<div class="group">${rows.map((c, i) => `
+          <button class="group-row clickable ykt-course-row" data-course="${i}">
+            <span class="row-main">
+              <span class="row-title">${esc(c.name)}</span>
+              <span class="row-sub">${courseMeta(c)}</span>
+            </span>
+            <span class="chev"></span>
+          </button>`).join('')}</div>`
+          : !state.rows ? (state.loading ? ctx.skeletonHtml(4) : '')
+          : `<div class="card empty-hint">${lib.query.trim() ? '没有匹配的课程' : lib.archived ? '暂无已归档课程' : '暂无在学课程'}</div>`}`;
+      container.querySelectorAll('[data-course]').forEach(b => b.onclick = () => {
+        if (lib !== library) return;
+        const course = rows[+b.dataset.course];
+        if (lib.log?.course.id !== course.id || Date.now() - lib.log.updated > 180000) {
+          lib.log = { course, items: [], page: 0, filter: 'all', query: '', pages: new Set() };
+        }
+        ctx.switchTab('yktcourse');
+      });
+      const retry = container.querySelector('#yktCoursesRetry');
+      if (retry) retry.onclick = () => load(true);
+    };
+    const load = async force => {
+      const archived = lib.archived;
+      const state = lib.lists[+archived];
+      if (!state.loading && !opts.offline && (force || !state.rows || Date.now() - state.updated > 180000)) {
+        state.failed = false;
+        state.loading = YKT.fetchCourses(archived).then(rows => {
+          state.rows = rows;
+          state.updated = Date.now();
+        }).catch(() => { state.failed = true; }).finally(() => { state.loading = null; });
+      }
+      draw();
+      if (state.loading) {
+        await state.loading;
+        if (root.isConnected && !YKT.getSession()) return renderHub(root.closest('.page'), ctx);
+        draw();
+      }
+    };
+    root.querySelector('input').oninput = e => { lib.query = e.target.value; draw(); };
+    ctx.setupSeg(root, value => { lib.archived = value === 'archive'; load(false); });
+    await load(opts.refresh === true);
+  }
+
+  async function renderCourse(p, ctx, force = false) {
+    ctxRef = ctx;
+    const lib = courseLibrary();
+    const log = lib?.log;
+    if (!log) {
+      p.innerHTML = `<div class="card bind-prompt"><h2>${lib ? '请选择课程' : '请先登录雨课堂'}</h2>
+        <button class="btn primary" id="yktBackCourses">返回雨课堂</button></div>`;
+      p.querySelector('button').onclick = () => ctx.switchTab('ykt');
+      return;
+    }
+    const c = log.course;
+    p.innerHTML = `
+      <header class="ykt-course-heading"><h2>${esc(c.name)}</h2><div>${courseMeta(c)}</div></header>
+      <div class="ykt-log-tools">
+        <div class="seg" role="group" aria-label="回放类型">
+          ${[['all','全部'],['14','课堂'],['2','课件']].map(([key, label]) => `
+            <button class="seg-item${log.filter === key ? ' active' : ''}" data-value="${key}">${label}</button>`).join('')}
+        </div>
+        <label class="srch-bar">${ctx.I.search}<input type="search" id="yktLogSearch" placeholder="搜索标题或日期" aria-label="搜索标题或日期" value="${esc(log.query)}" maxlength="80"></label>
+      </div>
+      <div id="yktCourseLog"></div>`;
+    const box = p.querySelector('#yktCourseLog');
+    const progress = new Map(YKT.getReading().map(r => [r.lessonId, r]));
+    const current = () => lib === library && lib.log === log && box.isConnected;
+    const draw = () => {
+      if (!current()) return;
+      const rows = log.items.filter(row => {
+        if (log.filter !== 'all' && (log.filter === '2') !== (row.type === 2)) return false;
+        const d = new Date(row.time);
+        return matchesSearch(log.query, row.title, YKT.fmtTime(row.time),
+          row.time ? `${d.getMonth() + 1}月${d.getDate()}日 ${d.getMonth() + 1}/${d.getDate()}` : '');
+      });
+      const empty = log.hasMore ? '已加载的记录中没有匹配项' : log.query.trim() ? '没有匹配的记录'
+        : log.filter === '2' ? '暂无单独发布的课件' : log.filter === '14' ? '暂无课堂记录' : '暂无课堂或课件';
+      box.innerHTML = `
+        ${rows.length ? `<div class="group">${rows.map((row, i) => {
+          const read = progress.get(readingId(c, row));
+          const kind = row.live ? '正在上课' : row.type === 2 ? '课件' : '课堂';
+          const date = row.time ? YKT.fmtTime(row.time) : '';
+          const time = date.startsWith(new Date().getFullYear() + '-') ? date.slice(5) : date;
+          return `<button class="group-row clickable ykt-course-row" data-log="${i}">
+            <span class="ykt-lesson-ico">${row.type === 2 ? ctx.I.doc : ctx.I.slides}</span>
+            <span class="row-main">
+              <span class="row-title">${esc(row.title)}</span>
+              <span class="row-sub">${[kind, time, read ? `第 ${Number(read.page)} 页` : ''].filter(Boolean).join(' · ')}</span>
+            </span>
+            <span class="ykt-open">${row.live ? '进入' : read ? '继续' : row.type === 2 ? '查看' : '回放'}</span>
+          </button>`;
+        }).join('')}</div>` : log.loading ? ctx.skeletonHtml(4) : log.failed ? ''
+          : `<div class="card empty-hint">${empty}</div>`}
+        ${log.failed ? `<div class="ykt-retry" role="status">${log.items.length ? '更新失败，已保留原有记录' : '课程记录加载失败'}<button class="chip-btn" id="yktLogRetry">重试</button></div>`
+          : log.hasMore ? `<button class="btn ghost" id="yktLogMore" ${log.loading ? 'disabled' : ''}>${log.loading ? '加载中…' : '加载更早记录'}</button>` : ''}`;
+      box.querySelectorAll('[data-log]').forEach(b => b.onclick = () => {
+        if (!current()) return;
+        const row = rows[+b.dataset.log];
+        const lessonId = readingId(c, row);
+        if (row.live) {
+          const live = hubLessons.find(x => String(x.lessonId || x.id) === lessonId);
+          return enterLiveLesson(live || { lessonId, courseName: c.name, classroomName: c.classroom, teacherName: c.teacher }, ctx);
+        }
+        openReplay(ctx, { lessonId, courseName: row.title, subject: c.name, classroomId: c.id,
+          cardsId: row.type === 2 ? row.id : '', legacy: row.type === 3 });
+      });
+      const more = box.querySelector('#yktLogMore');
+      if (more) more.onclick = () => load(false);
+      const retry = box.querySelector('#yktLogRetry');
+      if (retry) retry.onclick = () => load(log.retryRefresh);
+    };
+    const load = async reset => {
+      if (log.loading) { draw(); await log.loading; draw(); return; }
+      log.failed = false;
+      log.loading = (async () => {
+        // 一页可能全是公告、作业等。继续找可打开的内容，较长的日志分批加载。
+        for (let n = 0; n < 3 && lib === library && lib.log === log; n++) {
+          const page = reset ? 0 : log.page;
+          const result = await YKT.fetchCourseLog(c.id, page);
+          if (reset) { log.items = []; log.pages.clear(); reset = false; }
+          if (log.pages.has(result.pageKey)) { log.hasMore = false; break; }
+          log.pages.add(result.pageKey);
+          const items = new Map(log.items.map(row => [readingId(c, row), row]));
+          const prevCount = items.size;
+          for (const row of result.items) items.set(readingId(c, row), row);
+          log.items = [...items.values()].sort((a, b) => b.time - a.time);
+          log.hasMore = result.hasMore;
+          log.updated = Date.now();
+          log.page = page + 1;
+          if (!log.hasMore || items.size > prevCount) break;
+        }
+      })().catch(() => { log.failed = true; log.retryRefresh = reset; }).finally(() => { log.loading = null; });
+      draw();
+      await log.loading;
+      if (!YKT.getSession() && box.isConnected) return renderCourse(p, ctx);
+      draw();
+    };
+    p.querySelector('input').oninput = e => { log.query = e.target.value; draw(); };
+    ctx.setupSeg(p, value => { log.filter = value; draw(); });
+    if (force || !log.page || log.loading) await load(true);
+    else draw();
   }
 
   async function enterLiveLesson(item, ctx) {
@@ -248,57 +429,38 @@ window.YktUI = (() => {
     const lid = String(item.lessonId || item.id || '');
     const checked = item.isCheckedIn || YKT.isLessonCheckedIn(item);
     const needQr = !checked && (item.requiresDynamicCode || YKT.dynamicQrLessons.has(lid));
-    if (needQr) {
-      openQrCheckinSheet(ctx, info => openClassroom({
+    const join = info => {
+      if (String(info.lesson_id || lid) === lid) item.isCheckedIn = true;
+      openClassroom({
         mode: 'live',
         lessonId: info.lesson_id || lid,
         courseName: item.courseName || item.title || '课堂',
         classroomName: item.classroomName || '',
         teacherName: item.teacherName || '',
         server: info.server || sess.server,
+        lessonToken: info.lesson_token || '',
+        bearerToken: info.bearer_token || '',
+        identityId: info.identity_id || '',
         presId: info.active_presentation_id || '',
         presList: info.presentation_list || []
-      }, ctx));
-      return;
-    }
-    let tok = YKT.getLessonToken(lid);
-    if (!tok) {
-      toast('正在签到…');
+      }, ctx);
+      switchTab('yktclass', true);
+    };
+    if (needQr) return openQrCheckinSheet(ctx, join);
+    const tok = YKT.getLessonToken(lid);
+    if (tok?.lesson_token) return join(tok);
+    toast('正在签到…');
+    try {
       const res = await YKT.checkinLesson(lid, sess.server);
       if (res.code === 50070) {
         toast('需扫动态二维码', false);
-        openQrCheckinSheet(ctx, info => openClassroom({
-          mode: 'live',
-          lessonId: info.lesson_id || lid,
-          courseName: item.courseName || item.title || '课堂',
-          classroomName: item.classroomName || '',
-          teacherName: item.teacherName || '',
-          server: info.server || sess.server,
-          presId: info.active_presentation_id || '',
-          presList: info.presentation_list || []
-        }, ctx));
-        return;
+        return openQrCheckinSheet(ctx, join);
       }
-      if (res.code !== 0) {
-        toast(res.message || '进班失败', false);
-        return;
-      }
-      tok = res.data;
-      item.isCheckedIn = true;
+      if (res.code !== 0 || !res.data) return toast(res.message || '进班失败', false);
+      join(res.data);
+    } catch (err) {
+      toast(err.message || '进班失败', false);
     }
-    openClassroom({
-      mode: 'live',
-      lessonId: lid,
-      courseName: item.courseName || item.title || '课堂',
-      classroomName: item.classroomName || '',
-      teacherName: item.teacherName || '',
-      server: tok.server || sess.server,
-      lessonToken: tok.lesson_token || '',
-      bearerToken: tok.bearer_token || '',
-      presId: tok.active_presentation_id || '',
-      presList: tok.presentation_list || []
-    }, ctx);
-    switchTab('yktclass');
   }
 
   /* =========================================================
@@ -709,29 +871,47 @@ window.YktUI = (() => {
   function openClassroom(params, ctx) {
     cleanupClassroom();
     ctxRef = ctx;
+    const history = params.mode === 'history';
     cls = {
       mode: params.mode || 'live',
       lessonId: String(params.lessonId || ''),
+      subject: params.subject || '',
+      classroomId: params.classroomId || '',
+      cardsId: params.cardsId || '',
+      legacy: !!params.legacy,
+      library: history ? courseLibrary() : null,
       courseName: params.courseName || '雨课堂',
       classroomName: params.classroomName || '',
       teacherName: params.teacherName || '',
       server: params.server || YKT.activeServer(),
       lessonToken: params.lessonToken || '',
       bearerToken: params.bearerToken || '',
+      identityId: String(params.identityId || ''),
+      addinVersion: 1.6,
       presId: String(params.presId || ''),
       presList: Array.isArray(params.presList) ? params.presList.slice() : [],
-      presMap: {},
+      presMap: Object.create(null),
+      presLoad: null,
+      presError: false,
+      pendingSlide: null,
       slides: [],
       slideIdx: 0,
       teacherIdx: 0,
       followTeacher: true,
-      tab: 'all',
-      pptSub: 'stream',
+      tab: history ? 'ppt' : 'all',
+      pptSub: history ? 'files' : 'stream',
       quizSub: 'all',
       timeline: [],
       problems: new Map(),
+      danmuStatus: false,
+      danmuKnown: false,
+      danmus: [],
+      danmuText: '',
+      danmuSending: false,
       ws: null,
-      wsConnected: false,
+      wsState: 'connecting',
+      wsAttempt: null,
+      helloTimer: null,
       hbTimer: null,
       tickTimer: null,
       reconnectTimer: null,
@@ -751,17 +931,26 @@ window.YktUI = (() => {
     closeLightbox();
     if (!cls) return;
     cls.destroyed = true;
-    if (cls.hbTimer) clearInterval(cls.hbTimer);
+    cls.recording?.replaceChildren();
     if (cls.tickTimer) clearInterval(cls.tickTimer);
-    if (cls.reconnectTimer) clearTimeout(cls.reconnectTimer);
+    clsCloseWs();
+    cls.presLoad = null;
+  }
+
+  function clsCloseWs() {
+    clearTimeout(cls.helloTimer);
+    clearTimeout(cls.reconnectTimer);
+    clearInterval(cls.hbTimer);
+    cls.wsAttempt?.abort();
+    cls.wsAttempt = null;
     if (cls.ws) {
       try {
-        if (cls.wsConnected && cls.lessonId) cls.ws.send({ op: 'leavelesson', lessonid: cls.lessonId });
+        if (cls.wsState === 'online' && cls.lessonId) cls.ws.send({ op: 'leavelesson', lessonid: cls.lessonId });
       } catch {}
       try { cls.ws.close(); } catch {}
       cls.ws = null;
     }
-    cls.wsConnected = false;
+    cls.wsState = 'offline';
   }
 
   function clsRecordPres(pid, title) {
@@ -795,47 +984,88 @@ window.YktUI = (() => {
     });
   }
 
-  async function clsLoadPres(pid, targetIdx = null) {
-    if (!cls || !pid) return;
-    const id = String(pid);
-    clsRecordPres(id);
-    if (cls.presMap[id]) {
-      cls.presId = id;
-      cls.slides = cls.presMap[id].slides;
-      if (targetIdx != null && cls.slides.length) {
-        const clamped = Math.max(0, Math.min(targetIdx, cls.slides.length - 1));
-        cls.teacherIdx = clamped;
-        if (cls.followTeacher) cls.slideIdx = clamped;
+  // 翻页既可能携带页码，也可能只给 slide ID。先保留目标，等课件到达再找对应页。
+  function slideTarget(event) {
+    const parts = [event, event.event, event.data, event.slide].filter(x => x && typeof x === 'object');
+    for (const x of parts) {
+      const page = x.page ?? x.si;
+      const index = x.slideindex ?? x.slideIndex ?? x.index;
+      const value = page ?? index ?? x.slide;
+      if (value != null && /^\d{1,3}$/.test(String(value))) {
+        return { number: Number(value), byIndex: page == null && index != null };
       }
-      drawClassroom();
-      return;
     }
-    try {
-      const data = await YKT.fetchPresentation(id, cls.lessonId, cls.server);
-      if (!cls || cls.destroyed) return;
-      cls.presMap[id] = data;
-      clsRecordPres(id, data.title);
-      clsExtractProblemsFromSlides(data.slides, id);
-      cls.presId = id;
-      cls.slides = data.slides || [];
-      if (targetIdx != null && cls.slides.length) {
-        const clamped = Math.max(0, Math.min(targetIdx, cls.slides.length - 1));
-        cls.teacherIdx = clamped;
-        if (cls.followTeacher) cls.slideIdx = clamped;
-      } else if (cls.slideIdx >= cls.slides.length) {
-        cls.slideIdx = 0;
-      }
-      drawClassroom();
-    } catch {}
+    for (const x of parts) {
+      const id = x.slideid ?? x.slideId ?? x.sid ?? x.slide_id ?? x.slide;
+      if (id && typeof id !== 'object') return { id: String(id) };
+    }
+    return null;
   }
 
-  function parseSlideIdx(e) {
-    if (!e || typeof e !== 'object') return null;
-    const raw = e.slideindex ?? e.slideIndex ?? e.si ?? e.page ?? (e.slide && e.slide.index);
-    if (raw == null || raw === '') return null;
-    const n = Number(raw);
-    if (!Number.isFinite(n)) return null;
+  function resolveSlide(target, slides) {
+    if (!target) return -1;
+    if (target.id) {
+      return slides.findIndex(sl => [sl.id, sl.slideid, sl.slideId, sl.sid, sl.slide_id]
+        .some(id => id != null && String(id) === target.id));
+    }
+    const n = target.number;
+    if (target.byIndex) {
+      const idx = slides.findIndex(sl => sl.index != null && Number(sl.index) === n);
+      if (idx >= 0) return idx;
+    }
     return Math.max(0, n - 1);
+  }
+
+  function clsApplySlide() {
+    if (!cls.pendingSlide || !cls.slides.length) return;
+    const { target, notify } = cls.pendingSlide;
+    cls.pendingSlide = null;
+    const idx = resolveSlide(target, cls.slides);
+    if (idx < 0 || idx >= cls.slides.length) return;
+    cls.teacherIdx = idx;
+    if (cls.followTeacher) cls.slideIdx = idx;
+    if (notify) {
+      cls.liveBanner = { type: 'slide', text: `第 ${idx + 1} 页`, pageIndex: idx };
+      clsPushTimeline({ id: `sl-${cls.presId}-${idx + 1}-${Date.now()}`, type: 'slide', presId: cls.presId, pageIndex: idx, page: idx + 1 });
+    }
+  }
+
+  async function clsLoadPres(pid, target = null, notify = false) {
+    if (!cls || cls.destroyed || !pid) return;
+    const id = String(pid);
+    const room = cls;
+    if (id !== room.presId) {
+      room.presId = id;
+      room.slideIdx = room.teacherIdx = 0;
+      room.slides = [];
+      room.pendingSlide = room.presLoad = null;
+    }
+    if (target) room.pendingSlide = { target, notify };
+    if (room.presLoad) return;
+    room.presError = false;
+    let data = room.presMap[id];
+    if (!data) {
+      clsRecordPres(id);
+      const load = YKT.fetchPresentation(id, room.lessonId, room.server, room.bearerToken);
+      room.presLoad = load;
+      drawClassroom();
+      try { data = await load; } catch { data = null; }
+      // 同一课堂切换课件、切换课堂和离开页面后，旧请求均不可覆盖当前放映。
+      if (room !== cls || room.destroyed || room.presLoad !== load) return;
+      room.presLoad = null;
+      if (!data?.slides?.length) {
+        room.presError = true;
+        drawClassroom();
+        return;
+      }
+      room.presMap[id] = data;
+      clsRecordPres(id, data.title);
+      clsExtractProblemsFromSlides(data.slides, id);
+    }
+    room.slides = data.slides;
+    if (room.slideIdx >= room.slides.length) room.slideIdx = 0;
+    clsApplySlide();
+    drawClassroom();
   }
 
   function clsPushTimeline(item) {
@@ -847,6 +1077,7 @@ window.YktUI = (() => {
 
   function clsParseWsTimeline(arr) {
     if (!cls || !Array.isArray(arr)) return;
+    arr = arr.filter(Boolean);
     const closedSet = new Set();
     arr.forEach(s => {
       const op = String(s.type || s.op || '').toLowerCase();
@@ -874,64 +1105,253 @@ window.YktUI = (() => {
         };
         cls.problems.set(pid, prob);
         clsPushTimeline({ id: 'tl-prob-' + pid, type: 'problem', probId: pid, title: prob.body || prob.title || `第 ${prob.page || '?'} 页习题`, timestamp: ts });
-      } else if (op === 'slide' || op === 'slidenav' || s.si != null) {
-        const idx = parseSlideIdx(s);
+      } else if (['slide', 'slidenav', 'slideupdated', 'slideshow'].includes(op) || s.si != null || s.slideindex != null || s.page != null) {
         const pres = String(s.pres || s.presentation || cls.presId || '');
-        if (idx != null) {
-          clsPushTimeline({ id: `tl-slide-${pres}-${idx + 1}`, type: 'slide', presId: pres, pageIndex: idx, page: idx + 1, timestamp: ts });
+        const target = slideTarget(s);
+        if (target) {
+          clsPushTimeline({ id: `tl-slide-${pres}-${target.id || target.number}`, type: 'slide', presId: pres, target, timestamp: ts });
         }
       } else if (op === 'callroll' || op === 'callpaused' || s.code === 'RANDOM_PICK') {
         const sess = YKT.getSession();
         const isSelf = YKT.isSelfRollcall(s, sess);
         const name = s.name || s.user_name || s.student_name || '同学';
         clsPushTimeline({ id: `tl-cr-${s.msgid || ts}`, type: 'callroll', name, isSelf, title: isSelf ? '老师点到了你' : `随机点名 · ${name}`, timestamp: ts });
-      } else if (op === 'pres' || op === 'showpresentation') {
+      } else if (['pres', 'showpresentation', 'presentationon', 'presentationstart'].includes(op)) {
         const pres = String(s.pres || s.presentation || '');
         if (pres) clsRecordPres(pres, s.title);
+        clsPushTimeline({ id: `tl-pres-${pres}-${ts}`, type: 'event', title: s.title || '开始放映课件', timestamp: ts });
+      } else if (['showfinished', 'presentationoff', 'presentationstop', 'presentationfinish'].includes(op)) {
+        clsPushTimeline({ id: 'tl-end-' + ts, type: 'event', title: '结束放映', timestamp: ts });
+      } else if (op === 'event' && (s.code === 'DANMU_ON' || s.code === 'DANMU_OFF' || s.code === 'LESSON_FINISH')) {
+        const defTitle = s.code === 'DANMU_ON' ? '老师已开启弹幕' : s.code === 'DANMU_OFF' ? '老师已关闭弹幕' : '下课啦！';
+        clsPushTimeline({ id: `tl-ev-${s.code}-${ts}`, type: 'event', title: s.title || defTitle, timestamp: ts });
       }
     });
   }
 
+  function clsTs(v) {
+    const n = Number(v);
+    if (!Number.isFinite(n) || n <= 0) return Date.now();
+    return n < 1e10 ? n * 1000 : n;
+  }
+
+  function clsPushDanmu(item) {
+    if (!cls || !item || !item.text) return false;
+    const now = Date.now();
+    if (item._optimistic) {
+      const hit = cls.danmus.find(x => !x._optimistic && !x._matchedSend && x.isMine && x.text === item.text && x._rxAt >= (item.sentAt || now) - 1000);
+      if (hit) {
+        hit._matchedSend = true;
+        return false;
+      }
+    } else if (item.isMine) {
+      const hit = cls.danmus.find(x => x._optimistic && !x._echoed && x.text === item.text && now - x._rxAt < 8000);
+      if (hit) {
+        hit._echoed = true;
+        return false;
+      }
+    }
+    cls.danmus.push({
+      id: item.id || ('dm-' + now + '-' + Math.random().toString(36).slice(2, 6)),
+      text: item.text,
+      userid: item.userid || '',
+      isMine: Boolean(item.isMine),
+      isSystem: Boolean(item.isSystem),
+      timestamp: item.timestamp || now,
+      _rxAt: now,
+      _optimistic: Boolean(item._optimistic),
+      _echoed: Boolean(item._echoed),
+      _matchedSend: false
+    });
+    if (cls.danmus.length > 100) cls.danmus.splice(0, cls.danmus.length - 100);
+    return true;
+  }
+
+  function renderDanmuItemsHtml() {
+    if (!cls || !cls.danmus.length) return '';
+    return cls.danmus.map(it => `
+      <div class="ykt-danmu-item${it.isMine ? ' mine' : ''}">
+        <span class="ykt-danmu-txt">${it.isMine ? '<span class="ykt-danmu-me">我</span>' : it.isSystem ? '<span class="ykt-danmu-sys">系统</span>' : ''}${esc(it.text)}</span>
+        <span class="ykt-danmu-time">${esc(YKT.fmtTime(it.timestamp).slice(11))}</span>
+      </div>`).join('');
+  }
+
+  function updateDanmuFeedDom() {
+    if (!cls || !cls.pageEl || !cls.pageEl.isConnected) return;
+    const card = cls.pageEl.querySelector('#yktDanmuCard');
+    if (!card) return;
+    let feed = card.querySelector('#yktDanmuFeed');
+    if (!cls.danmus.length) {
+      if (feed) feed.remove();
+      return;
+    }
+    if (!feed) {
+      feed = document.createElement('div');
+      feed.id = 'yktDanmuFeed';
+      feed.className = 'ykt-danmu-feed';
+      const form = card.querySelector('#yktDanmuForm');
+      if (form) card.insertBefore(feed, form);
+      else card.appendChild(feed);
+    }
+    feed.innerHTML = renderDanmuItemsHtml();
+    feed.scrollTop = feed.scrollHeight;
+  }
+
+  function syncDanmuComposerDom() {
+    if (!cls || !cls.pageEl || !cls.pageEl.isConnected) return;
+    const cnt = cls.pageEl.querySelector('#yktDanmuCnt');
+    const sendBtn = cls.pageEl.querySelector('#yktDanmuSend');
+    const inp = cls.pageEl.querySelector('#yktDanmuInput');
+    const len = cls.danmuText.length;
+    const maxLen = YKT.DANMU_MAX_LEN || 50;
+    if (cnt) {
+      cnt.textContent = `${len}/${maxLen}`;
+      cnt.classList.toggle('warn', len > maxLen);
+    }
+    const canSend = cls.mode === 'live' && cls.wsState === 'online' && cls.danmuStatus;
+    if (inp) inp.disabled = !canSend || cls.danmuSending;
+    if (sendBtn) {
+      sendBtn.textContent = cls.danmuSending ? '发送中' : '发送';
+      sendBtn.disabled = !canSend || cls.danmuSending || !YKT.normalizeDanmuText(cls.danmuText) || len > maxLen;
+    }
+  }
+
+  async function clsSendDanmu() {
+    if (!cls || cls.destroyed || cls.mode !== 'live' || cls.danmuSending) return;
+    if (cls.wsState !== 'online') {
+      ctxRef.toast('课堂未连接，暂无法发送弹幕', false);
+      return;
+    }
+    if (!cls.danmuStatus) {
+      ctxRef.toast('老师暂未开启弹幕', false);
+      return;
+    }
+    const inp = cls.pageEl && cls.pageEl.querySelector('#yktDanmuInput');
+    if (inp) cls.danmuText = inp.value;
+    const clean = YKT.normalizeDanmuText(cls.danmuText);
+    const maxLen = YKT.DANMU_MAX_LEN || 50;
+    if (!clean) {
+      ctxRef.toast('请输入弹幕内容', false);
+      return;
+    }
+    if (clean.length > maxLen) {
+      ctxRef.toast(`弹幕最多 ${maxLen} 字`, false);
+      return;
+    }
+    const room = cls;
+    const startedAt = Date.now();
+    room.danmuSending = true;
+    syncDanmuComposerDom();
+    const res = await YKT.sendDanmu({
+      lessonId: room.lessonId,
+      message: clean,
+      server: room.server,
+      bearerToken: room.bearerToken,
+      identityId: room.identityId
+    });
+    if (cls !== room || room.destroyed) return;
+    room.danmuSending = false;
+    if (res.bearerToken) room.bearerToken = res.bearerToken;
+    if (res.ok) {
+      const sentText = res.text || clean;
+      room.danmuText = '';
+      const curInp = room.pageEl && room.pageEl.querySelector('#yktDanmuInput');
+      if (curInp) curInp.value = '';
+      const sess = YKT.getSession();
+      clsPushDanmu({
+        text: sentText,
+        userid: room.identityId || (sess ? String(sess.user_id) : ''),
+        isMine: true,
+        isSystem: false,
+        timestamp: Date.now(),
+        sentAt: startedAt,
+        _optimistic: true,
+        _echoed: false
+      });
+      updateDanmuFeedDom();
+      syncDanmuComposerDom();
+      if (curInp && !curInp.disabled) curInp.focus({ preventScroll: true });
+      ctxRef.toast(res.message || '弹幕已发送');
+      return;
+    }
+    if (res.unauthorized) {
+      clsCloseWs();
+      YKT.forgetLessonToken(room.lessonId, room.lessonToken);
+      room.lessonToken = room.bearerToken = '';
+      room.wsState = 'unauthorized';
+      ctxRef.toast(res.message || '课堂凭证已失效，请重新进班', false);
+      drawClassroom();
+      return;
+    }
+    if (res.lessonEnded) {
+      room.danmuStatus = false;
+      room.danmuKnown = true;
+      ctxRef.toast(res.message || '已经下课了', false);
+      drawClassroom();
+      return;
+    }
+    syncDanmuComposerDom();
+    ctxRef.toast(res.message || '发送失败', false);
+  }
+
   function clsRequestProblemInfo(pid) {
-    if (!cls || !cls.ws || !cls.wsConnected || !pid) return;
+    if (!cls || !cls.ws || cls.wsState !== 'online' || !pid) return;
     cls.ws.send({ op: 'probleminfo', msgid: Date.now(), lessonid: cls.lessonId, problemid: String(pid).replace(/^prob-/, '') });
   }
 
-  async function clsHandleWsMessage(raw) {
-    if (!cls || cls.destroyed || !raw) return;
-    let e = raw;
-    if (typeof raw === 'string') {
-      try { e = JSON.parse(raw); } catch { return; }
-    }
-    if (!e || typeof e !== 'object') return;
+  function clsHandleWsMessage(e) {
     const op = String(e.op || '').toLowerCase();
     const sess = YKT.getSession();
 
     if (op === 'hello') {
-      if (e.message === 'authorize failed' || e.status === false || e.code === 401 || e.code === 50000) {
-        cls.wsConnected = false;
-        ctxRef.toast('登录凭证已失效', false);
+      clearTimeout(cls.helloTimer);
+      cls.loading = false;
+      if (e.message === 'authorize failed' || e.status === false || [401, 50000].includes(Number(e.code))) {
+        clsCloseWs();
+        YKT.forgetLessonToken(cls.lessonId, cls.lessonToken);
+        cls.lessonToken = cls.bearerToken = '';
+        cls.wsState = 'unauthorized';
+        ctxRef.toast('课堂凭证已失效，请重新进班', false);
         drawClassroom();
         return;
       }
-      cls.wsConnected = true;
-      cls.loading = false;
+      cls.wsState = 'online';
       cls.reconnectCount = 0;
-      let pid = String(e.presentation || e.presentationid || '');
-      let sIdx = parseSlideIdx(e);
-      if (!pid && Array.isArray(e.timeline)) {
+      if (e.addinversion != null && !Number.isNaN(Number(e.addinversion))) {
+        cls.addinVersion = Number(e.addinversion);
+      }
+      if (typeof e.danmu === 'boolean' || typeof e.danmu === 'number') {
+        cls.danmuStatus = Boolean(e.danmu);
+        cls.danmuKnown = true;
+      } else if (Array.isArray(e.timeline)) {
+        let inferred = null;
+        e.timeline.forEach(t => {
+          if (!t) return;
+          const top = String(t.type || t.op || '').toLowerCase();
+          if (t.code === 'DANMU_ON' || top === 'turnondanmu') inferred = true;
+          else if (t.code === 'DANMU_OFF' || t.code === 'LESSON_FINISH' || top === 'turnoffdanmu' || top === 'lessonfinished') inferred = false;
+        });
+        if (inferred !== null) {
+          cls.danmuStatus = inferred;
+          cls.danmuKnown = true;
+        }
+      }
+      let pid = String(e.presentation || e.presentationid || e.pres || '');
+      let target = slideTarget(e);
+      if ((!pid || !target) && Array.isArray(e.timeline)) {
         for (let i = e.timeline.length - 1; i >= 0; i--) {
           const t = e.timeline[i];
-          if (t && (t.pres || t.presentation)) {
-            pid = String(t.pres || t.presentation);
-            if (sIdx == null) sIdx = parseSlideIdx(t);
-            break;
-          }
+          if (!t) continue;
+          const pres = String(t.pres || t.presentation || '');
+          if (pid && pres && pid !== pres) continue;
+          pid ||= pres;
+          target ||= slideTarget(t);
+          if (pid && target) break;
         }
       }
       if (!pid) pid = cls.presId;
-      if (pid) await clsLoadPres(pid, sIdx);
-      if (Array.isArray(e.timeline) && e.timeline.length) clsParseWsTimeline(e.timeline);
+      if (pid) clsLoadPres(pid, target);
+      clsParseWsTimeline(e.timeline);
       if (Array.isArray(e.unlockedproblem)) {
         e.unlockedproblem.forEach(pId => {
           const id = String(pId || '').replace(/^prob-/, '');
@@ -946,7 +1366,52 @@ window.YktUI = (() => {
       return;
     }
 
+    if (!['newdanmu', 'systemdanmu', 'danmu'].includes(op) && (typeof e.danmu === 'boolean' || typeof e.danmu === 'number')) {
+      cls.danmuStatus = Boolean(e.danmu);
+      cls.danmuKnown = true;
+    }
+
+    if (op === 'turnondanmu') {
+      cls.danmuStatus = true;
+      cls.danmuKnown = true;
+      const ev = (e.event && typeof e.event === 'object') ? e.event : e;
+      const title = ev.title || '老师已开启弹幕';
+      cls.liveBanner = { type: 'danmu', text: title };
+      clsPushTimeline({ id: 'dm-on-' + (ev.dt || Date.now()), type: 'event', title, timestamp: clsTs(ev.dt) });
+      ctxRef.toast(title);
+      drawClassroom();
+      return;
+    }
+
+    if (op === 'turnoffdanmu') {
+      cls.danmuStatus = false;
+      cls.danmuKnown = true;
+      const ev = (e.event && typeof e.event === 'object') ? e.event : e;
+      const title = ev.title || '老师已关闭弹幕';
+      cls.liveBanner = { type: 'finish', text: title };
+      clsPushTimeline({ id: 'dm-off-' + (ev.dt || Date.now()), type: 'event', title, timestamp: clsTs(ev.dt) });
+      ctxRef.toast(title);
+      drawClassroom();
+      return;
+    }
+
+    if (op === 'lessonfinished') {
+      cls.danmuStatus = false;
+      cls.danmuKnown = true;
+      const ev = (e.event && typeof e.event === 'object') ? e.event : e;
+      const title = ev.title || '下课啦！';
+      cls.liveBanner = { type: 'finish', text: title };
+      clsPushTimeline({ id: 'lfin-' + (ev.dt || Date.now()), type: 'event', title, timestamp: clsTs(ev.dt) });
+      drawClassroom();
+      return;
+    }
+
     if (op === 'showfinished' || op === 'presentationoff' || op === 'presentationstop') {
+      clsParseWsTimeline(e.timeline);
+      if (cls.addinVersion < 1.3) {
+        cls.danmuStatus = false;
+        cls.danmuKnown = true;
+      }
       cls.liveBanner = { type: 'finish', text: '课件放映已结束' };
       clsPushTimeline({ id: 'fin-' + Date.now(), type: 'event', title: '结束放映' });
       drawClassroom();
@@ -960,29 +1425,18 @@ window.YktUI = (() => {
     }
 
     if (op === 'showpresentation' || op === 'presentationstart') {
-      const pid = String(e.presentation || e.presentationid || '');
-      const sIdx = parseSlideIdx(e);
+      const pid = String(e.presentation || e.presentationid || e.pres || cls.presId);
+      clsParseWsTimeline(e.timeline);
       cls.liveBanner = { type: 'slide', text: '切换课件' };
-      if (pid) await clsLoadPres(pid, sIdx);
+      if (pid) clsLoadPres(pid, slideTarget(e));
       clsPushTimeline({ id: `pres-${pid}-${Date.now()}`, type: 'event', title: e.title || '放映新课件' });
       drawClassroom();
       return;
     }
 
     if (['slidenav', 'slide', 'presentationupdated', 'slideupdated', 'presentationon', 'slideshow'].includes(op)) {
-      const pid = String(e.presentation || e.presentationid || '');
-      const sIdx = parseSlideIdx(e);
-      if (pid && pid !== cls.presId) {
-        await clsLoadPres(pid, sIdx);
-      } else if (sIdx != null && cls.slides.length) {
-        const clamped = Math.max(0, Math.min(sIdx, cls.slides.length - 1));
-        cls.teacherIdx = clamped;
-        if (cls.followTeacher) cls.slideIdx = clamped;
-      }
-      const pIdx = cls.teacherIdx;
-      cls.liveBanner = { type: 'slide', text: `第 ${pIdx + 1} 页`, pageIndex: pIdx };
-      clsPushTimeline({ id: `sl-${cls.presId}-${pIdx + 1}-${Date.now()}`, type: 'slide', presId: cls.presId, pageIndex: pIdx, page: pIdx + 1 });
-      drawClassroom();
+      const pid = e.presentation || e.presentationid || e.pres || cls.presId;
+      if (pid) clsLoadPres(pid, slideTarget(e), true);
       return;
     }
 
@@ -1108,87 +1562,195 @@ window.YktUI = (() => {
     } else if (op === 'rush' || op === 'quickanswer') {
       clsPushTimeline({ id: 'rs-' + Date.now(), type: 'event', title: '随堂抢答' });
       drawClassroom();
-    } else if (op === 'danmu' && (e.text || e.content)) {
-      ctxRef.toast(String(e.text || e.content).slice(0, 32));
+    } else if (op === 'newdanmu' || op === 'systemdanmu' || op === 'danmu') {
+      if (e.isFetch) return;
+      const text = YKT.normalizeDanmuText(e.danmu ?? e.text ?? e.content ?? e.message ?? '');
+      if (!text) return;
+      const needUnlock = !cls.danmuKnown && op === 'newdanmu';
+      if (needUnlock) {
+        cls.danmuStatus = true;
+        cls.danmuKnown = true;
+      }
+      const senderId = String(e.userid ?? e.user_id ?? e.uid ?? '').trim();
+      const myIds = new Set([cls.identityId, sess && sess.user_id].filter(Boolean).map(String));
+      const isMine = Boolean(senderId && myIds.has(senderId));
+      clsPushDanmu({
+        id: 'dm-' + (e.msgid || e.dt || Date.now()) + '-' + Math.random().toString(36).slice(2, 6),
+        text,
+        userid: senderId,
+        isMine,
+        isSystem: op === 'systemdanmu',
+        timestamp: clsTs(e.dt)
+      });
+      if (needUnlock) drawClassroom();
+      else updateDanmuFeedDom();
     }
   }
 
   async function clsConnectWs() {
-    if (!cls || cls.destroyed || cls.mode !== 'live') return;
+    if (!cls || cls.destroyed || cls.mode !== 'live' || cls.wsAttempt) return;
+    clearTimeout(cls.reconnectTimer);
     const sess = YKT.getSession();
     const tok = YKT.getLessonToken(cls.lessonId);
-    const lToken = cls.lessonToken || (tok && tok.lesson_token) || '';
-    if (!sess || !lToken) {
+    cls.lessonToken ||= tok?.lesson_token || '';
+    cls.bearerToken ||= tok?.bearer_token || '';
+    cls.identityId ||= tok?.identity_id || '';
+    if (!sess || !cls.lessonToken) {
       cls.loading = false;
+      cls.wsState = 'unauthorized';
       drawClassroom();
       return;
     }
-    const curCls = cls;
-    const ws = await YKT.openLessonSocket({
-      lessonId: curCls.lessonId,
-      userId: sess.user_id,
-      lessonToken: lToken,
-      server: curCls.server,
-      onOpen() {
-        if (!cls || cls !== curCls || cls.destroyed) return;
-        ws.send({
-          op: 'hello',
-          userid: String(sess.user_id),
-          avatar: sess.avatar || '',
-          role: 'student',
-          auth: lToken,
-          lessonid: curCls.lessonId,
-          ver: 1
-        });
-        if (cls.hbTimer) clearInterval(cls.hbTimer);
-        cls.hbTimer = setInterval(() => {
-          if (cls && cls === curCls && !cls.destroyed && cls.wsConnected) {
-            ws.send({ op: 'heartbeat', lessonid: curCls.lessonId });
-          }
-        }, 20000);
-      },
-      onMessage: clsHandleWsMessage,
-      onClose() {
-        if (!cls || cls !== curCls || cls.destroyed) return;
-        cls.wsConnected = false;
-        if (cls.hbTimer) { clearInterval(cls.hbTimer); cls.hbTimer = null; }
-        drawClassroom();
-        if (cls.reconnectCount < 5) {
-          cls.reconnectCount++;
-          cls.reconnectTimer = setTimeout(clsConnectWs, Math.min(8000, cls.reconnectCount * 1500));
-        }
+
+    const room = cls;
+    const attempt = new AbortController();
+    room.wsAttempt = attempt;
+    room.wsState = room.reconnectCount ? 'retrying' : 'connecting';
+    const current = () => cls === room && !room.destroyed && room.wsAttempt === attempt;
+    const disconnected = () => {
+      if (!current()) return;
+      clsCloseWs();
+      room.loading = false;
+      if (room.reconnectCount < 5) {
+        room.wsState = 'retrying';
+        room.reconnectCount++;
+        room.reconnectTimer = setTimeout(clsConnectWs, room.reconnectCount * 1500);
       }
-    });
-    if (!cls || cls !== curCls || cls.destroyed) { try { ws.close(); } catch {} return; }
-    cls.ws = ws;
+      drawClassroom();
+    };
+
+    // 覆盖取票、建连和等待 hello 回包，避免只有 open 没有课堂数据时一直挂起。
+    room.helloTimer = setTimeout(disconnected, 15000);
+    drawClassroom();
+    try {
+      const ws = await YKT.openLessonSocket(room.server, {
+        signal: attempt.signal,
+        onOpen(socket = room.ws) {
+          if (!current()) return;
+          room.ws = socket;
+          socket.send({
+            op: 'hello', userid: String(sess.user_id), avatar: sess.avatar || '',
+            role: 'student', auth: room.lessonToken, lessonid: room.lessonId, ver: 1
+          });
+          room.hbTimer = setInterval(() => {
+            if (current() && room.wsState === 'online') {
+              socket.send({ op: 'heartbeat', lessonid: room.lessonId });
+            }
+          }, 20000);
+        },
+        onMessage(raw) {
+          if (current()) clsHandleWsMessage(YKT.safeJson(raw));
+        },
+        onError: disconnected,
+        onClose: disconnected
+      });
+      if (current()) room.ws = ws;
+      else ws.close();
+    } catch {
+      disconnected();
+    }
   }
 
-  async function clsInitHistory() {
-    if (!cls || cls.destroyed) return;
+  function savePosition() {
+    if (!cls || cls.destroyed || cls.mode !== 'history' || !cls.slides.length || !cls.library || cls.library !== library) return;
+    const { lessonId, subject, courseName, classroomId, cardsId, presId, legacy } = cls;
+    YKT.saveReading({ lessonId, subject, courseName, classroomId, cardsId, presId, legacy,
+      page: cls.slideIdx + 1, total: cls.slides.length });
+  }
+
+  // 目录、换课件、重试共用同一请求序号。切课后迟到的结果不能替换当前页。
+  async function clsInitHistory(selected = '', refresh = false) {
+    const room = cls;
+    if (!room || room.destroyed) return;
+    const load = room.presLoad = {};
+    const current = () => cls === room && !room.destroyed && room.presLoad === load && room.library === library;
+    const saved = YKT.getReading().find(x => x.lessonId === room.lessonId);
+    room.loading = true;
+    room.presError = false;
+    room.slides = [];
+    room.problems.clear();
+    room.slideIdx = 0;
+    if (selected) room.presId = selected;
+    drawClassroom();
     try {
-      const res = await YKT.fetchLessonDetail(cls.lessonId, { server: cls.server });
-      const detail = (res && res.data) || res || {};
-      if (!cls || cls.destroyed) return;
-      if ((detail.title || detail.courseName) && (!cls.courseName || cls.courseName === '雨课堂')) {
-        cls.courseName = detail.title || detail.courseName;
+      if (room.cardsId) {
+        room.presId = room.cardsId;
+      } else {
+        if (refresh || !room.presList.length) {
+          const info = await YKT.fetchReplayInfo(room.lessonId, room.legacy ? room.classroomId : '');
+          if (!current()) return;
+          if (info.title && room.courseName === '雨课堂') room.courseName = info.title;
+          room.presList = info.presentations;
+        }
+        if (!room.presList.length) return;
+        const wanted = selected || saved?.presId || room.presId;
+        const pres = room.presList.find(pr => pr.id === wanted) || room.presList[0];
+        room.presId = String(pres.id || pres.presentation_id || pres);
       }
-      const list = detail.presentations || [];
-      list.forEach(pr => clsRecordPres(pr.id || pr.presentation_id, pr.title));
-      const pid = cls.presId || (list[0] && String(list[0].id || list[0].presentation_id || ''));
-      if (pid) {
-        const ppt = await YKT.fetchHistoryPpt(cls.lessonId, pid, cls.server);
-        if (!cls || cls.destroyed || !ppt) return;
-        cls.presId = pid;
-        cls.presMap[pid] = ppt;
-        cls.slides = ppt.slides || [];
-        clsExtractProblemsFromSlides(cls.slides, pid);
-        cls.problems.forEach(pr => { pr.unlocked = true; pr.isClosed = true; });
+      const pid = room.presId;
+      const pr = room.presList.find(x => x.id === pid);
+      const ppt = (!refresh && room.presMap[pid]) || (room.cardsId
+        ? await YKT.fetchCourseware(room.classroomId, room.cardsId)
+        : room.legacy ? await YKT.fetchLegacyPpt(room.classroomId, pr)
+        : await YKT.fetchHistoryPpt(room.lessonId, pid, room.server));
+      if (!current()) return;
+      if (!ppt) throw new Error('课件加载失败');
+      room.presMap[pid] = ppt;
+      room.slides = ppt.slides;
+      if (pr && ppt.title) pr.title = ppt.title;
+      if (saved?.presId === pid && Number.isInteger(saved.page)) {
+        room.slideIdx = Math.max(0, Math.min(saved.page - 1, room.slides.length - 1));
       }
-    } catch (e) {
-      ctxRef.toast(e.message || '回放加载失败', false);
+      clsExtractProblemsFromSlides(room.slides, pid);
+      room.problems.forEach(pr => { pr.unlocked = true; pr.isClosed = true; });
+      savePosition();
+    } catch {
+      if (current()) room.presError = true;
     } finally {
-      if (cls && !cls.destroyed) { cls.loading = false; drawClassroom(); }
+      if (current()) {
+        room.loading = false;
+        room.presLoad = null;
+        drawClassroom();
+      }
     }
+  }
+
+  // 播放器独立于翻页重绘。只加载学生端返回的录播，离开课堂即销毁。
+  async function renderRecording(room) {
+    const host = room.recording;
+    const current = () => room === cls && !room.destroyed && room.library === library && host.isConnected;
+    host.replaceChildren();
+    let sources;
+    try {
+      sources = await YKT.fetchRecordings(room.lessonId);
+    } catch {
+      if (!current()) return;
+      host.innerHTML = '<button class="ykt-media-retry">录播读取失败，点击重试</button>';
+      host.querySelector('button').onclick = () => renderRecording(room);
+      return;
+    }
+    if (!current() || !sources.length) return;
+    host.innerHTML = `<details class="group ykt-recording">
+      <summary>课堂录播${sources.length > 1 ? ` · ${sources.length} 段` : ''}</summary>
+      ${sources.length > 1 ? `<div class="ykt-sub-chips">${sources.map((_, i) =>
+        `<button class="chip-btn small" data-record="${i}">第 ${i + 1} 段</button>`).join('')}</div>` : ''}
+      <video controls playsinline preload="none" aria-label="课堂录播"></video>
+      <button class="ykt-media-retry" hidden>录播无法播放，重新获取</button>
+    </details>`;
+    const video = host.querySelector('video');
+    const panel = host.querySelector('details');
+    const retry = host.querySelector('.ykt-media-retry');
+    const buttons = host.querySelectorAll('[data-record]');
+    const select = i => {
+      retry.hidden = true;
+      video.src = sources[i];
+      buttons.forEach((b, n) => { b.classList.toggle('on', n === i); b.setAttribute('aria-pressed', n === i); });
+    };
+    video.onerror = () => { retry.hidden = false; };
+    retry.onclick = () => renderRecording(room);
+    buttons.forEach((b, i) => b.onclick = () => select(i));
+    panel.ontoggle = () => { if (!panel.open) video.pause(); };
+    select(0);
   }
 
   function renderClassroom(p, ctx) {
@@ -1206,12 +1768,17 @@ window.YktUI = (() => {
     }
     cls.pageEl = p;
     cls.destroyed = false;
-    drawClassroom();
     if (cls.mode === 'live') {
+      drawClassroom();
       if (cls.presId) clsLoadPres(cls.presId);
       clsConnectWs();
     } else {
+      p.innerHTML = '<div id="yktRecording"></div><div class="ykt-history"></div>';
+      cls.pageEl = p.querySelector('.ykt-history');
+      cls.recording = p.querySelector('#yktRecording');
+      if (!cls.cardsId && !cls.legacy) renderRecording(cls);
       clsInitHistory();
+      return;
     }
     if (cls.tickTimer) clearInterval(cls.tickTimer);
     cls.tickTimer = setInterval(() => {
@@ -1250,6 +1817,17 @@ window.YktUI = (() => {
   function drawClassroom() {
     if (!cls || !cls.pageEl || !cls.pageEl.isConnected) return;
     const p = cls.pageEl;
+    const history = cls.mode === 'history';
+    if (history && (!cls.library || cls.library !== library)) {
+      p.innerHTML = '<div class="card bind-prompt"><h2>雨课堂账号已变更</h2><button class="btn primary">返回雨课堂</button></div>';
+      p.querySelector('button').onclick = () => ctxRef.switchTab('ykt');
+      return;
+    }
+    const prevDanmuInp = p.querySelector('#yktDanmuInput');
+    const hadDanmuFocus = Boolean(prevDanmuInp && document.activeElement === prevDanmuInp);
+    const prevSelStart = hadDanmuFocus ? prevDanmuInp.selectionStart : null;
+    const prevSelEnd = hadDanmuFocus ? prevDanmuInp.selectionEnd : null;
+    if (prevDanmuInp) cls.danmuText = prevDanmuInp.value;
     const { I, setupSeg } = ctxRef;
     const slides = cls.slides || [];
     const curSlide = slides[cls.slideIdx] || null;
@@ -1260,11 +1838,20 @@ window.YktUI = (() => {
     const allProbs = Array.from(cls.problems.values());
     const quizUnread = cls.unreadQuizzes.size;
 
-    const statusPill = cls.mode === 'history'
-      ? '<span class="ykt-pill muted">回放</span>'
-      : cls.wsConnected
-      ? '<span class="ykt-pill ok"><i class="ykt-dot pulse"></i>在线</span>'
-      : '<span class="ykt-pill warn">连接中</span>';
+    let statusPill;
+    let emptyText = cls.presLoad || cls.loading ? '加载课件中…' : '等待放映课件';
+    if (history) {
+      statusPill = `<span class="ykt-pill muted">${cls.cardsId ? '课件' : '回放'}</span>`;
+      if (!cls.loading) emptyText = curSlide ? '本页暂无预览' : '暂无可查看的课件';
+    } else if (cls.wsState === 'online') {
+      statusPill = '<span class="ykt-pill ok"><i class="ykt-dot pulse"></i>在线</span>';
+    } else if (cls.wsState === 'unauthorized' || cls.wsState === 'offline') {
+      const expired = cls.wsState === 'unauthorized';
+      statusPill = `<button id="yktReconnect" class="ykt-pill danger">${expired ? '重新进班' : '断线重连'}</button>`;
+      emptyText = expired ? '课堂凭证无效' : '课堂连接失败';
+    } else {
+      statusPill = `<span class="ykt-pill warn">${cls.wsState === 'retrying' ? '重连中' : '连接中'}</span>`;
+    }
 
     const liveBannerHtml = cls.liveBanner ? `
       <button class="ykt-live-bar${cls.liveBanner.type === 'callroll_self' ? ' alert' : ''}" id="yktLiveBar">
@@ -1285,12 +1872,14 @@ window.YktUI = (() => {
         <div class="ykt-stage-box" id="yktStageBox">
           ${curSlide && curSlide.cover_url
             ? `<img id="yktStageImg" src="${esc(curSlide.cover_url)}" referrerpolicy="no-referrer" alt="第 ${cls.slideIdx + 1} 页">`
-            : `<div class="ykt-stage-empty">${cls.loading ? '加载课件中…' : '等待放映课件'}</div>`}
+            : cls.presError && cls.wsState !== 'unauthorized'
+            ? '<button class="chip-btn" id="yktRetryPres">课件加载失败，点击重试</button>'
+            : `<div class="ykt-stage-empty">${emptyText}</div>`}
           ${slides.length > 1 ? `
             <button class="ykt-stage-nav prev" id="yktPrevSlide" aria-label="上一页" ${cls.slideIdx <= 0 ? 'disabled' : ''}>${CHEV_L}</button>
             <button class="ykt-stage-nav next" id="yktNextSlide" aria-label="下一页" ${cls.slideIdx >= slides.length - 1 ? 'disabled' : ''}>${CHEV_R}</button>` : ''}
         </div>
-        <div class="ykt-stage-foot">
+        <div class="ykt-stage-foot" ${history && !slides.length ? 'hidden' : ''}>
           <span class="ykt-page-num">${slides.length ? `${cls.slideIdx + 1} / ${slides.length}` : '0 / 0'}</span>
           <div class="ykt-mark-row">
             ${curSlide ? `
@@ -1308,7 +1897,17 @@ window.YktUI = (() => {
       </div>`;
 
     let rightBody = '';
-    if (cls.tab === 'all') {
+    if (history && cls.tab === 'all') {
+      const marked = slides.map((slide, index) => ({ slide, index, mark: marks[`${cls.presId}:${slide.id || index}`] }))
+        .filter(x => x.mark?.fav || x.mark?.confused);
+      rightBody = marked.map(({ slide, index, mark }) => `
+        <button class="ykt-tl-card ykt-tl-slide-row" data-grid-idx="${index}">
+          <span class="ykt-tl-thumb">${slide.cover_url ? `<img src="${esc(slide.cover_url)}" loading="lazy" referrerpolicy="no-referrer" alt="">` : ''}</span>
+          <span class="row-main">第 ${index + 1} 页</span>
+          ${mark.confused ? '<span class="ykt-pill warn">不懂</span>' : ''}
+          ${mark.fav ? '<span class="ykt-pill">收藏</span>' : ''}
+        </button>`).join('') || '<div class="empty-hint">这份课件还没有标记</div>';
+    } else if (cls.tab === 'all') {
       const items = cls.timeline;
       rightBody = items.length ? items.map(it => renderTimelineCard(it)).join('') :
         (allProbs.length ? allProbs.map(pr => renderProblemCard(pr)).join('') : '<div class="empty-hint" style="padding:20px 0">暂无课堂动态</div>');
@@ -1322,19 +1921,20 @@ window.YktUI = (() => {
       rightBody = `
         <div class="ykt-sub-row">
           <div class="ykt-sub-chips">
+            ${history ? `<span class="ykt-page-num">${slides.length ? `共 ${slides.length} 页` : ''}</span>` : `
             <button class="chip-btn small${cls.pptSub === 'stream' ? ' on' : ''}" data-psub="stream">放映</button>
-            <button class="chip-btn small${cls.pptSub === 'files' ? ' on' : ''}" data-psub="files">全部课件</button>
+            <button class="chip-btn small${cls.pptSub === 'files' ? ' on' : ''}" data-psub="files">全部课件</button>`}
           </div>
-          ${slides.length ? `<button class="chip-btn small on" id="yktExportPdf">${I.export} 导出 PDF</button>` : ''}
+          ${slides.length && cls.presMap[cls.presId]?.allowCopy !== false ? `<button class="chip-btn small on" id="yktExportPdf">${I.export} 导出 PDF</button>` : ''}
         </div>
         ${presSelector}
         ${cls.pptSub === 'stream'
           ? (streamItems.length ? streamItems.map(it => renderTimelineCard(it)).join('') : '<div class="empty-hint" style="padding:18px 0">暂无放映记录</div>')
           : (slides.length ? `<div class="ykt-slides-grid">${slides.map((sl, i) => `
-              <button class="ykt-slide-tile" data-grid-idx="${i}">
+              <button class="ykt-slide-tile" data-grid-idx="${i}" ${history && i === cls.slideIdx ? 'aria-current="page"' : ''}>
                 <div class="ykt-slide-tile-img">${sl.cover_url ? `<img src="${esc(sl.cover_url)}" loading="lazy" referrerpolicy="no-referrer" alt="">` : ''}</div>
                 <div class="ykt-slide-tile-meta"><span>第 ${i + 1} 页</span>${sl.problem ? '<span class="ykt-pill">习题</span>' : ''}</div>
-              </button>`).join('')}</div>` : '<div class="empty-hint" style="padding:18px 0">暂无课件页</div>')}`;
+              </button>`).join('')}</div>` : history ? '' : '<div class="empty-hint" style="padding:18px 0">暂无课件页</div>')}`;
     } else if (cls.tab === 'quiz') {
       const list = allProbs.filter(pr => cls.quizSub === 'all' ? true : cls.quizSub === 'unlocked' ? pr.unlocked : !pr.unlocked);
       rightBody = `
@@ -1351,17 +1951,51 @@ window.YktUI = (() => {
       rightBody = crs.length ? crs.map(it => renderTimelineCard(it)).join('') : '<div class="empty-hint" style="padding:18px 0">暂无点名记录</div>';
     }
 
+    const danmuMax = YKT.DANMU_MAX_LEN || 50;
+    const canSendDanmu = cls.mode === 'live' && cls.wsState === 'online' && cls.danmuStatus;
+    const danmuPill = (cls.wsState === 'unauthorized' || cls.wsState === 'offline')
+      ? '<span class="ykt-pill muted">未连接</span>'
+      : cls.danmuStatus
+      ? '<span class="ykt-pill ok"><i class="ykt-dot pulse"></i>已开启</span>'
+      : cls.danmuKnown
+      ? '<span class="ykt-pill muted">未开启</span>'
+      : '<span class="ykt-pill muted">等待同步</span>';
+    const danmuPlaceholder = cls.wsState === 'unauthorized'
+      ? '请重新进班'
+      : cls.wsState !== 'online'
+      ? '连接后可发弹幕'
+      : cls.danmuStatus
+      ? '发一条课堂弹幕…'
+      : '老师暂未开启弹幕';
+    const danmuHtml = cls.mode === 'live' ? `
+      <div class="card ykt-danmu-card" id="yktDanmuCard">
+        <div class="ykt-danmu-head">
+          <span class="ykt-danmu-label">${I.message}<span>课堂弹幕</span>${danmuPill}</span>
+          <span class="ykt-danmu-cnt${cls.danmuText.length > danmuMax ? ' warn' : ''}" id="yktDanmuCnt">${cls.danmuText.length}/${danmuMax}</span>
+        </div>
+        ${cls.danmus.length ? `<div class="ykt-danmu-feed" id="yktDanmuFeed">${renderDanmuItemsHtml()}</div>` : ''}
+        <form class="ykt-danmu-form" id="yktDanmuForm">
+          <input class="ios-input ykt-danmu-input" id="yktDanmuInput" type="text" maxlength="${danmuMax}" autocomplete="off"
+            value="${esc(cls.danmuText)}" placeholder="${esc(danmuPlaceholder)}" aria-label="课堂弹幕内容"
+            ${!canSendDanmu || cls.danmuSending ? 'disabled' : ''}>
+          <button class="btn primary ykt-danmu-send" id="yktDanmuSend" type="submit"
+            ${!canSendDanmu || cls.danmuSending || !YKT.normalizeDanmuText(cls.danmuText) || cls.danmuText.length > danmuMax ? 'disabled' : ''}>${cls.danmuSending ? '发送中' : '发送'}</button>
+        </form>
+      </div>` : '';
+
     p.innerHTML = `
       <div class="ykt-cls-grid">
         <div class="ykt-cls-left">
           ${liveBannerHtml}
           ${stageHtml}
+          ${danmuHtml}
         </div>
-        <div class="ykt-cls-right">
+        <div class="ykt-cls-right" ${history && !slides.length && cls.presList.length < 2 ? 'hidden' : ''}>
           <div class="seg" id="yktClsSeg">
-            <button class="seg-item${cls.tab === 'all' ? ' active' : ''}" data-value="all">全部</button>
+            ${history ? '' : `<button class="seg-item${cls.tab === 'all' ? ' active' : ''}" data-value="all">全部</button>`}
             <button class="seg-item${cls.tab === 'ppt' ? ' active' : ''}" data-value="ppt">课件</button>
-            <button class="seg-item${cls.tab === 'quiz' ? ' active' : ''}" data-value="quiz">习题${quizUnread ? `·${quizUnread}` : ''}</button>
+            ${history ? `<button class="seg-item${cls.tab === 'all' ? ' active' : ''}" data-value="all">标记</button>` : ''}
+            ${!history || allProbs.length ? `<button class="seg-item${cls.tab === 'quiz' ? ' active' : ''}" data-value="quiz">习题${quizUnread ? `·${quizUnread}` : ''}</button>` : ''}
             ${hasRollcall ? `<button class="seg-item${cls.tab === 'callroll' ? ' active' : ''}" data-value="callroll">点名</button>` : ''}
           </div>
           <div id="yktClsList">${rightBody}</div>
@@ -1369,10 +2003,21 @@ window.YktUI = (() => {
       </div>`;
 
     /* 交互绑定 */
+    const reconnect = p.querySelector('#yktReconnect');
+    if (reconnect) reconnect.onclick = refreshClassroom;
+    const retryPres = p.querySelector('#yktRetryPres');
+    if (retryPres) retryPres.onclick = () => history ? clsInitHistory(cls.presId, !cls.presList.length) : clsLoadPres(cls.presId);
     const lb = p.querySelector('#yktLiveBar');
     if (lb) lb.onclick = () => {
       const b = cls.liveBanner;
       if (b.type === 'problem' && b.probId) openQuizSheet(cls.problems.get(b.probId));
+      else if (b.type === 'danmu') {
+        const inp = p.querySelector('#yktDanmuInput');
+        if (inp) {
+          inp.scrollIntoView({ block: 'nearest' });
+          if (!inp.disabled) inp.focus({ preventScroll: true });
+        }
+      }
       else if (b.type === 'callroll' || b.type === 'callroll_self') { cls.tab = 'callroll'; drawClassroom(); }
       else if (b.pageIndex != null) { cls.followTeacher = true; cls.slideIdx = b.pageIndex; drawClassroom(); }
     };
@@ -1385,6 +2030,7 @@ window.YktUI = (() => {
     const goSlide = idx => {
       if (idx < 0 || idx >= slides.length) return;
       cls.slideIdx = idx;
+      savePosition();
       if (cls.mode === 'live' && idx !== cls.teacherIdx) cls.followTeacher = false;
       drawClassroom();
     };
@@ -1393,9 +2039,10 @@ window.YktUI = (() => {
     if (prevBtn) prevBtn.onclick = () => goSlide(cls.slideIdx - 1);
     if (nextBtn) nextBtn.onclick = () => goSlide(cls.slideIdx + 1);
     const stageImg = p.querySelector('#yktStageImg');
-    if (stageImg) stageImg.onclick = () => openLightbox(slides, cls.slideIdx);
+    const zoom = () => openLightbox(slides, cls.slideIdx, history ? goSlide : null);
+    if (stageImg) stageImg.onclick = zoom;
     const zoomBtn = p.querySelector('#yktZoomSlide');
-    if (zoomBtn) zoomBtn.onclick = () => openLightbox(slides, cls.slideIdx);
+    if (zoomBtn) zoomBtn.onclick = zoom;
     const mc = p.querySelector('#yktMarkConfused');
     if (mc) mc.onclick = () => { YKT.toggleSlideMark(cls.lessonId, curKey, 'confused'); drawClassroom(); };
     const mf = p.querySelector('#yktMarkFav');
@@ -1423,21 +2070,16 @@ window.YktUI = (() => {
     p.querySelectorAll('[data-qsub]').forEach(b => b.onclick = () => { cls.quizSub = b.dataset.qsub; drawClassroom(); });
     p.querySelectorAll('[data-pres]').forEach(b => b.onclick = () => {
       cls.followTeacher = false;
-      if (cls.mode === 'history') {
-        YKT.fetchHistoryPpt(cls.lessonId, b.dataset.pres, cls.server).then(ppt => {
-          if (!cls || cls.destroyed || !ppt) return;
-          cls.presId = b.dataset.pres;
-          cls.presMap[cls.presId] = ppt;
-          cls.slides = ppt.slides || [];
-          cls.slideIdx = 0;
-          clsExtractProblemsFromSlides(cls.slides, cls.presId);
-          drawClassroom();
-        });
+      if (history) {
+        if (b.dataset.pres !== cls.presId) clsInitHistory(b.dataset.pres);
       } else {
-        clsLoadPres(b.dataset.pres, 0);
+        clsLoadPres(b.dataset.pres);
       }
     });
-    p.querySelectorAll('[data-grid-idx]').forEach(b => b.onclick = () => goSlide(+b.dataset.gridIdx));
+    p.querySelectorAll('[data-grid-idx]').forEach(b => b.onclick = () => {
+      goSlide(+b.dataset.gridIdx);
+      if (history) p.querySelector('.ykt-stage-card')?.scrollIntoView({ block: 'nearest' });
+    });
     p.querySelectorAll('[data-open-pid]').forEach(b => b.onclick = () => {
       const pr = cls.problems.get(b.dataset.openPid);
       if (pr) openQuizSheet(pr);
@@ -1445,6 +2087,37 @@ window.YktUI = (() => {
     p.querySelectorAll('[data-tl-slide]').forEach(b => b.onclick = () => goSlide(+b.dataset.tlSlide));
     const expBtn = p.querySelector('#yktExportPdf');
     if (expBtn) expBtn.onclick = () => startPdfExport();
+
+    const danmuForm = p.querySelector('#yktDanmuForm');
+    const danmuInp = p.querySelector('#yktDanmuInput');
+    const danmuFeed = p.querySelector('#yktDanmuFeed');
+    if (danmuFeed) danmuFeed.scrollTop = danmuFeed.scrollHeight;
+    if (danmuInp) {
+      let composing = false;
+      danmuInp.oncompositionstart = () => { composing = true; };
+      danmuInp.oncompositionend = () => {
+        composing = false;
+        cls.danmuText = danmuInp.value;
+        syncDanmuComposerDom();
+      };
+      danmuInp.oninput = () => {
+        cls.danmuText = danmuInp.value;
+        syncDanmuComposerDom();
+      };
+      if (danmuForm) {
+        danmuForm.onsubmit = e => {
+          e.preventDefault();
+          if (composing) return;
+          clsSendDanmu();
+        };
+      }
+      if (hadDanmuFocus && !danmuInp.disabled) {
+        danmuInp.focus({ preventScroll: true });
+        if (prevSelStart != null && prevSelEnd != null) {
+          try { danmuInp.setSelectionRange(prevSelStart, prevSelEnd); } catch {}
+        }
+      }
+    }
   }
 
   function renderProblemCard(pr) {
@@ -1471,14 +2144,17 @@ window.YktUI = (() => {
       if (pr) return renderProblemCard(pr);
     }
     if (it.type === 'slide') {
-      const sl = (cls.slides || [])[it.pageIndex];
+      const slides = cls.presMap[it.presId]?.slides || [];
+      const idx = it.target ? resolveSlide(it.target, slides) : it.pageIndex;
+      if (idx < 0) return '';
+      const sl = slides[idx];
       const cov = (sl && sl.cover_url) || it.cover || '';
       return `
-        <button class="ykt-tl-card clickable" data-tl-slide="${it.pageIndex || 0}">
+        <button class="ykt-tl-card clickable" data-tl-slide="${idx}">
           <div class="ykt-tl-slide-row">
             ${cov ? `<div class="ykt-tl-thumb"><img src="${esc(cov)}" loading="lazy" referrerpolicy="no-referrer" alt=""></div>` : ''}
             <div class="row-main">
-              <div class="ykt-tl-title">第 ${it.page || (it.pageIndex + 1)} 页</div>
+              <div class="ykt-tl-title">第 ${idx + 1} 页</div>
               <div class="ykt-tl-desc">${esc(YKT.fmtTime(it.timestamp).slice(11))}</div>
             </div>
             <i class="chev"></i>
@@ -1808,8 +2484,12 @@ window.YktUI = (() => {
       return;
     }
 
-    checkinState.attendance = YKT.getCachedAttendanceMap();
-    if (!checkinState.list.length) checkinState.list = YKT.getCachedActivities();
+    const checkinState = {
+      list: activeCheckin?.list || YKT.getCachedActivities(), nextId: activeCheckin?.nextId || '',
+      attendance: YKT.getCachedAttendanceMap(), loading: false, failed: false
+    };
+    activeCheckin = checkinState;
+    const current = () => activeCheckin === checkinState && p.isConnected;
 
     const draw = () => {
       const list = checkinState.list;
@@ -1826,7 +2506,7 @@ window.YktUI = (() => {
       p.innerHTML = `
         <div class="card ykt-rate-card">
           <div class="ykt-rate-top">
-            <span style="font-size:0.9375rem;font-weight:700">出勤统计</span>
+            <span style="font-size:0.9375rem;font-weight:700">已确认 ${known} / ${list.length} 次</span>
             <span class="ykt-rate-num">${rate != null ? rate + '%' : '—'}</span>
           </div>
           <div class="ykt-rate-bar">
@@ -1834,11 +2514,12 @@ window.YktUI = (() => {
             <i class="seg-no" style="width:${known ? (noN / known) * 100 : 0}%"></i>
           </div>
           <div style="display:flex;justify-content:space-between;font-size:0.78125rem;color:var(--ios-label3)">
-            <span>总计 ${list.length}</span>
             <span>已签 ${okN}</span>
             <span>未签 ${noN}</span>
+            <span>未知 ${list.length - known}</span>
           </div>
         </div>
+        ${checkinState.failed ? '<div class="ykt-retry" role="status">签到记录读取失败<button class="chip-btn" id="yktCkRetry">重试</button></div>' : ''}
         ${checkinState.loading && !list.length ? ctx.skeletonHtml(4) : list.length ? `
           <div class="group">${list.map((it, i) => {
             const lid = String(it.lessonId || it.courseware_id || it.id || '');
@@ -1849,7 +2530,7 @@ window.YktUI = (() => {
               ? '<span class="ykt-pill ok">已签到</span>'
               : isNo
               ? '<span class="ykt-pill danger">未签到</span>'
-              : '<span class="ykt-pill muted">查看</span>';
+              : '<span class="ykt-pill muted">未知</span>';
             return `
               <button class="group-row clickable menu-row" data-ckidx="${i}">
                 <span class="row-main">
@@ -1859,23 +2540,29 @@ window.YktUI = (() => {
                 ${pill}<span class="chev"></span>
               </button>`;
           }).join('')}</div>
-          ${checkinState.nextId ? `<button class="btn ghost" id="yktCkMore" ${checkinState.loading ? 'disabled' : ''}>${checkinState.loading ? '加载中…' : '加载更多'}</button>` : ''}` : `
-          <div class="card empty-hint">暂无签到记录</div>`}`;
+          ${checkinState.nextId && !checkinState.failed ? `<button class="btn ghost" id="yktCkMore" ${checkinState.loading ? 'disabled' : ''}>${checkinState.loading ? '加载中…' : '加载更多'}</button>` : ''}` : checkinState.failed ? '' : `
+          <div class="card empty-hint">暂无签到记录</div>
+          <button class="btn ghost" id="yktCkCourses">查看我的课程</button>`}`;
 
       p.querySelectorAll('[data-ckidx]').forEach(b => b.onclick = () => openCheckinDetail(list[+b.dataset.ckidx]));
       const more = p.querySelector('#yktCkMore');
       if (more) more.onclick = () => loadPage(checkinState.nextId);
+      const retry = p.querySelector('#yktCkRetry');
+      if (retry) retry.onclick = () => loadPage(checkinState.retryCursor);
+      const courses = p.querySelector('#yktCkCourses');
+      if (courses) courses.onclick = () => switchTab('ykt');
     };
 
     const openCheckinDetail = async item => {
       const lid = String(item.lessonId || item.courseware_id || item.id || '');
-      openSheet(`<div class="sheet-title">${esc(item.courseName || item.title || '课堂详情')}</div><div class="sheet-sub">读取中…</div>`);
+      const pending = openSheet(`<div class="sheet-title">${esc(item.courseName || item.title || '课堂详情')}</div><div class="sheet-sub">读取中…</div>`);
       try {
         const res = await YKT.fetchLessonDetail(lid, { server: sess.server });
+        if (!current() || !pending.isConnected || pending.inert) return;
         const d = (res && res.data) || res || {};
-        checkinState.attendance = YKT.getCachedAttendanceMap();
+        if (d.status) checkinState.attendance[lid] = d;
         draw();
-        const isLive = hubLessons.some(x => String(x.lessonId || x.id) === lid);
+        const liveLesson = hubLessons.find(x => String(x.lessonId || x.id) === lid);
         const statusText = (d.status === 'checked_in' || d.checkedIn) ? '已签到' : (d.status === 'not_checked_in' || d.checkedIn === false) ? '未签到' : '未知';
         const titleTxt = d.title || d.lessonTitle || item.courseName || item.title || '课堂详情';
         const sheet = openSheet(`
@@ -1885,34 +2572,30 @@ window.YktUI = (() => {
             <div class="info-row"><span class="ik">时间</span><span class="iv">${esc(YKT.fmtTime(item.createTime) || '—')}</span></div>
             ${d.checkinTime ? `<div class="info-row"><span class="ik">签到</span><span class="iv">${esc(YKT.fmtTime(d.checkinTime))}</span></div>` : ''}
             ${(d.teacherName || item.teacherName) ? `<div class="info-row"><span class="ik">教师</span><span class="iv">${esc(d.teacherName || item.teacherName)}</span></div>` : ''}
-            <div class="info-row"><span class="ik">课件</span><span class="iv">${(d.presentations || []).length} 份</span></div>
+            ${d.presentations?.length ? `<div class="info-row"><span class="ik">课件</span><span class="iv">${d.presentations.length} 份</span></div>` : ''}
             <div class="info-row"><span class="ik">课堂 ID</span><span class="iv">${esc(lid)}</span></div>
           </div>
-          <button class="btn primary" id="yktCkEnter">${isLive ? '进入直播课堂' : '课件回放'}</button>
+          <button class="btn primary" id="yktCkEnter">${liveLesson ? '进入直播课堂' : '课件回放'}</button>
           <button class="btn ghost" id="yktCkCopy" style="margin-top:10px">复制课堂 ID</button>`);
         sheet.querySelector('#yktCkCopy').onclick = () => copyText && copyText(lid);
         sheet.querySelector('#yktCkEnter').onclick = () => {
           closeSheet();
-          openClassroom({
-            mode: isLive ? 'live' : 'history',
-            lessonId: lid,
-            courseName: titleTxt,
-            server: sess.server,
-            presList: d.presentations || []
-          }, ctx);
-          switchTab('yktclass');
+          if (liveLesson) return enterLiveLesson(liveLesson, ctx);
+          openReplay(ctx, { lessonId: lid, courseName: titleTxt, subject: item.courseName, presList: d.presentations || [] });
         };
       } catch (e) {
-        closeSheet();
-        toast(e.message || '读取失败', false);
+        if (pending.isConnected && !pending.inert) {
+          closeSheet();
+          toast(e.message || '读取失败', false);
+        }
       }
     };
 
     const hydrateAttendance = async items => {
       const targets = (items || []).map(it => String(it.lessonId || it.courseware_id || it.id || ''))
-        .filter(lid => lid && !checkinState.attendance[lid]).slice(0, 6);
+        .filter(lid => lid && !checkinState.attendance[lid]);
       for (let i = 0; i < targets.length; i += 3) {
-        if (!p.isConnected) return;
+        if (!current() || !p.classList.contains('active')) return;
         await Promise.all(targets.slice(i, i + 3).map(async lid => {
           try {
             const r = await YKT.fetchLessonDetail(lid, { server: sess.server });
@@ -1922,16 +2605,18 @@ window.YktUI = (() => {
             }
           } catch {}
         }));
-        if (p.isConnected) draw();
+        if (current()) draw();
       }
     };
 
     const loadPage = async cursor => {
+      checkinState.failed = false;
       checkinState.loading = true;
       draw();
       let added = [];
       try {
         const res = await YKT.fetchActivities({ searchAfter: cursor, server: sess.server });
+        if (res?.code) throw new Error(res.message || '签到记录读取失败');
         const rows = (res && (res.records || res.list)) || [];
         added = rows;
         if (cursor) {
@@ -1942,10 +2627,12 @@ window.YktUI = (() => {
         }
         checkinState.nextId = (res && (res.nextCursor || res.nextId)) || '';
       } catch (e) {
-        if (opts.loud) toast(e.message || '拉取失败', false);
+        checkinState.failed = true;
+        checkinState.retryCursor = cursor;
       } finally {
         checkinState.loading = false;
-        if (p.isConnected) {
+        if (!YKT.getSession() && p.isConnected) return renderCheckin(p, ctx);
+        if (current()) {
           draw();
           if (added.length) hydrateAttendance(added);
         }
@@ -1953,7 +2640,7 @@ window.YktUI = (() => {
     };
 
     draw();
-    if (opts.refresh !== false && !opts.offline) loadPage('');
+    if (opts.refresh !== false && !opts.offline) await loadPage('');
   }
 
   /* =========================================================
@@ -2314,23 +3001,30 @@ window.YktUI = (() => {
   }
 
   async function refreshClassroom() {
-    if (!cls || !cls.lessonId) return;
+    if (!cls || cls.destroyed || !cls.lessonId) return;
     if (cls.mode === 'live') {
+      if (cls.wsState === 'unauthorized') return enterLiveLesson(cls, ctxRef);
+      const room = cls;
+      if (!cls.wsAttempt) {
+        cls.reconnectCount = 0;
+        clsConnectWs();
+      }
+      if (cls.presLoad) return;
       if (cls.presId) {
         delete cls.presMap[cls.presId];
         await clsLoadPres(cls.presId);
       }
-      if (!cls.wsConnected) clsConnectWs();
-      else ctxRef && ctxRef.toast('课堂已刷新');
+      if (room === cls && room.wsState === 'online' && !room.presError) ctxRef.toast('课堂已刷新');
     } else {
-      cls.loading = true;
-      drawClassroom();
-      await clsInitHistory();
+      cls.presMap = Object.create(null);
+      cls.tab = 'ppt';
+      await clsInitHistory(cls.presId, true);
     }
   }
 
   return {
     renderHub,
+    renderCourse,
     enterLiveLesson,
     openAuthSheet,
     openQrCheckinSheet,

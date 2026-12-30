@@ -132,7 +132,7 @@
           e5Cache.table = {};
           e5Cache.generation++;
           for (const key of Object.keys(localStorage)) {
-            if (/^portal\.e5\.(meta$|exams$|table\.|failed\.)/.test(key)) localStorage.removeItem(key);
+            if (/^portal\.e5\.(meta$|exams$|table\.|failed\.|grades\.)/.test(key)) localStorage.removeItem(key);
           }
         }
         Store.updateSettings({ webvpnUser: user, webvpnPwd: pwd });
@@ -323,45 +323,58 @@
     },
 
     /* 成绩：可查学期列表（仅已出分学期） */
-    async gradeSemesters() {
-      let r = await req(E5_BASE + '/for-std/grade/sheet', { maxHops: 10 });
+    async gradeSemesters({quiet=false}={}) {
+      const options = {maxHops:10,quiet};
+      let r = await req(E5_BASE + '/for-std/grade/sheet', options);
       if (looksE5Login(r)) {
-        await req(E5_BASE + '/neusoft-sso/login', { maxHops: 10 });
-        r = await req(E5_BASE + '/for-std/grade/sheet', { maxHops: 10 });
+        await req(E5_BASE + '/neusoft-sso/login', options);
+        r = await req(E5_BASE + '/for-std/grade/sheet', options);
       }
+      if (r.status!==200) throw new Error('成绩学期查询失败');
       const html = r.body || '';
       const semesters = pageJson(html, 'semester');
       if (!Array.isArray(semesters)) throw new Error('成绩学期解析失败');
-      const dataId = (r.url.match(/semester-index\/(\d+)/) || [])[1] || pageVar(html, 'dataId');
+      const dataId = ((r.url||'').match(/semester-index\/(\d+)/) || [])[1] || pageVar(html, 'dataId');
+      if (semesters.length && (!dataId || semesters.some(s=>s?.id==null))) throw new Error('成绩学期信息不完整');
       return { dataId, semesters };
     },
 
+    gradeExclusion(c,metric) {
+      if (c.pending) return '成绩未出';
+      if (!(c.credit>0)) return '无有效学分';
+      if (metric==='credits') return '';
+      if (!c.hasGp) return '不计绩点';
+      if (metric==='avg' && !/^\d+(?:\.\d+)?$/.test(String(c.grade))) return '非数字成绩';
+      return '';
+    },
+
     /* 某学期成绩单（HTML 表格解析） */
-    async gradeSheet(dataId, semesterId) {
-      let r = await req(E5_BASE + '/for-std/grade/sheet/info/' + dataId +
-        '?semester=' + encodeURIComponent(semesterId), { maxHops: 10 });
+    async gradeSheet(dataId, semesterId, {quiet=false}={}) {
+      const url = E5_BASE + '/for-std/grade/sheet/info/' + dataId + '?semester=' + encodeURIComponent(semesterId);
+      const options = {maxHops:10,quiet};
+      let r = await req(url, options);
       if (looksE5Login(r)) {
-        await req(E5_BASE + '/neusoft-sso/login', { maxHops: 10 });
-        const r2 = await req(E5_BASE + '/for-std/grade/sheet/info/' + dataId +
-          '?semester=' + encodeURIComponent(semesterId), { maxHops: 10 });
-        r = r2;
+        await req(E5_BASE + '/neusoft-sso/login', options);
+        r = await req(url, options);
       }
+      if (r.status!==200 || looksE5Login(r)) throw new Error('成绩查询失败，请重新登录或稍后重试');
       const rows = tableRows(dom(r.body || ''), '课程名称');
       const head = rows.shift() || [];
+      if (!head.some(v=>v.includes('课程名称'))) throw new Error('未能读取成绩单，请稍后重试');
       const list = rows.filter(r2 => r2.length >= 6).map(r2 => ({
         name: r2[0], code: r2[1], clazz: r2[2],
         credit: parseFloat(r2[3]) || 0, gp: parseFloat(r2[4]) || 0,
-        grade: r2[5] === '--' ? null : r2[5],
+        grade: !r2[5] || r2[5] === '--' ? null : r2[5],
         detail: r2[6] && r2[6] !== '--' ? r2[6] : '',
-        pending: r2[5] === '--',
+        pending: !r2[5] || r2[5] === '--',
         /* 绩点列为 '--'/空 = 该课不计绩点（不参与均分/绩点统计）；数字 0（挂科）仍有效 */
         hasGp: r2[4] != null && r2[4] !== '--' && !isNaN(parseFloat(r2[4]))
       }));
       /* 加权均分只算数字成绩且有绩点的课；平均绩点只算有绩点的课；
        * 总学分 = 全部已出分课程学分（含不计绩点课） */
-      const graded = list.filter(x => !x.pending && x.credit > 0);
-      const gped = graded.filter(x => x.hasGp);
-      const scored = gped.filter(x => /^[0-9.]+$/.test(String(x.grade)));
+      const graded = list.filter(x => !E5.gradeExclusion(x,'credits'));
+      const gped = graded.filter(x => !E5.gradeExclusion(x,'gpa'));
+      const scored = gped.filter(x => !E5.gradeExclusion(x,'avg'));
       const gw = gped.reduce((a, x) => a + x.credit, 0);
       const sw = scored.reduce((a, x) => a + x.credit, 0);
       const stat = {

@@ -44,21 +44,70 @@
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 
-.ykt-quick-bar {
-  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;
-  margin-bottom: 14px;
+/* 我的课程和学习日志 */
+.ykt-hub-grid, .ykt-log-tools {
+  display: grid; grid-template-columns: minmax(0, 1fr);
 }
-.ykt-qcell {
-  background: var(--ios-card); border: 1px solid var(--card-border, transparent);
-  border-radius: var(--radius); padding: 12px 14px; box-shadow: var(--shadow);
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  min-width: 0;
+.ykt-account, .ykt-courses-head, .ykt-retry {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
 }
-.ykt-qcell-txt { min-width: 0; }
-.ykt-qcell-txt small { display: block; font-size: 0.75rem; color: var(--ios-label3); }
-.ykt-qcell-txt b {
-  display: block; font-size: 1.125rem; font-weight: 750; margin-top: 2px;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+.ykt-account { gap: 0; }
+.ykt-account .ykt-acc-btn { min-width: 0; flex: 1; }
+.ykt-account .ykt-acc-sub { display: flex; flex-wrap: wrap; gap: 1px 8px; white-space: normal; }
+.ykt-acc-sub span { overflow-wrap: anywhere; }
+.ykt-lesson-title, .ykt-lesson-sub { display: block; }
+.ykt-auto {
+  display: grid; justify-items: center; gap: 4px; flex: none; padding: 0 14px;
+  border-inline-start: 1px solid var(--ios-sep); color: var(--ios-label3); font-size: .75rem;
+}
+.ykt-shortcuts { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); }
+.ykt-shortcuts button {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  padding: 14px 1px; gap: 7px; font-size: .8125rem; font-weight: 550;
+}
+.ykt-shortcuts svg { width: 22px; height: 22px; color: var(--ios-blue); }
+.ykt-courses-head { margin: 4px 0 12px; flex-wrap: wrap; }
+.ykt-courses-head h2, .ykt-course-heading h2 {
+  font-size: 1.1875rem; font-weight: 700; margin: 0; color: var(--ios-label); overflow-wrap: anywhere;
+}
+.ykt-courses-head .seg { width: 9.5rem; max-width: 100%; margin: 0; }
+.ykt-courses-head .seg-item { padding-inline: 2px; }
+.ykt-course-heading { font-size: .875rem; line-height: 1.6; margin: 0 2px 16px; color: var(--ios-label3); overflow-wrap: anywhere; }
+.ykt-log-tools { gap: 10px; margin-bottom: 14px; }
+.ykt-log-tools > * { margin: 0; min-width: 0; }
+.ykt-course-row { width: 100%; text-align: start; }
+.ykt-course-row .row-title, .ykt-course-row .row-sub {
+  white-space: normal; overflow-wrap: anywhere; line-height: 1.45;
+}
+.ykt-course-row .row-title { font-weight: 650; }
+.ykt-course-row .row-sub { margin-top: 4px; font-variant-numeric: tabular-nums; text-wrap: pretty; }
+.ykt-course-row .row-sub:empty { display: none; }
+.ykt-course-row .chev { margin-inline-end: 3px; }
+.ykt-retry { min-height: 52px; color: var(--ios-label3); font-size: .875rem; }
+.ykt-open, .ykt-resume > span:last-child { color: var(--ios-blue); font-size: .875rem; font-weight: 600; flex: none; }
+.ykt-resume .ykt-lesson-ico { background: var(--solid); color: white; border-radius: 50%; }
+.ykt-resume .ykt-lesson-sub { overflow-wrap: anywhere; white-space: normal; }
+.ykt-sub-chips [data-pres] { max-width: 100%; white-space: normal; overflow-wrap: anywhere; height: auto; min-height: 36px; }
+@media (hover: hover) {
+  .ykt-shortcuts button:hover, .ykt-course-row:hover, .ykt-lesson-card:hover { background: var(--soft); }
+}
+@media (min-width: 680px) {
+  .ykt-log-tools { grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); align-items: center; }
+}
+@media (min-width: 920px) {
+  .ykt-hub-grid:has(#yktCourses) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 24px; align-items: start;
+  }
+  .ykt-hub-grid:has(#yktCourses) .ykt-hub-side { position: sticky; top: 8px; }
+  .ykt-hub-grid:has(#yktCourses) .ykt-shortcuts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ykt-hub-grid:has(#yktCourses) .ykt-shortcuts button { flex-direction: row; padding: 16px 0; }
+}
+@media (max-width: 360px) {
+  .ykt-course-row .ykt-lesson-ico { display: none; }
+  .ykt-auto { padding: 0 10px; }
+  .ykt-shortcuts button { font-size: min(.8125rem, 3.9vw); }
+  .ykt-courses-head { gap: 6px; }
+  .ykt-courses-head .seg { width: 53%; }
 }
 
 .ykt-lesson-card {
@@ -119,6 +168,16 @@
 .ykt-icon-btn svg { width: 18px; height: 18px; }
 
 /* ---------- 课堂页（直播 + 回放） ---------- */
+.ykt-recording summary { padding: 13px 16px; font-weight: 600; cursor: pointer; }
+.ykt-recording video { display: block; width: 100%; max-height: 48dvh; background: #000; }
+.ykt-recording .ykt-sub-chips { padding: 0 14px 12px; }
+.ykt-media-retry { padding: 12px; color: var(--ios-blue); font-size: .875rem; }
+.ykt-history [hidden], .ykt-media-retry[hidden] { display: none; }
+.ykt-history .ykt-mark-row { flex-wrap: wrap; justify-content: flex-end; flex: 1; }
+.ykt-history .ykt-stage-title { white-space: normal; overflow-wrap: anywhere; }
+.ykt-history .ykt-stage-box:has(.ykt-stage-empty, #yktRetryPres) { aspect-ratio: auto; min-height: 96px; }
+.ykt-history .ykt-stage-box .chip-btn { white-space: normal; height: auto; min-height: 44px; }
+.ykt-history .ykt-slide-tile[aria-current="page"] { outline: 2px solid var(--ios-blue); }
 .ykt-cls-grid {
   display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px;
   min-width: 0; max-width: 100%;
@@ -199,6 +258,51 @@
 .ykt-thumb span {
   position: absolute; right: 3px; bottom: 2px; font-size: 0.625rem; font-weight: 700;
   background: rgba(16, 22, 36, 0.72); color: #fff; padding: 1px 4px; border-radius: 4px;
+}
+
+/* 课堂实时弹幕 */
+.ykt-danmu-card { padding: 12px; margin-bottom: 12px; min-width: 0; max-width: 100%; overflow: hidden; }
+.ykt-danmu-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  margin-bottom: 9px; min-width: 0;
+}
+.ykt-danmu-label {
+  display: inline-flex; align-items: center; gap: 6px; font-size: 0.875rem; font-weight: 650;
+  min-width: 0; flex: 1 1 auto; overflow: hidden;
+}
+.ykt-danmu-label > span:first-of-type { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ykt-danmu-label svg { width: 16px; height: 16px; flex: none; color: var(--ios-blue); }
+.ykt-danmu-cnt {
+  font-size: 0.75rem; color: var(--ios-label3); font-variant-numeric: tabular-nums;
+  flex: none; white-space: nowrap;
+}
+.ykt-danmu-cnt.warn { color: var(--danger); font-weight: 650; }
+.ykt-danmu-feed {
+  display: flex; flex-direction: column; gap: 6px; max-height: 120px; overflow-y: auto;
+  margin-bottom: 9px; padding: 8px 10px; border-radius: 11px; background: var(--ios-fill);
+  overscroll-behavior: contain;
+}
+.ykt-danmu-item {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+  font-size: 0.8125rem; line-height: 1.4; min-width: 0;
+}
+.ykt-danmu-txt { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; color: var(--ios-label); }
+.ykt-danmu-me, .ykt-danmu-sys {
+  display: inline-block; margin-right: 5px; padding: 0 5px; border-radius: 4px;
+  font-size: 0.6875rem; font-weight: 700; vertical-align: 1px;
+}
+.ykt-danmu-me { background: var(--soft); color: var(--ios-blue); }
+.ykt-danmu-sys { background: color-mix(in srgb, var(--ac-deep) 16%, var(--ios-card)); color: var(--ac-deep); }
+.ykt-danmu-time {
+  font-size: 0.6875rem; color: var(--ios-label3); flex: none; white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.ykt-danmu-form { display: flex; align-items: stretch; gap: 8px; min-width: 0; }
+.ykt-danmu-input { flex: 1 1 auto; min-width: 0; height: 40px; padding: 0 12px; font-size: 0.90625rem; }
+.ykt-danmu-input:disabled { opacity: 0.6; cursor: not-allowed; }
+.ykt-danmu-send {
+  width: auto; height: 40px; min-height: 40px; flex: none; padding: 0 14px;
+  font-size: 0.875rem; border-radius: 11px; white-space: nowrap;
 }
 
 /* 时间线与习题列表 */
@@ -410,17 +514,19 @@ html[data-density=compact] .ykt-hm-row { padding: 7px 0; }
 }
 
 @media (max-width: 360px) {
-  .ykt-qcell { padding: 10px 11px; }
   .ykt-acc-btn { padding: 13px; gap: 10px; }
+  .ykt-acc-btn .ykt-acc-avatar { width: 38px; height: 38px; border-radius: 12px; }
   .ykt-lesson-card { padding: 12px; gap: 9px; }
   .ykt-tl-thumb { width: 70px; height: 40px; }
 }
 
 html[data-density=compact] .ykt-stage-card { padding: 10px; margin-bottom: 10px; }
+html[data-density=compact] .ykt-danmu-card { padding: 10px; margin-bottom: 10px; }
+html[data-density=compact] .ykt-danmu-input,
+html[data-density=compact] .ykt-danmu-send { height: 36px; min-height: 36px; }
 html[data-density=compact] .ykt-tl-card { padding: 10px 12px; margin-bottom: 8px; }
 html[data-density=compact] .ykt-acc-btn { padding: 12px 14px; }
-html[data-density=compact] .ykt-qcell { padding: 9px 12px; }
 html[data-motion=reduce] .ykt-shimmer { animation: none !important; }
-#navYktRefresh:disabled svg, #navYktClsRefresh:disabled svg, #navYktCkRefresh:disabled svg, #navYktStRefresh:disabled svg { animation: rot .9s linear infinite; }
+#navYktRefresh:disabled svg, #navYktCourseRefresh:disabled svg, #navYktClsRefresh:disabled svg, #navYktCkRefresh:disabled svg, #navYktStRefresh:disabled svg { animation: rot .9s linear infinite; }
 #page-yktclass .seg-item, #yktAuthSeg .seg-item { overflow: hidden; text-overflow: ellipsis; }
 

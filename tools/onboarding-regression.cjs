@@ -50,6 +50,10 @@ const errors = [];
         if (pwd !== 'hxpass') throw new Error('密码错误');
         return 'tok-hx';
       };
+      HuiXin.hefeiOptions = async (_, building) => building ?
+        ['1001', '201', '101'].map((n, i) => ({ name: n + (building.startsWith('ac') ? '空调' : '照明'), value: building + i })) :
+        ['翡翠湖11号北楼', '翡翠湖2号北楼', '翡翠湖1号北楼', '翡翠湖10号北楼']
+          .flatMap((n, i) => [{ name: n + '空调', value: 'ac' + i }, { name: n + '照明', value: 'light' + i }]);
       HuiXin.queryXuancheng = async (a, b, r, m) => ({ ok: true, yuan: m === 'ac' ? 32.5 : 48.0, payload: { m } });
       HuiXin.cardInfo = async () => ({ data: { card: [{ db_balance: 12345 }] } });
     });
@@ -59,6 +63,21 @@ const errors = [];
     await p.click('#obHxSubmit');
     await p.waitForFunction(() => document.querySelector('#obHxMsg')?.textContent.includes('密码错误'));
     await p.fill('#obHxPwd', 'hxpass');
+    await p.click('#obHxCampusSeg [data-value="hf"]');
+    await p.click('#obHxBld');
+    await p.waitForSelector('#obPickBox .pick-item');
+    assert.deepEqual(
+      await p.locator('#obPickBox .pick-item .row-main').allInnerTexts(),
+      ['翡翠湖1号北楼', '翡翠湖2号北楼', '翡翠湖10号北楼', '翡翠湖11号北楼']
+    );
+    await p.locator('#obPickBox .pick-item').first().click();
+    await p.waitForSelector('#obPickBox .pick-item >> text=1001');
+    assert.deepEqual(
+      await p.locator('#obPickBox .pick-item .row-main').allInnerTexts(),
+      ['101', '201', '1001']
+    );
+    await p.click('#obPickBox .pick-back');
+    await p.click('#obHxCampusSeg [data-value="xc"]');
     await p.click('#obHxSubmit');
     await p.waitForSelector('#obHxNext');
     assert.match(await p.innerText('#page-obhuixin .ob-bound-card'), /20261234/);

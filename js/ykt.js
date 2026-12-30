@@ -2,7 +2,7 @@
  * 雨课堂协议与数据层（参考迁移自 工小湖 StalinDev54/gongxiaohu）
  *  - 官方直连：多节点、扫码/短信/密码登录、免扫码与动态码签到、
  *    WebSocket 实时课堂、全题型提交与超时补交、七牛配图直传、
- *    签到记录与历史回放、纯前端 PDF 合成导出、本地草稿与参考题库
+ *    学生课程、课堂回放与签到记录、纯前端 PDF 合成导出、本地草稿与参考题库
  * ========================================================= */
 window.YKT = (() => {
   'use strict';
@@ -25,6 +25,7 @@ window.YKT = (() => {
     drafts: 'ykt.drafts.v1',
     refs: 'ykt.refs.v1',
     activities: 'ykt.activities.v1',
+    reading: 'ykt.reading.v1',
     attendance: 'ykt.attendance.v1',
     marks: 'ykt.marks.v1',
     deviceId: 'ykt.device.v1',
@@ -230,6 +231,15 @@ window.YKT = (() => {
   }
   function removeAccount(uid) {
     const id = String(uid);
+    const reading = readJson(KEYS.reading, {});
+    const marks = readJson(KEYS.marks, {});
+    SERVERS.forEach(s => {
+      const owner = `${id}_${s.id}`;
+      delete reading[owner];
+      for (const k of Object.keys(marks)) if (k.startsWith(owner + ':')) delete marks[k];
+    });
+    writeJson(KEYS.reading, reading);
+    writeJson(KEYS.marks, marks);
     const cur = getSession();
     const next = getAccounts().filter(a => String(a.user_id) !== id);
     writeJson(KEYS.accounts, next);
@@ -281,6 +291,13 @@ window.YKT = (() => {
     const sess = getSession();
     if (sess && rec.userId && String(rec.userId) !== String(sess.user_id)) return null;
     return rec;
+  }
+  function forgetLessonToken(lessonId, token) {
+    const map = readJson(KEYS.tokens, {});
+    const rec = map[String(lessonId)];
+    if (!rec || rec.lesson_token !== token) return;
+    delete map[String(lessonId)];
+    writeJson(KEYS.tokens, map);
   }
   function isLessonCheckedIn(lessonOrId) {
     if (!lessonOrId) return false;
@@ -678,6 +695,7 @@ window.YKT = (() => {
       headers: { Cookie: sess.cookie, Accept: 'application/json', Referer: base + '/lesson/fullscreen/v3/' },
       timeout: 9000
     });
+    if (!sameSession(sess)) throw new Error('雨课堂账号已切换');
     const d = safeJson(r.body);
     if (isExpiredError(d, r.status)) {
       markSessionExpired('雨课堂登录已过期');
@@ -744,15 +762,19 @@ window.YKT = (() => {
       body: { source: 91, lessonId: String(lessonId), joinIfNotIn: true },
       timeout: 10000
     });
+    if (!sameSession(sess)) return { code: -1, message: '雨课堂账号已切换' };
     const d = safeJson(r.body);
     const code = d.code !== undefined && d.code !== null ? Number(d.code) : -1;
     if (r.status === 200 && code === 0) {
       const bearer = (r.headers && r.headers['set-auth']) || '';
       const lessonToken = (d.data && d.data.lessonToken) || '';
+      const identityId = String((d.data && d.data.identityId) || '');
       const { activePresId, presList } = await getLessonInfo(lessonId, srv);
+      if (!sameSession(sess)) return { code: -1, message: '雨课堂账号已切换' };
       const info = {
         bearer_token: bearer,
         lesson_token: lessonToken,
+        identity_id: identityId,
         lesson_id: String(lessonId),
         active_presentation_id: activePresId,
         presentation_list: presList,
@@ -835,10 +857,12 @@ window.YKT = (() => {
     }
     const bearer = (cr.headers && cr.headers['set-auth']) || '';
     const lessonToken = String((cd.data && cd.data.lessonToken) || '');
+    const identityId = String((cd.data && cd.data.identityId) || '');
     const { activePresId, presList } = await getLessonInfo(lessonId, srv);
     const info = {
       bearer_token: bearer,
       lesson_token: lessonToken,
+      identity_id: identityId,
       lesson_id: lessonId,
       server: srv,
       active_presentation_id: activePresId,
@@ -855,6 +879,7 @@ window.YKT = (() => {
     const sess = getSession();
     if (!sess || !Array.isArray(lessons) || !lessons.length) return lessons;
     for (const item of lessons) {
+      if (!sameSession(sess)) break;
       const lid = String(item.lessonId || item.id || '');
       if (!lid || isLessonCheckedIn(item)) { item.isCheckedIn = true; continue; }
       try {
@@ -877,13 +902,13 @@ window.YKT = (() => {
 
   function normalizeSlides(list) {
     return (Array.isArray(list) ? list : []).map((sl, idx) => {
-      const c1 = normalizeSlideUrl(sl.cover || sl.Cover);
-      const c2 = normalizeSlideUrl(sl.coverAlt || sl.CoverAlt || sl.cover_alt || sl.thumbnail);
+      const cover = sl.cover || sl.Cover || sl.cover_url;
+      const alt = sl.coverAlt || sl.CoverAlt || sl.cover_alt;
+      const direct = [cover, alt].find(url => /^(?:https?:)?\/\//i.test(String(url || '').trim()));
       return {
         ...sl,
         id: String(sl.id || sl.slide_id || idx),
-        index: sl.index != null ? Number(sl.index) : idx,
-        cover_url: c1 || c2 || ''
+        cover_url: normalizeSlideUrl(direct || cover || alt || sl.thumbnail)
       };
     });
   }
@@ -998,6 +1023,131 @@ window.YKT = (() => {
     return out;
   }
 
+  /* ---------- 5b. 课堂实时弹幕发送 ---------- */
+  const DANMU_MAX_LEN = 50;
+  const DANMU_ERROR_MAP = {
+    50000: '课堂凭证已失效，请重新进班',
+    50002: '当前课堂不存在或无权发送弹幕',
+    50003: '当前课堂不存在或无权发送弹幕',
+    50004: '已经下课了',
+    50024: '当前暂不支持发送弹幕',
+    50025: '发送过于频繁，请稍后再试',
+    50027: '未加入该班级',
+    50029: '发送过于频繁，请稍后再试',
+    50094: '弹幕内容含有不合规用语，请调整文字再次发送',
+    60000: '服务异常，请稍后再试',
+    60001: '服务异常，请稍后再试',
+    60100: '服务异常，请稍后再试',
+    60101: '服务异常，请稍后再试'
+  };
+
+  function normalizeDanmuText(text) {
+    return String(text == null ? '' : text)
+      .replace(/(\r\n|\n|\r)/gm, ' ')
+      .trim();
+  }
+
+  async function sendDanmu({
+    lessonId,
+    message,
+    server,
+    bearerToken,
+    identityId = '',
+    target = '',
+    userName = '',
+    extra = '',
+    fromStart = '50'
+  } = {}) {
+    const sess = getSession();
+    if (!sess) return { ok: false, code: 401, unauthorized: true, message: '请先登录雨课堂' };
+    const lid = String(lessonId || '').trim();
+    if (!lid) return { ok: false, code: -1, message: '缺少课堂信息' };
+    const cleanMsg = normalizeDanmuText(message);
+    if (!cleanMsg) return { ok: false, code: -1, message: '请输入弹幕内容' };
+    if (cleanMsg.length > DANMU_MAX_LEN) {
+      return { ok: false, code: -1, message: `弹幕最多 ${DANMU_MAX_LEN} 字` };
+    }
+    const tok = getLessonToken(lid);
+    const bearer = bearerToken || (tok && tok.bearer_token) || '';
+    if (!bearer) {
+      return { ok: false, code: 50000, unauthorized: true, message: '缺少课堂会话凭证，请重新进班' };
+    }
+    const srv = serverOf(server || (tok && tok.server) || sess.server).id;
+    const base = baseUrl(srv);
+    const ck = parseCookies(sess.cookie);
+    const uid = String(identityId || (tok && tok.identity_id) || sess.user_id || '');
+    const headers = {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      Authorization: 'Bearer ' + bearer,
+      Cookie: sess.cookie,
+      xtbz: 'ykt',
+      'X-Client': 'h5',
+      Referer: `${base}/lesson/fullscreen/v3/${encodeURIComponent(lid)}`
+    };
+    if (uid) headers['X-UID'] = uid;
+    if (ck.csrftoken) headers['x-csrftoken'] = ck.csrftoken;
+
+    let r;
+    try {
+      r = await rawRequest({
+        url: base + '/api/v3/lesson/danmu/send',
+        method: 'POST',
+        headers,
+        body: {
+          lessonId: lid,
+          target: String(target || ''),
+          userName: String(userName || ''),
+          message: cleanMsg,
+          extra: String(extra || ''),
+          requiredCensor: false,
+          wordCloud: true,
+          showStatus: true,
+          fromStart: String(fromStart || '50')
+        },
+        timeout: 10000
+      });
+    } catch (err) {
+      return { ok: false, code: 0, message: (err && err.message) || '发送失败，请稍后重试' };
+    }
+
+    const nextBearer = (r.headers && r.headers['set-auth']) || '';
+    if (nextBearer && tok) {
+      saveLessonToken(lid, { ...tok, bearer_token: nextBearer });
+    }
+    if (!r || r.status === 0) {
+      return { ok: false, code: 0, message: (r && r.error) || '网络连接失败，请稍后重试' };
+    }
+    const d = safeJson(r.body);
+    const code = d.code !== undefined && d.code !== null ? Number(d.code) : -1;
+    if (r.status === 200 && code === 0) {
+      return {
+        ok: true,
+        code: 0,
+        message: '弹幕已发送',
+        text: cleanMsg,
+        bearerToken: nextBearer || bearer,
+        data: d.data !== undefined ? d.data : d
+      };
+    }
+    const rawMsg = String(d.msg || d.message || '').trim();
+    if (r.status === 401 || code === 50000) {
+      return { ok: false, code: code === 50000 ? 50000 : 401, unauthorized: true, message: DANMU_ERROR_MAP[50000], data: d };
+    }
+    if (code === 50004) {
+      return { ok: false, code, lessonEnded: true, message: DANMU_ERROR_MAP[50004], data: d };
+    }
+    const mapped = DANMU_ERROR_MAP[code] || rawMsg || (r.status >= 500 ? '发送失败，老师可能未开启弹幕' : `发送失败 (${r.status})`);
+    return {
+      ok: false,
+      code,
+      rateLimited: code === 50025 || code === 50029,
+      censored: code === 50094,
+      message: mapped,
+      data: d
+    };
+  }
+
   /* ---------- 6. 主观题配图直传七牛云 ---------- */
   async function compressImageToBase64(file) {
     const bmp = await createImageBitmap(file);
@@ -1095,16 +1245,14 @@ window.YKT = (() => {
     else if (type === 'close') { delete wsHandlers[id]; h.onClose && h.onClose(); }
   };
 
-  async function openLessonSocket(server, { onOpen, onMessage, onError, onClose }) {
+  async function openLessonSocket(server, { onOpen, onMessage, onError, onClose, signal }) {
     const sess = getSession();
     const srv = serverOf(server || (sess && sess.server)).id;
     const cookie = (sess && sess.cookie) || '';
 
     if (window.HXNative && HXNative.yktWsOpen) {
       const id = 'ws' + (++wsSeq);
-      wsHandlers[id] = { onOpen, onMessage, onError, onClose };
-      HXNative.yktWsOpen(id, srv, cookie);
-      return {
+      const socket = {
         send(obj) {
           try { HXNative.yktWsSend(id, typeof obj === 'string' ? obj : JSON.stringify(obj)); } catch {}
         },
@@ -1113,31 +1261,32 @@ window.YKT = (() => {
           try { HXNative.yktWsClose(id); } catch {}
         }
       };
+      wsHandlers[id] = { onOpen: () => onOpen?.(socket), onMessage, onError, onClose };
+      try { HXNative.yktWsOpen(id, srv, cookie); }
+      catch (err) { delete wsHandlers[id]; throw err; }
+      return socket;
     }
 
-    let wsUrl = `wss://${serverOf(srv).domain}/wsapp/`;
+    let ticket;
     try {
       const tkRes = await fetch('/ykt_ws_ticket', {
         method: 'POST',
+        signal,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ server: srv, cookie })
       });
-      if (tkRes.ok) {
-        const j = await tkRes.json();
-        if (j && j.ticket) {
-          const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-          const host = window.HXDesktop ? `ws://127.0.0.1:${HXDesktop.port}` : `${proto}//${location.host}`;
-          wsUrl = `${host}/ykt_ws?ticket=${encodeURIComponent(j.ticket)}`;
-        }
-      }
-    } catch {}
+      if (tkRes.ok) ticket = (await tkRes.json()).ticket;
+    } catch (err) {
+      if (signal?.aborted || window.HXDesktop) throw err;
+    }
+    if (signal?.aborted) throw new Error('已取消连接');
+    if (!ticket && window.HXDesktop) throw new Error('课堂连接票据获取失败');
 
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const host = window.HXDesktop ? `ws://127.0.0.1:${HXDesktop.port}` : `${proto}//${location.host}`;
+    const wsUrl = ticket ? `${host}/ykt_ws?ticket=${encodeURIComponent(ticket)}` : `wss://${serverOf(srv).domain}/wsapp/`;
     const ws = new WebSocket(wsUrl);
-    ws.onopen = () => onOpen && onOpen();
-    ws.onmessage = e => onMessage && onMessage(e.data);
-    ws.onerror = e => onError && onError(e);
-    ws.onclose = () => onClose && onClose();
-    return {
+    const socket = {
       send(obj) {
         if (ws.readyState === 1) {
           ws.send(typeof obj === 'string' ? obj : JSON.stringify(obj));
@@ -1148,9 +1297,14 @@ window.YKT = (() => {
         try { ws.close(1000, 'normal'); } catch {}
       }
     };
+    ws.onopen = () => onOpen?.(socket);
+    ws.onmessage = e => onMessage?.(e.data);
+    ws.onerror = e => onError?.(e);
+    ws.onclose = () => onClose?.();
+    return socket;
   }
 
-  /* ---------- 8. 签到记录与历史课堂回放 ---------- */
+  /* ---------- 8. 我的课程、签到记录与课堂回放 ---------- */
   function toMs(v) {
     if (!v) return 0;
     const n = Number(v);
@@ -1179,6 +1333,170 @@ window.YKT = (() => {
     return h;
   }
 
+  function sameSession(sess) {
+    const current = getSession();
+    return !!current && current.user_id === sess.user_id && current.server === sess.server && current.cookie === sess.cookie;
+  }
+
+  // 学生端课程、日志和单发课件走 Web v2，课堂报告走 v3。两者返回的错误码不同。
+  async function studentGet(path, classroomId = '') {
+    const sess = getSession();
+    if (!sess || sess.isExpired) throw new Error('请重新登录雨课堂');
+    const base = baseUrl(sess.server);
+    const headers = path.startsWith('/v2/') ? {
+      Cookie: sess.cookie, Accept: 'application/json', xtbz: 'ykt', 'x-client': 'web',
+      Referer: base + '/v2/web/' + (classroomId ? 'studentLog/' + encodeURIComponent(classroomId) : 'index')
+    } : activityHeaders(sess, base, false);
+    if (classroomId) headers['classroom-id'] = String(classroomId);
+    const r = await rawRequest({ url: base + path, headers, timeout: 12000 });
+    if (!sameSession(sess)) throw new Error('雨课堂账号已切换');
+    const d = safeJson(r.body);
+    const code = Number(d.errcode ?? d.code ?? 0);
+    const message = String(d.errmsg || d.msg || d.message || '');
+    if (isExpiredError({ code, message }, r.status)) {
+      markSessionExpired('雨课堂登录已过期');
+      throw new Error('请重新登录雨课堂');
+    }
+    if (r.status !== 200 || code !== 0 || d.success === false || !d.data) {
+      throw new Error(message || '雨课堂暂时无法读取');
+    }
+    return d.data;
+  }
+
+  async function fetchCourses(archived = false) {
+    const path = archived ? '/v2/api/web/classroom_archive?user_id=' + encodeURIComponent(getSession()?.user_id || '')
+      : '/v2/api/web/courses/list?identity=2';
+    const data = await studentGet(path);
+    // 归档中的 courses 是授课班级，学生班级在 classrooms，且用 id 代替 classroom_id。
+    const rows = archived ? data.classrooms : data.list;
+    if (!Array.isArray(rows)) throw new Error('课程列表格式异常');
+    const courses = new Map();
+    for (const row of rows) {
+      const id = String(row?.classroom_id || row?.classroomId || row?.id || '').trim();
+      if (!id || courses.has(id)) continue;
+      const name = String(row.course?.name || row.course_name || row.courseName || row.name || '未命名课程').trim();
+      const classroom = String(row.name || row.classroom_name || row.classroomName || '').trim();
+      courses.set(id, {
+        id, name, classroom: classroom !== name ? classroom : '',
+        teacher: String(row.teacher?.name || row.teacher_name || row.teacherName ||
+          (typeof row.teacher === 'string' ? row.teacher : '')).trim()
+      });
+    }
+    if (rows.length && !courses.size) throw new Error('未能识别课程');
+    return [...courses.values()];
+  }
+
+  async function fetchCourseLog(classroomId, page = 0) {
+    const size = 50;
+    const data = await studentGet(`/v2/api/web/logs/learn/${encodeURIComponent(classroomId)}?actype=-1&page=${page}&offset=${size}&sort=-1`, classroomId);
+    const rows = data.activities;
+    if (!Array.isArray(rows)) throw new Error('课程记录格式异常');
+    const items = [];
+    for (const row of rows) {
+      const type = Number(row?.type);
+      if (![14, 3, 2].includes(type)) continue;
+      const live = [false, 0, '0'].includes(row.is_finished);
+      if (type === 3 && live) continue;
+      // id 是日志 ID，不能拿它请求课堂报告。两类资源的 courseware_id 也可能重号。
+      const id = String(row.courseware_id || row.coursewareId || row.lesson_id || row.lessonId || '').trim();
+      if (!id) continue;
+      items.push({
+        id, type, title: String(row.title || row.courseware_title || '').trim() || (type === 2 ? '课程课件' : '课堂回放'),
+        time: toMs(row.create_time || row.createTime || row.start_time),
+        live: type === 14 && live
+      });
+    }
+    const more = data.has_more ?? data.hasMore;
+    return { items, hasMore: rows.length > 0 && (more == null ? rows.length >= size : more === true || Number(more) === 1),
+      pageKey: rows.map(x => x?.id || x?.courseware_id).join(',') };
+  }
+
+  async function fetchCourseware(classroomId, id) {
+    const data = await studentGet(`/v2/api/web/cards/detlist/${encodeURIComponent(id)}?classroom_id=${encodeURIComponent(classroomId)}`, classroomId);
+    if (!Array.isArray(data.Slides)) throw new Error('课件格式异常');
+    return { title: data.Title, slides: normalizeSlides(data.Slides.filter(visibleSlide)), allowCopy: Number(data.allow_copy) !== 0 };
+  }
+
+  function visibleSlide(slide) {
+    return slide && ![false, 0, '0', 'false'].includes(slide.visible ?? slide.Visible)
+      && ![true, 1, '1', 'true'].includes(slide.hidden) && ![true, 1, '1', 'true'].includes(slide.hiddenStatus);
+  }
+
+  // 老版课堂（日志 type=3）在课件目录上标注整份和逐页的可见性。
+  async function fetchLegacyPpt(classroomId, pres) {
+    const data = await studentGet(`/v2/api/web/lessonafter/presentation/${encodeURIComponent(pres.id)}?classroom_id=${encodeURIComponent(classroomId)}`, classroomId);
+    if (!Array.isArray(data.slides)) throw new Error('课件格式异常');
+    const hidden = new Set(pres.hidden);
+    const slides = data.slides.filter(sl => visibleSlide(sl) && sl.Cover && !hidden.has(String(sl.lessonSlideID)));
+    return { title: data.title, slides: normalizeSlides(slides), allowCopy: Number(data.allow_copy) !== 0 };
+  }
+
+  function presentationsOf(data) {
+    const list = new Map();
+    for (const rows of [data.presentation, data.presentationIds, data.presentationList]) {
+      if (!Array.isArray(rows)) continue;
+      for (const row of rows) {
+        if (!row) continue;
+        const id = String(typeof row === 'object' ? row.presentationId || row.presentation_id || row.id || '' : row).trim();
+        if (!id || list.has(id)) continue;
+        list.set(id, { id, title: String(row.title || `课件 ${list.size + 1}`).trim(),
+          slideCount: Number(row.totalCount || row.slide_count || 0), problemCount: Number(row.problemCount || 0) });
+      }
+    }
+    return [...list.values()];
+  }
+
+  // 未签到也能读取学生可见的课堂信息。仅在节点不提供该接口时兼容旧的个人报告。
+  async function fetchReplayInfo(lessonId, legacyClassroomId) {
+    if (legacyClassroomId) {
+      const rows = await studentGet(`/v2/api/web/lessonafter/${encodeURIComponent(lessonId)}/presentation?classroom_id=${encodeURIComponent(legacyClassroomId)}`, legacyClassroomId);
+      if (!Array.isArray(rows)) throw new Error('课件目录格式异常');
+      return { presentations: rows.filter(pr => pr?.id && pr.show_presentation !== 'all_not' &&
+          (pr.show_presentation !== 'part' || Array.isArray(pr.hide_slides)))
+        .map((pr, i) => ({ id: String(pr.id), title: pr.title || `课件 ${i + 1}`,
+          hidden: Array.isArray(pr.hide_slides) ? pr.hide_slides.map(String) : [] })) };
+    }
+    const sess = getSession();
+    const query = `?lesson_id=${encodeURIComponent(lessonId)}&front_time=${Date.now()}`;
+    let data;
+    try {
+      data = await studentGet('/api/v3/classroom-report/student/lesson-info' + query);
+      if (![data.presentationIds, data.presentation, data.presentationList].some(Array.isArray)) {
+        throw new Error('缺少课件目录');
+      }
+    } catch (e) {
+      if (!sess || !sameSession(sess)) throw e;
+      data = await studentGet('/api/v3/classroom-report/student/detail' + query);
+    }
+    return { title: data.lessonName || data.title, presentations: presentationsOf(data) };
+  }
+
+  async function fetchRecordings(lessonId) {
+    const data = await studentGet(`/api/v3/classroom-report/replay?lesson_id=${encodeURIComponent(lessonId)}&canFakeLive=1`);
+    const live = Array.isArray(data.live) ? data.live : [];
+    const record = data.record?.length === 1 && data.record[0]?.mp4;
+    return live.map((part, i) => {
+      if (!visibleSlide(part)) return '';
+      const url = String((i === 0 && record) || part.url || '').trim();
+      return /^(https:)?\/\//i.test(url) ? normalizeSlideUrl(url) : '';
+    }).filter(Boolean);
+  }
+
+  // 只保存进度和重新打开所需的标识，不保存带签名的资源地址。
+  function getReading() {
+    const sess = getSession();
+    if (!sess) return [];
+    const list = readJson(KEYS.reading, {})[`${sess.user_id}_${sess.server}`];
+    return Array.isArray(list) ? list : [];
+  }
+  function saveReading(entry) {
+    const sess = getSession();
+    if (!sess) return;
+    const data = readJson(KEYS.reading, {});
+    data[`${sess.user_id}_${sess.server}`] = [entry, ...getReading().filter(x => x.lessonId !== entry.lessonId)].slice(0, 30);
+    writeJson(KEYS.reading, data);
+  }
+
   function getCachedActivities() {
     const sess = getSession();
     if (!sess) return [];
@@ -1191,7 +1509,7 @@ window.YKT = (() => {
     const sess = getSession();
     if (!sess) return {};
     const all = readJson(KEYS.attendance, {});
-    return all[String(sess.user_id)] || {};
+    return all[`${sess.user_id}_${sess.server}`] || {};
   }
 
   async function fetchActivities({ size = 10, searchAfter = '', server } = {}) {
@@ -1208,13 +1526,14 @@ window.YKT = (() => {
       body,
       timeout: 12000
     });
+    if (!sameSession(sess)) throw new Error('雨课堂账号已切换');
     const d = safeJson(r.body);
     if (isExpiredError(d, r.status)) {
       markSessionExpired('登录已过期');
       return { code: 50000, message: '登录已过期', records: [], nextCursor: '', hasMore: false };
     }
     const code = d.code !== undefined ? Number(d.code) : -1;
-    if (r.status !== 200 || (code !== 0 && !d.data)) {
+    if (r.status !== 200 || (d.code != null && code !== 0) || !d.data) {
       return { code: code || r.status, message: d.msg || '获取记录失败', records: [], nextCursor: '', hasMore: false };
     }
     const raw = Array.isArray(d.data) ? d.data
@@ -1237,7 +1556,7 @@ window.YKT = (() => {
         timeText: fmtTime(ct)
       };
     });
-    if (!searchAfter && records.length) {
+    if (!searchAfter) {
       const cache = readJson(KEYS.activities, {});
       cache[`${sess.user_id}_${srv}`] = { records: records.slice(0, 80), updatedAt: Date.now() };
       writeJson(KEYS.activities, cache);
@@ -1289,26 +1608,7 @@ window.YKT = (() => {
     else if (det.valid != null) status = isLessonCheckedIn(lid) ? 'checked_in' : 'not_checked_in';
     else if (isLessonCheckedIn(lid)) status = 'checked_in';
 
-    const presentations = [];
-    if (Array.isArray(k.presentation)) {
-      k.presentation.forEach(p => {
-        const pid = String(p.presentationId || p.presentation_id || p.id || '').trim();
-        if (pid) presentations.push({
-          id: pid, title: String(p.title || '课堂课件').trim(),
-          slideCount: Number(p.totalCount || p.slide_count || 0),
-          problemCount: Number(p.problemCount || 0)
-        });
-      });
-    } else if (Array.isArray(k.presentationIds)) {
-      k.presentationIds.forEach((p, idx) => {
-        if (p && typeof p === 'object') {
-          const pid = String(p.presentationId || p.presentation_id || p.id || '').trim();
-          if (pid) presentations.push({ id: pid, title: String(p.title || `课件 ${idx + 1}`).trim(), slideCount: Number(p.totalCount || 0) });
-        } else if (p) {
-          presentations.push({ id: String(p), title: `课件 ${idx + 1}`, slideCount: 0 });
-        }
-      });
-    }
+    const presentations = presentationsOf(k);
 
     const endMs = toMs(k.end || k.endTime || 0);
     const out = {
@@ -1328,7 +1628,8 @@ window.YKT = (() => {
     };
     if (status === 'checked_in' || status === 'not_checked_in') {
       const all = readJson(KEYS.attendance, {});
-      all[String(sess.user_id)] = Object.assign({}, all[String(sess.user_id)], { [lid]: out });
+      const key = `${sess.user_id}_${srv}`;
+      all[key] = Object.assign({}, all[key], { [lid]: out });
       writeJson(KEYS.attendance, all);
     }
     return { code: 0, data: out };
@@ -1337,18 +1638,11 @@ window.YKT = (() => {
   async function fetchHistoryPpt(lessonId, presId, server) {
     const sess = getSession();
     if (!sess || !lessonId || !presId) return null;
-    const srv = serverOf(server || sess.server).id;
-    const base = baseUrl(srv);
-    const r = await rawRequest({
-      url: `${base}/api/v3/classroom-report/student/ppt?lesson_id=${encodeURIComponent(lessonId)}&presentationId=${encodeURIComponent(presId)}`,
-      headers: activityHeaders(sess, base, false),
-      timeout: 12000
-    });
-    const d = safeJson(r.body);
-    if (r.status !== 200 || Number(d.code) !== 0 || !d.data) return null;
-    const raw = (Array.isArray(d.data.slideList) ? d.data.slideList : []).filter(x => x && x.visible !== false);
-    const slides = normalizeSlides(raw);
-    return slides.length ? { presentation_id: String(presId), title: String(d.data.title || '历史课件').trim(), slides } : null;
+    if (server && sess.server !== server) return null;
+    const data = await studentGet(`/api/v3/classroom-report/student/ppt?lesson_id=${encodeURIComponent(lessonId)}&presentationId=${encodeURIComponent(presId)}`);
+    if (!Array.isArray(data.slideList)) return null;
+    const slides = normalizeSlides(data.slideList.filter(visibleSlide));
+    return { presentation_id: String(presId), title: String(data.title || '').trim(), slides };
   }
 
   /* ---------- 9. 课件导出高清 PDF（零三方依赖） ---------- */
@@ -1729,16 +2023,31 @@ window.YKT = (() => {
     writeJson(KEYS.drafts, all);
   }
 
+  function slideMarkKey(lessonId) {
+    const sess = getSession();
+    return sess ? `${sess.user_id}_${sess.server}:${lessonId}` : '';
+  }
   function getSlideMarks(lessonId) {
-    return readJson(KEYS.marks, {})[String(lessonId)] || {};
+    const key = slideMarkKey(lessonId);
+    if (!key) return {};
+    const all = readJson(KEYS.marks, {});
+    // 旧标记没有账号字段，只在本机单账号时归入对应课堂。
+    if (!all[key] && Object.prototype.hasOwnProperty.call(all, lessonId) && getAccounts().length === 1) {
+      all[key] = all[lessonId];
+      delete all[lessonId];
+      writeJson(KEYS.marks, all);
+    }
+    return all[key] || {};
   }
   function toggleSlideMark(lessonId, pageKey, field) {
+    const key = slideMarkKey(lessonId);
+    if (!key) return false;
+    const lm = getSlideMarks(lessonId);
     const all = readJson(KEYS.marks, {});
-    const lm = Object.assign({}, all[String(lessonId)]);
     const rec = Object.assign({}, lm[pageKey]);
     rec[field] = !rec[field];
     lm[pageKey] = rec;
-    all[String(lessonId)] = lm;
+    all[key] = lm;
     writeJson(KEYS.marks, all);
     return rec[field];
   }
@@ -1916,19 +2225,21 @@ window.YKT = (() => {
   function clearAllData() {
     Object.values(KEYS).forEach(k => { try { localStorage.removeItem(k); } catch {} });
     dynamicQrLessons.clear();
+    emit('session', null);
   }
 
   return {
-    SERVERS, KEYS, TCAPTCHA_APPID,
+    SERVERS, KEYS, TCAPTCHA_APPID, safeJson,
     serverOf, baseUrl, activeServer, setActiveServer, detectServerFromUrl,
     subscribe, getPrefs, updatePrefs,
     getSession, getAccounts, saveSession, switchAccount, logoutCurrent, removeAccount, verifySession,
-    getLessonToken, saveLessonToken, isLessonCheckedIn, dynamicQrLessons,
+    getLessonToken, saveLessonToken, forgetLessonToken, isLessonCheckedIn, dynamicQrLessons,
     fetchQrLogin, pollQrLogin, runTencentCaptcha, sendSmsCode, loginBySms, loginByPassword,
     getOnLesson, getLessonInfo, checkinLesson, parseDynamicQr, checkinByDynamicQr, autoCheckinAll,
     fetchPresentation, normalizeSlideUrl, normalizeSlides,
-    hasAnswerValue, submitAnswer, uploadSubjectiveImage, openLessonSocket,
+    hasAnswerValue, submitAnswer, DANMU_MAX_LEN, normalizeDanmuText, sendDanmu, uploadSubjectiveImage, openLessonSocket,
     fetchActivities, getCachedActivities, fetchLessonDetail, getCachedAttendanceMap, fetchHistoryPpt, fmtTime,
+    fetchCourses, fetchCourseLog, fetchCourseware, fetchReplayInfo, fetchLegacyPpt, fetchRecordings, getReading, saveReading,
     exportSlidesPdf,
     cleanText, extractOptions, detectProblemType, problemTypeLabel, voteMaxCount, isMultipleVote,
     pickLimit, calcCountdown, problemPhase, isSelfRollcall,

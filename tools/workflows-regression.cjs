@@ -254,15 +254,27 @@ const errors = [];
     await click('[data-tab=me]');
     await p.evaluate(()=>{
       Store.addRealTx('ac',10,null,'mock');
+      const blds = ['翡翠湖11号北楼','翡翠湖2号北楼','翡翠湖1号北楼','翡翠湖10号北楼'];
+      const rms = ['1001','201','101','102','103','104','105','106','107','108','109','110'];
       HuiXin.hefeiOptions=async(_,building)=>building ?
-        Array.from({length:10},(_,i)=>({name:String(101+i)+(building==='ac'?'空调':'照明'),value:building+i})) :
-        [{name:'测试楼空调',value:'ac'},{name:'测试楼照明',value:'light'}];
+        rms.map((n,i)=>({name:n+(building.startsWith('ac')?'空调':'照明'),value:building+i})) :
+        blds.flatMap((n,i)=>[{name:n+'空调',value:'ac'+i},{name:n+'照明',value:'light'+i}]);
       HuiXin.queryElec=async()=>({ok:true,yuan:10,payload:{}});
     });
     await click('#meRoom');
     await click('#campusSeg [data-value=hf]');
     await click('#hfBuilding');
+    await p.waitForSelector('#accPick .pick-item');
+    assert.deepEqual(
+      await p.locator('#accPick .pick-item .row-main').allInnerTexts(),
+      ['翡翠湖1号北楼','翡翠湖2号北楼','翡翠湖10号北楼','翡翠湖11号北楼']
+    );
     await click('#accPick .pick-item');
+    await p.waitForSelector('#accPick input');
+    assert.deepEqual(
+      (await p.locator('#accPick .pick-item .row-main').allInnerTexts()).slice(-2),
+      ['201','1001']
+    );
     await fill('#accPick input','108');
     await click('#accPick .pick-item:visible');
     await click('#accLogin');
