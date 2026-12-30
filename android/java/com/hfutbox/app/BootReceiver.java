@@ -12,6 +12,7 @@ public class BootReceiver extends BroadcastReceiver {
     if (Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) {
       MainActivity.scheduleSync(ctx);
       Notifier.rescheduleWasherAlarmIfPending(ctx);
+      Notifier.rescheduleDeadlineRemindersIfPending(ctx);
     }
   }
 }

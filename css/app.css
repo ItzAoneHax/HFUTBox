@@ -1152,7 +1152,7 @@ html[data-theme=dark] .svc-ico { color:color-mix(in srgb,var(--ink) 56%,white); 
   html:not([data-motion=on]) *,html:not([data-motion=on]) *::before,html:not([data-motion=on]) *::after { transition-duration:0s !important; animation-duration:.001ms !important; animation-iteration-count:1 !important; scroll-behavior:auto !important; }
   html:not([data-motion=on]) .sheet { transition:none !important; }
   html:not([data-motion=on]) button:active { transform:none !important; }
-  html:not([data-motion=on]) :is(#hmRefresh,#navRefresh,#fsRefresh,#washProbeBtn,#navXgRefresh,#navXgSubRefresh,#navYktRefresh,#navYktClsRefresh,#navYktCkRefresh,#navYktStRefresh):disabled svg { animation-duration:.9s !important; animation-iteration-count:infinite !important; }
+  html:not([data-motion=on]) :is(#hmRefresh,#navRefresh,#fsRefresh,#washProbeBtn,#navXgRefresh,#navXgSubRefresh,#navYktRefresh,#navYktClsRefresh,#navYktCkRefresh,#navYktStRefresh,#navCxRefresh,#navCxCourseRefresh):disabled svg { animation-duration:.9s !important; animation-iteration-count:infinite !important; }
   html:not([data-motion=on]) .spin { animation-duration:.7s !important; animation-iteration-count:infinite !important; }
 }
 

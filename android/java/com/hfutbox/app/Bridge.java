@@ -265,6 +265,29 @@ public class Bridge {
     pool.execute(() -> YktNet.wsClose(id));
   }
 
+  /* ---- 超星学习通直连网络桥与流式下载 ---- */
+  @JavascriptInterface
+  public void cxRequestAsync(final String payload, final String jsCallback) {
+    pool.execute(() -> {
+      String out = CxNet.request(payload);
+      main.post(() -> web.evaluateJavascript(jsCallback + out + ")", null));
+    });
+  }
+
+  @JavascriptInterface
+  public void cxDownloadFile(final String payload, final String jsCallback) {
+    if (!(ctx instanceof MainActivity)) {
+      main.post(() -> web.evaluateJavascript(jsCallback + "{\"state\":\"error\",\"message\":\"native unavailable\"})", null));
+      return;
+    }
+    main.post(() -> ((MainActivity) ctx).chooseCxDownloadFile(payload, jsCallback));
+  }
+
+  @JavascriptInterface
+  public void syncDeadlineReminders(final String jsonArrayStr) {
+    pool.execute(() -> Notifier.syncDeadlineReminders(ctx, jsonArrayStr));
+  }
+
   @JavascriptInterface
   public void clearPortal() {
     pool.execute(() -> {

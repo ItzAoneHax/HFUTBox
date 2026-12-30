@@ -11,7 +11,7 @@
 }
 .win #screen { --edge:6px }
 #screen:is([data-route=home],[data-route=timetable],[data-route=services],[data-route=yktclass]) { --limit:1350px }
-#screen:is([data-route=agenda],[data-route=overview],[data-route=appearance],[data-route=me],[data-route=settings]) { --limit:1150px }
+#screen:is([data-route=agenda],[data-route=overview],[data-route=appearance],[data-route=me],[data-route=settings],[data-route=cx]) { --limit:1150px }
 #screen:is([data-route=home],[data-route=timetable],[data-route=services],[data-route=appearance],[data-route=agenda],[data-route=overview],[data-route=recharge],[data-route=me],[data-route=settings]) {
   --paper:var(--ios-card);
 }

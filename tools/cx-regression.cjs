@@ -1,0 +1,570 @@
+// 超星学习通端到端离线回归测试（含多端浅深色截图与 de-ai-ui / impeccable 自动校验）
+const { chromium } = require('playwright');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const fs = require('node:fs');
+
+const origin = 'https://hfutbox.local';
+const root = path.resolve(__dirname, '..');
+const shotsDir = process.env.HX_SHOTS || '';
+
+// 1x1 浅蓝 PNG，用于模拟二维码和仅预览课件页
+const SAMPLE_PNG_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAADElEQVR4nGNgGAUQAQAAQAAB7A9t5wAAAABJRU5ErkJggg==';
+
+const MOCK_COURSES = {
+  channelList: [
+    {
+      cpi: 48310001,
+      content: {
+        id: 15990001, state: 0, isFiled: 0, isretire: 0, name: '计算机25-1班,计算机25-2班',
+        course: { data: [{ id: 26880001, name: '概率论与数理统计', teacherfactor: '于莉', schools: '合肥工业大学', coursestate: 0, imageurl: '' }] }
+      }
+    },
+    {
+      cpi: 48310001,
+      content: {
+        id: 15990002, state: 0, isFiled: 0, isretire: 0, name: '计算机25-1班',
+        course: { data: [{ id: 26880002, name: '数据结构与算法设计及综合实践（2026秋季荣誉双语实验班）', teacherfactor: '张明远', schools: '合肥工业大学', coursestate: 0, imageurl: '' }] }
+      }
+    },
+    {
+      cpi: 48310001,
+      content: {
+        id: 15990003, state: 0, isFiled: 0, isretire: 0, name: '全校公选 03 班',
+        course: { data: [{ id: 26880003, name: '汇编语言与接口技术', teacherfactor: '王建国', schools: '合肥工业大学', coursestate: 0, imageurl: '' }] }
+      }
+    },
+    {
+      cpi: 48310001,
+      content: {
+        id: 15990004, state: 1, isFiled: 0, isretire: 0, name: '2025秋 1班',
+        course: { data: [{ id: 26880004, name: '高等数学（上）', teacherfactor: '陈教授', schools: '合肥工业大学', coursestate: 1, imageurl: '' }] }
+      }
+    }
+  ]
+};
+
+const MIDDLE_HTML = (cid, clazz) => `<!doctype html><html><body>
+  <input type="hidden" id="courseid" value="${cid}"/>
+  <input type="hidden" id="clazzid" value="${clazz}"/>
+  <input type="hidden" id="cpi" value="48310001"/>
+  <input type="hidden" id="enc" value="enc_${cid}"/>
+  <input type="hidden" id="enc2" value="enc2_${cid}"/>
+  <input type="hidden" id="oldenc" value="old_${cid}"/>
+  <input type="hidden" id="openc" value="openc_${cid}"/>
+  <input type="hidden" id="workEnc" value="wenc_${cid}"/>
+  <input type="hidden" id="examEnc" value="eenc_${cid}"/>
+  <input type="hidden" id="userId" value="40280001"/>
+  <input type="hidden" id="t" value="1798643111162"/>
+</body></html>`;
+
+const MAT_ROOT_HTML = `<!doctype html><html><body>
+  <input type="hidden" id="enc" value="old_26880001"/>
+  <input type="hidden" id="totalPage" value="2"/>
+  <input type="hidden" id="currentPageNo" value="1"/>
+  <ul class="dataBody_td" dataName="江慧老师的课件" type="afolder" id="1388171361" isdown="1" objectId="">
+    <li class="dataBody_file" onclick="toOpen('dir','afolder',1388171361,'','','',2,1,'15990001','abcdef0123456789abcdef0123456789','','1798643111162','')"></li>
+    <li class="dataBody_name_stu"><dl class="dataBody_text"><dt><a class="rename_title" title="江慧老师的课件">江慧老师的课件</a></dt></dl></li>
+    <li class="dataBody_size_stu"> - </li>
+    <li class="dataBody_creater_stu"><span>江慧</span></li>
+    <li class="dataBody_time_stu">11-16 11:40</li>
+  </ul>
+  <ul class="dataBody_td" dataName="Chapter07_DynamicProgramming_Advanced_Optimization_Notes_2026_Final_v3.pptx" type="pptx" id="1387935608" isdown="1" objectId="4bf5ad2818a4e43aa73bb9939fb627f1">
+    <li class="dataBody_name_stu">
+      <dl class="dataBody_text"><dt><a class="rename_title" title="Chapter07_DynamicProgramming_Advanced_Optimization_Notes_2026_Final_v3.pptx">Chapter07_DynamicProgramming_Advanced_Optimization_Notes_2026_Final_v3.pptx</a></dt></dl>
+      <ul class="operate"><li class="operate_down"><a href="https://mooc1.chaoxing.com/coursedata/downloadData?dataId=1387935608&classId=15990001&cpi=48310001&courseId=26880001&ut=s">下载</a></li></ul>
+    </li>
+    <li class="dataBody_size_stu"> 14.6MB </li>
+    <li class="dataBody_creater_stu"><span>于莉</span></li>
+    <li class="dataBody_time_stu">12-26 20:48</li>
+  </ul>
+  <ul class="dataBody_td" dataName="期末重点习题解析（教师禁下载版）.pdf" type="pdf" id="1387935609" isdown="0" objectId="9999ad2818a4e43aa73bb9939fb627f2">
+    <li class="dataBody_name_stu"><dl class="dataBody_text"><dt><a class="rename_title" title="期末重点习题解析（教师禁下载版）.pdf">期末重点习题解析（教师禁下载版）.pdf</a></dt></dl></li>
+    <li class="dataBody_size_stu"> 3.2MB </li>
+    <li class="dataBody_creater_stu"><span>于莉</span></li>
+    <li class="dataBody_time_stu">12-29 09:15</li>
+  </ul>
+</body></html>`;
+
+const MAT_ROOT_PAGE2_HTML = `<!doctype html><html><body>
+  <input type="hidden" id="enc" value="old_26880001"/>
+  <input type="hidden" id="totalPage" value="2"/>
+  <input type="hidden" id="currentPageNo" value="2"/>
+  <ul class="dataBody_td" dataName="期中复习提纲.pdf" type="pdf" id="1387935699" isdown="1" objectId="8888ad2818a4e43aa73bb9939fb627f9">
+    <li class="dataBody_name_stu">
+      <dl class="dataBody_text"><dt><a class="rename_title" title="期中复习提纲.pdf">期中复习提纲.pdf</a></dt></dl>
+      <ul class="operate"><li class="operate_down"><a href="https://mooc1.chaoxing.com/coursedata/downloadData?dataId=1387935699&classId=15990001&cpi=48310001&courseId=26880001&ut=s">下载</a></li></ul>
+    </li>
+    <li class="dataBody_size_stu"> 1.9MB </li>
+    <li class="dataBody_creater_stu"><span>于莉</span></li>
+    <li class="dataBody_time_stu">11-05 16:30</li>
+  </ul>
+</body></html>`;
+
+const MAT_SUB_HTML = `<!doctype html><html><body>
+  <input type="hidden" id="enc" value="old_26880001"/>
+  <ul class="dataBody_td" dataName="第四章_随机变量的数字特征.pptx" type="pptx" id="1388179901" isdown="1" objectId="7777ad2818a4e43aa73bb9939fb627f3">
+    <li class="dataBody_name_stu">
+      <dl class="dataBody_text"><dt><a class="rename_title" title="第四章_随机变量的数字特征.pptx">第四章_随机变量的数字特征.pptx</a></dt></dl>
+      <ul class="operate"><li class="operate_down"><a href="https://mooc1.chaoxing.com/coursedata/downloadData?dataId=1388179901&classId=15990001&cpi=48310001&courseId=26880001&ut=s">下载</a></li></ul>
+    </li>
+    <li class="dataBody_size_stu"> 5.8MB </li>
+    <li class="dataBody_creater_stu"><span>江慧</span></li>
+    <li class="dataBody_time_stu">11-28 14:20</li>
+  </ul>
+</body></html>`;
+
+const CHAPTERS_HTML = `<!doctype html><html><body>
+  <div class="chapter_unit">
+    <div class="chapter_item"><div class="catalog_title"><div class="catalog_num">1</div><div class="catalog_name"><a class="clicktitle"><span>第一章 随机事件及其概率</span></a></div></div></div>
+    <div class="catalog_level"><ul>
+      <li><div class="chapter_item" id="cur1277801194" title="随机试验与随机事件"><div class="catalog_title"><div class="catalog_name"><a class="clicktitle"><span class="catalog_sbar">1.1</span> 随机试验与随机事件</a></div><div class="catalog_task"><input type="hidden" value="2" class="knowledgeJobCount"/></div></div></div></li>
+      <li><div class="chapter_item" id="cur1277801230" title="条件概率与全概率公式"><div class="catalog_title"><div class="catalog_name"><a class="clicktitle"><span class="catalog_sbar">1.2</span> 条件概率与全概率公式</a></div></div></div></li>
+    </ul></div>
+  </div>
+</body></html>`;
+
+const CARDS_HTML = `<!doctype html><html><body><script>
+  mArg = "";
+  try {
+    mArg = {"attachments":[{"type":"document","property":{"module":"insertdoc","name":"1.1 随机事件课堂讲义.pdf","type":".pdf","hsize":"2.4 MB","download":1,"objectid":"docobj001"}}]};
+  } catch (e) {}
+</script></body></html>`;
+
+const WORKS_HTML = cid => {
+  if (cid === '26880001') {
+    return `<!doctype html><html><body><div class="bottomList"><ul>
+      <li data="https://mooc1.chaoxing.com/mooc-ans/mooc2/work/task?courseId=26880001&classId=15990001&cpi=48310001&workId=60014047&answerId=0&enc=abc">
+        <div class="right-content"><p class="overHidden2">第六章 参数估计课后作业</p><p class="status">未交</p></div>
+        <div class="time notOver">剩余5小时12分钟</div>
+      </li>
+      <li data="https://mooc1.chaoxing.com/mooc-ans/mooc2/work/task?courseId=26880001&classId=15990001&cpi=48310001&workId=59552123&answerId=56298935&enc=def">
+        <div class="right-content"><p class="overHidden2">第五章 大数定律与中心极限定理</p><p class="status">已完成</p></div>
+      </li>
+    </ul></div></body></html>`;
+  }
+  if (cid === '26880003') {
+    return `<!doctype html><html><body><div class="bottomList"><ul>
+      <li data="https://mooc1.chaoxing.com/mooc-ans/mooc2/work/task?courseId=26880003&classId=15990003&cpi=48310001&workId=60019901&answerId=0&enc=ghi">
+        <div class="right-content"><p class="overHidden2">汇编第二次实验报告与上机题（含附件模板）</p><p class="status">未交</p></div>
+        <div class="time notOver">剩余26小时40分钟</div>
+      </li>
+    </ul></div></body></html>`;
+  }
+  return `<!doctype html><html><body><div class="bottomList"><ul></ul></div></body></html>`;
+};
+
+const WORK_DETAIL_HTML = `<!doctype html><html><body>
+  <div class="detailsHead">
+    <h2 class="mark_title">第六章 参数估计课后作业</h2>
+    <div class="infoHead">
+      <span>题量: 12</span><span>满分: 100</span>
+      <p>作答时间:<em>12-28 10:00</em>至<em>12-31 23:59</em></p>
+    </div>
+  </div>
+  <div class="questionLi">
+    <h3 class="mark_name">1. (简答题) 设总体 X 服从正态分布，请写出未知参数的最大似然估计推导过程并上传实验记录表。</h3>
+    <a objectid="attwork001" title="实验记录表模板.docx">实验记录表模板.docx</a>
+  </div>
+  <div class="questionLi">
+    <h3 class="mark_name">2. (单选题) 关于无偏估计量与有效性的判定，下列说法正确的是？</h3>
+  </div>
+</body></html>`;
+
+const EXAMS_HTML = cid => {
+  if (cid === '26880001') {
+    return `<!doctype html><html><body><div class="bottomList"><ul>
+      <li><div onclick="startExam('12001152')"><div class="right-content"><p class="overHidden2">第 6-7 章 阶段限时测验</p><p class="status">未开始</p></div><div class="time">剩余2天4小时</div></div></li>
+      <li><div onclick="viewExamAnswer('11458938')"><div class="right-content"><p class="overHidden2">第 1-2 章 随堂测试</p><p class="status">已完成</p></div><span class="numspan">96分</span></div></li>
+    </ul></div></body></html>`;
+  }
+  return `<!doctype html><html><body><div class="bottomList"><ul></ul></div></body></html>`;
+};
+
+const NOTICES_JSON = {
+  status: true,
+  notices: {
+    lastGetId: 'n_page_2',
+    lastPage: false,
+    list: [
+      {
+        uuid: 'n001', title: '第六章作业提交说明与实验模板更新', createrName: '于莉',
+        completeTime: '2026-12-30 19:20', isread: 0,
+        content: '请各位同学于本周四 23:59 前提交第六章参数估计作业，PDF 或手写拍照清晰即可。',
+        attachment: JSON.stringify([{ attachmentType: 25, att_web: { examOrWork: 'work', title: '第六章 参数估计课后作业', content: '12-31 23:59', url: 'https://mooc1.chaoxing.com/mooc2/work/list' } }])
+      },
+      {
+        uuid: 'n002', title: '第 17 周周五调课与答疑室安排通知', createrName: '王建国',
+        completeTime: '2026-12-29 14:05', isread: 1,
+        content: '本周五下午 3-4 节汇编课程调整至翡翠湖校区科教楼 B 座 1102，并同步开放期末答疑。',
+        attachment: ''
+      }
+    ]
+  }
+};
+
+async function auditUi(page, label, opts = {}) {
+  await page.waitForTimeout(260);
+  if (!opts.keepToast) {
+    await page.evaluate(() => {
+      document.querySelectorAll('.toast.show').forEach(t => t.classList.remove('show'));
+    });
+    await page.waitForTimeout(80);
+  }
+  const res = await page.evaluate(() => {
+    const active = document.querySelector('.page.active');
+    const sheet = document.querySelector('#sheetRoot .sheet:not([inert])');
+    const rootEl = sheet || active;
+    if (!rootEl) return { overflow: ['missing-root'], emojis: [], bangs: [], nonTabular: [], nestedInteractive: [], badTablist: [], unlabeledInputs: [] };
+
+    const overflow = [...rootEl.querySelectorAll('.group,.seg,.seg-item,.cx-row,.cx-row-split,.cx-toolbar,.cx-summary-bar,.cx-account-card,.cx-crumbs,.cx-banner,.cx-detail-kv,.cx-doc-item,.cx-sheet-list,.cx-chips-grid')]
+      .filter(el => el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 2)
+      .map(el => `${el.tagName}.${el.className}(${el.scrollWidth}>${el.clientWidth})`);
+
+    const txt = rootEl.innerText || '';
+    const emojiRe = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu;
+    const emojis = txt.match(emojiRe) || [];
+    const bangs = (txt.match(/[!！]/g) || []);
+    const nonTabular = [...rootEl.querySelectorAll('.cx-summary-cell b, .cx-tag, .cx-kv-cell b, .cx-sec-meta, .cx-chip')]
+      .filter(el => el.offsetParent && !getComputedStyle(el).fontVariantNumeric.includes('tabular-nums'))
+      .map(el => el.className);
+
+    const nestedInteractive = [...rootEl.querySelectorAll('[role="button"] button, [role="button"] a, button button, a button')]
+      .filter(el => el.offsetParent)
+      .map(el => `${el.tagName}.${el.className}`);
+
+    const badTablist = [...rootEl.querySelectorAll('[role="tablist"]')]
+      .filter(el => el.offsetParent && !el.querySelector('[role="tab"]'))
+      .map(el => el.className);
+
+    const unlabeledInputs = [...rootEl.querySelectorAll('input:not([type="hidden"])')]
+      .filter(el => {
+        if (!el.offsetParent) return false;
+        if (el.getAttribute('aria-label') || el.getAttribute('aria-labelledby')) return false;
+        if (el.id && rootEl.querySelector(`label[for="${CSS.escape(el.id)}"]`)) return false;
+        return true;
+      })
+      .map(el => el.id || el.type);
+
+    return { overflow, emojis, bangs, nonTabular, nestedInteractive, badTablist, unlabeledInputs };
+  });
+  assert.deepEqual(res.overflow, [], `${label} overflow`);
+  assert.deepEqual(res.emojis, [], `${label} emojis`);
+  assert.deepEqual(res.bangs, [], `${label} exclamation marks`);
+  assert.deepEqual(res.nonTabular, [], `${label} tabular-nums`);
+  assert.deepEqual(res.nestedInteractive, [], `${label} nested interactive controls`);
+  assert.deepEqual(res.badTablist, [], `${label} invalid role=tablist`);
+  assert.deepEqual(res.unlabeledInputs, [], `${label} unlabeled inputs`);
+  if (shotsDir) {
+    fs.mkdirSync(shotsDir, { recursive: true });
+    await page.screenshot({ path: path.join(shotsDir, label + '.png') });
+  }
+}
+
+(async () => {
+  const browser = await chromium.launch({ channel: process.env.HX_BROWSER || 'msedge' });
+  const errors = [];
+  const requests = [];
+  let qrPollCount = 0;
+  let cardReqCount = 0;
+  let failSecondCourse = true;
+  let delayNextMaterials = false;
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, colorScheme: 'light' });
+  page.on('pageerror', e => errors.push(e.stack || e.message));
+  page.setDefaultTimeout(6000);
+
+  try {
+    await page.route(/^https?:/, async route => {
+      const req = route.request();
+      const url = new URL(req.url());
+      if (url.origin !== origin) return route.abort();
+      if (/^\/(index\.html|favicon\.png|(css|js)\/[\w.-]+)$/.test(url.pathname)) {
+        return route.fulfill({ path: path.join(root, url.pathname) });
+      }
+      if (url.pathname === '/cx_download_ticket') {
+        requests.push('dl_ticket');
+        return route.fulfill({ json: { ticket: 'tk_demo_123' } });
+      }
+      if (url.pathname === '/cx_download') {
+        requests.push('dl_stream');
+        return route.fulfill({
+          status: 200,
+          headers: { 'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment; filename="slide.pptx"' },
+          body: Buffer.from('DEMO_PPTX_STREAM_CONTENT')
+        });
+      }
+      if (url.pathname !== '/cx_proxy') return route.abort();
+
+      const p = req.postDataJSON();
+      const target = new URL(p.url);
+      requests.push(target.pathname);
+
+      if (target.pathname === '/login') {
+        return route.fulfill({
+          json: {
+            status: 200, url: p.url, headers: { 'set-cookie': ['route=abc; Path=/'] },
+            body: '<input type="hidden" id="uuid" value="u_qr_1"/><input type="hidden" id="enc" value="e_qr_1"/>'
+          }
+        });
+      }
+      if (target.pathname === '/createqr') {
+        return route.fulfill({ json: { status: 200, url: p.url, headers: { 'set-cookie': [] }, b64: SAMPLE_PNG_B64 } });
+      }
+      if (target.pathname === '/getauthstatus') {
+        qrPollCount++;
+        if (qrPollCount >= 2) {
+          return route.fulfill({
+            json: {
+              status: 200, url: p.url,
+              headers: { 'set-cookie': ['UID=40280001; Path=/', '_uid=40280001; Path=/', 'vc3=tok_demo; Path=/'] },
+              body: JSON.stringify({ status: true })
+            }
+          });
+        }
+        return route.fulfill({ json: { status: 200, url: p.url, headers: { 'set-cookie': [] }, body: JSON.stringify({ status: false, type: '3', mes: '未登录' }) } });
+      }
+      if (target.pathname === '/fanyalogin') {
+        assert.ok(p.form && p.form.uname && p.form.password && p.form.uname !== '13800138000', 'password login must encrypt credentials');
+        return route.fulfill({
+          json: {
+            status: 200, url: p.url,
+            headers: { 'set-cookie': ['UID=40280001; Path=/', '_uid=40280001; Path=/', 'vc3=tok_pwd; Path=/'] },
+            body: JSON.stringify({ status: true })
+          }
+        });
+      }
+      if (target.pathname === '/mooc/accountManage') {
+        return route.fulfill({ json: { status: 200, url: p.url, headers: { 'set-cookie': [] }, body: '<span id="messageName">林同学</span><span id="schoolName">合肥工业大学</span>' } });
+      }
+      if (target.pathname.endsWith('/backclazzdata')) {
+        return route.fulfill({ json: { status: 200, url: p.url, headers: { 'set-cookie': [] }, body: JSON.stringify(MOCK_COURSES) } });
+      }
+      if (target.pathname.endsWith('/stucoursemiddle')) {
+        const cid = target.searchParams.get('courseid');
+        if (cid === '26880002' && failSecondCourse) {
+          failSecondCourse = false;
+          return route.fulfill({ json: { status: 500, url: p.url, headers: { 'set-cookie': [] }, body: 'temporary error' } });
+        }
+        return route.fulfill({ json: { status: 200, url: 'https://mooc2-ans.chaoxing.com/mooc2-ans/mycourse/stu', headers: { 'set-cookie': [] }, body: MIDDLE_HTML(cid, target.searchParams.get('clazzid')) } });
+      }
+      if (target.pathname.endsWith('/coursedata/stu-datalist')) {
+        if (delayNextMaterials) {
+          delayNextMaterials = false;
+          await new Promise(r => setTimeout(r, 260));
+        }
+        const did = target.searchParams.get('dataId');
+        const pg = target.searchParams.get('pages');
+        const html = did ? MAT_SUB_HTML : (pg === '2' ? MAT_ROOT_PAGE2_HTML : MAT_ROOT_HTML);
+        return route.fulfill({ json: { status: 200, url: p.url, headers: { 'set-cookie': [] }, body: html } });
+      }
+      if (target.pathname.endsWith('/mycourse/studentcourse')) {
+        return route.fulfill({ json: { status: 200, url: p.url, headers: { 'set-cookie': [] }, body: CHAPTERS_HTML } });
+      }
+      if (target.pathname.endsWith('/knowledge/cards')) {
+        cardReqCount++;
+        return route.fulfill({ json: { status: 200, url: p.url, headers: { 'set-cookie': [] }, body: CARDS_HTML } });
+      }
+      if (target.pathname.includes('/ananas/status/')) {
+        if (target.pathname.includes('9999ad2818')) {
+          return route.fulfill({ json: { status: 200, url: p.url, headers: { 'set-cookie': [] }, body: JSON.stringify({ status: 'success', thumb: 'https://s3.ananas.chaoxing.com/doc/demo/', pagenum: 2 }) } });
+        }
+        return route.fulfill({ json: { status: 200, url: p.url, headers: { 'set-cookie': [] }, body: JSON.stringify({ status: 'success', download: 'https://d0.cldisk.com/download/docobj001', filename: '1.1 随机事件课堂讲义.pdf' }) } });
+      }
+      if (target.hostname === 's3.ananas.chaoxing.com') {
+        return route.fulfill({ json: { status: 200, url: p.url, headers: { 'set-cookie': [], 'content-type': 'image/png' }, b64: SAMPLE_PNG_B64 } });
+      }
+      if (target.pathname.endsWith('/mooc2/work/list')) {
+        return route.fulfill({ json: { status: 200, url: p.url, headers: { 'set-cookie': [] }, body: WORKS_HTML(target.searchParams.get('courseId')) } });
+      }
+      if (target.pathname.includes('/mooc2/work/task')) {
+        return route.fulfill({ json: { status: 200, url: p.url, headers: { 'set-cookie': [] }, body: WORK_DETAIL_HTML } });
+      }
+      if (target.pathname.endsWith('/exam-list')) {
+        return route.fulfill({ json: { status: 200, url: p.url, headers: { 'set-cookie': [] }, body: EXAMS_HTML(target.searchParams.get('courseid')) } });
+      }
+      if (target.pathname.endsWith('/getNoticeList')) {
+        return route.fulfill({ json: { status: 200, url: p.url, headers: { 'set-cookie': [] }, body: JSON.stringify(NOTICES_JSON) } });
+      }
+      return route.fulfill({ json: { status: 404, url: p.url, headers: { 'set-cookie': [] }, body: '' } });
+    });
+
+    // 跳过首次引导，直接进入学习通页面验证未登录态
+    await page.addInitScript(() => {
+      localStorage.setItem('hfutbox-v1', JSON.stringify({ version: 2, settings: { onboardingDone: true, autoCheckUpdate: false, theme: 'auto' } }));
+    });
+    await page.goto(origin + '/index.html#cx');
+    await page.waitForSelector('#cxGoLogin');
+
+    // 未登录态下导航栏不得渲染无意义的刷新与偏好设置按钮
+    const loggedOutNav = await page.evaluate(() => ({
+      refresh: !!document.getElementById('navCxRefresh'),
+      prefs: !!document.getElementById('navCxPrefs')
+    }));
+    assert.deepEqual(loggedOutNav, { refresh: false, prefs: false }, 'logged-out nav hides refresh/prefs');
+    await auditUi(page, '12-login-empty-mobile');
+
+    // 打开登录弹层，检查二维码与密码切换
+    await page.click('#cxGoLogin');
+    await page.waitForSelector('#cxQrImg');
+    await auditUi(page, '11-auth-qr-sheet');
+
+    // 切换到手机号密码登录并完成登录
+    await page.click('#cxAuthSeg .seg-item[data-value="pwd"]');
+    await page.fill('#cxPhone', '13800138000');
+    await page.fill('#cxPwd', 'Pass123456');
+    await page.click('#cxPwdSub');
+    await page.waitForSelector('#cxMainSeg');
+    await page.waitForSelector('#cxWorkList .cx-row-split');
+
+    // 登录后导航栏应显示刷新与设置按钮
+    const loggedInNav = await page.evaluate(() => ({
+      refresh: !!document.getElementById('navCxRefresh'),
+      prefs: !!document.getElementById('navCxPrefs')
+    }));
+    assert.deepEqual(loggedInNav, { refresh: true, prefs: true }, 'logged-in nav shows refresh/prefs');
+
+    // 验证自动同步待交作业进 campus.tasks.v1
+    const tasksAfterSync = await page.evaluate(() => JSON.parse(localStorage.getItem('campus.tasks.v1') || '[]'));
+    assert.ok(tasksAfterSync.some(t => t.source === 'cx' && t.text.includes('参数估计')), 'homework auto-synced to tasks');
+    assert.ok(tasksAfterSync.some(t => t.source === 'cx' && t.text.includes('阶段限时测验')), 'exam auto-synced to tasks');
+
+    // 验证搜索框输入不销毁 DOM 节点与焦点（保护中文 IME）
+    await page.focus('#cxWorkSearch');
+    await page.evaluate(() => { window.__cxSearchNode = document.getElementById('cxWorkSearch'); });
+    await page.keyboard.type('参数');
+    const imeCheck = await page.evaluate(() => ({
+      sameNode: document.activeElement === window.__cxSearchNode,
+      val: document.getElementById('cxWorkSearch').value,
+      rows: document.querySelectorAll('#cxWorkList .cx-row-split').length,
+      clearVisible: !document.getElementById('cxWorkClear').hidden
+    }));
+    assert.deepEqual(imeCheck, { sameNode: true, val: '参数', rows: 1, clearVisible: true }, 'IME search preserves DOM node & focus');
+    await page.click('#cxWorkClear');
+    const afterClear = await page.evaluate(() => ({
+      sameNode: document.activeElement === window.__cxSearchNode,
+      val: document.getElementById('cxWorkSearch').value,
+      rows: document.querySelectorAll('#cxWorkList .cx-row-split').length
+    }));
+    assert.deepEqual(afterClear, { sameNode: true, val: '', rows: 2 }, 'clear button resets search and keeps focus');
+
+    // 验证「已加入」按钮可逆移出并撤销恢复
+    await page.click('[data-add-work="0"]');
+    const removedState = await page.evaluate(() => ({
+      btnText: document.querySelector('[data-add-work="0"]')?.innerText.trim(),
+      inTasks: JSON.parse(localStorage.getItem('campus.tasks.v1') || '[]').some(t => t.source === 'cx' && t.text.includes('参数估计'))
+    }));
+    assert.equal(removedState.inTasks, false, 'clicking 已加入 removes item from tasks');
+    assert.equal(removedState.btnText, '待办', 'button label switches back to 待办');
+    await page.click('#toastAct');
+    await page.waitForTimeout(120);
+    const restoredState = await page.evaluate(() => JSON.parse(localStorage.getItem('campus.tasks.v1') || '[]').some(t => t.source === 'cx' && t.text.includes('参数估计')));
+    assert.equal(restoredState, true, 'toast undo restores removed task');
+
+    // 验证部分失败横幅存在
+    await page.waitForSelector('#cxRetrySync');
+    await auditUi(page, '03-hub-mobile-light');
+
+    // 深色手机端
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await auditUi(page, '04-hub-mobile-dark');
+
+    // 360px 极窄屏
+    await page.setViewportSize({ width: 360, height: 740 });
+    await page.emulateMedia({ colorScheme: 'light' });
+    await auditUi(page, '05-hub-narrow-360');
+
+    // 点击作业打开作业详情与提醒 Sheet
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.click('[data-open-work="0"]');
+    await page.waitForSelector('.cx-detail-kv');
+    await auditUi(page, '10-work-detail-sheet');
+    await page.click('#cxWdTask');
+    await page.waitForTimeout(200);
+
+    // 打开同步与提醒设置 Sheet
+    await page.click('#navCxPrefs');
+    await page.waitForSelector('#cxSwTasks');
+    await auditUi(page, '13-prefs-sheet');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(180);
+
+    // 切换到宽屏桌面 1366x820 浅色 & 深色
+    await page.setViewportSize({ width: 1366, height: 820 });
+    await auditUi(page, '01-hub-desktop-light');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await auditUi(page, '02-hub-desktop-dark');
+    await page.emulateMedia({ colorScheme: 'light' });
+
+    // 通知页签 + 打开未读通知自动消红点
+    await page.click('#cxMainSeg .seg-item[data-value="notices"]');
+    await page.waitForSelector('[data-nidx="0"]');
+    await auditUi(page, '07-hub-notices-desktop');
+    assert.ok((await page.textContent('[data-nu="1"]')).includes('1'), 'initial unread notice count is 1');
+    await page.click('[data-nidx="0"]');
+    await page.waitForSelector('#cxNoticeToTask');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(180);
+    assert.ok((await page.textContent('[data-nu="1"]')).includes('0'), 'opening notice marks it read locally');
+    assert.equal((await page.textContent('.cx-summary-cell[data-jump="notices"] b')).trim(), '0', 'summary unread counter synced to 0');
+
+    // 课程页签
+    await page.click('#cxMainSeg .seg-item[data-value="courses"]');
+    await page.waitForSelector('[data-cidx="0"]');
+    await auditUi(page, '06-hub-courses-desktop');
+
+    // 进入第一门课「资料」页
+    await page.click('[data-cidx="0"]');
+    await page.waitForSelector('[data-dir="0"]');
+    const visibleCancelIdle = await page.evaluate(() => [...document.querySelectorAll('[data-dl-cancel]')].filter(el => el.offsetParent !== null).length);
+    assert.equal(visibleCancelIdle, 0, 'idle material rows must hide cancel buttons');
+    await auditUi(page, '08-course-materials-desktop');
+
+    // 测试资料分页追加
+    await page.waitForSelector('#cxMatMore');
+    await page.click('#cxMatMore');
+    await page.waitForFunction(() => document.querySelector('#cxMatListWrap')?.innerText.includes('期中复习提纲.pdf'));
+
+    // 测试普通下载与仅预览合 PDF
+    await page.click('[data-dl="1"]');
+    await page.waitForTimeout(200);
+    assert.ok(requests.includes('dl_ticket'), 'direct download used streaming ticket');
+    await page.click('[data-dl="2"]');
+    await page.waitForTimeout(400);
+
+    // 测试子文件夹下钻与面包屑返回
+    await page.click('[data-dir="0"]');
+    await page.waitForSelector('.cx-crumbs');
+    assert.ok((await page.textContent('#cxCourseBody')).includes('第四章_随机变量的数字特征.pptx'));
+    // 竞态防护：延迟根目录返回，期间切到章节页签，不得被迟到的资料响应覆盖
+    delayNextMaterials = true;
+    await page.click('.cx-crumb[data-crumb="0"]');
+    await page.click('#cxCourseSeg .seg-item[data-value="chapters"]');
+    await page.waitForSelector('[data-kid="1277801194"]');
+    await page.waitForTimeout(360);
+    assert.ok(await page.$('[data-kid="1277801194"]'), 'stale delayed materials response must not overwrite chapters tab');
+
+    // 手机端测试「章节课件」展开、折叠与缓存复用（二次展开不再请求 cards）
+    await page.setViewportSize({ width: 390, height: 844 });
+    const beforeCards = cardReqCount;
+    await page.click('[data-kid="1277801194"]');
+    await page.waitForSelector('.cx-node-docs');
+    assert.equal(cardReqCount, beforeCards + 1, 'first chapter expand fetches cards once');
+    assert.equal(await page.getAttribute('[data-kid="1277801194"]', 'aria-expanded'), 'true', 'expanded chapter sets aria-expanded=true');
+    await auditUi(page, '09-course-chapters-mobile');
+
+    await page.click('[data-kid="1277801194"]');
+    assert.equal(await page.$('.cx-node-docs'), null, 'second click collapses chapter accordion');
+    assert.equal(await page.getAttribute('[data-kid="1277801194"]', 'aria-expanded'), 'false', 'collapsed chapter sets aria-expanded=false');
+    await page.click('[data-kid="1277801194"]');
+    await page.waitForSelector('.cx-node-docs');
+    assert.equal(cardReqCount, beforeCards + 1, 're-expanding cached chapter makes zero duplicate cards requests');
+
+    assert.deepEqual(errors, [], 'zero runtime page errors');
+    console.log('cx-regression PASSED:', { totalRequests: requests.length, syncedTasks: tasksAfterSync.length, cardRequests: cardReqCount });
+  } finally {
+    await browser.close();
+  }
+})().catch(err => {
+  console.error(err);
+  process.exit(1);
+});

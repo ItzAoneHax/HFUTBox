@@ -9,11 +9,20 @@ public class ReminderReceiver extends BroadcastReceiver {
 
   @Override
   public void onReceive(Context ctx, Intent intent) {
-    if (intent == null || !Notifier.ACTION_WASHER_DONE.equals(intent.getAction())) return;
-    Notifier.clearWasherAlarmRecord(ctx);
-    Notifier.notifyWasherDone(ctx,
-        intent.getStringExtra(Notifier.EXTRA_LABEL),
-        intent.getStringExtra(Notifier.EXTRA_MODE),
-        intent.getStringExtra(Notifier.EXTRA_DEV));
+    if (intent == null) return;
+    String action = intent.getAction();
+    if (Notifier.ACTION_WASHER_DONE.equals(action)) {
+      Notifier.clearWasherAlarmRecord(ctx);
+      Notifier.notifyWasherDone(ctx,
+          intent.getStringExtra(Notifier.EXTRA_LABEL),
+          intent.getStringExtra(Notifier.EXTRA_MODE),
+          intent.getStringExtra(Notifier.EXTRA_DEV));
+    } else if (Notifier.ACTION_DEADLINE_REMIND.equals(action)) {
+      Notifier.notifyDeadline(ctx,
+          intent.getStringExtra(Notifier.EXTRA_REM_ID),
+          intent.getStringExtra(Notifier.EXTRA_TITLE),
+          intent.getStringExtra(Notifier.EXTRA_BODY),
+          intent.getStringExtra(Notifier.EXTRA_TAB));
+    }
   }
 }

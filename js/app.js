@@ -6,8 +6,8 @@
   'use strict';
 
   /* 版本号唯一出处：改这里，build_apk.py 会解析后注入 APK 的 versionCode/Name */
-  const APP_VERSION = '4.3.0';
-  const APP_VERSION_CODE = 81;
+  const APP_VERSION = '4.4.0';
+  const APP_VERSION_CODE = 82;
 
   const $ = s => document.querySelector(s);
   const $$ = s => Array.from(document.querySelectorAll(s));
@@ -637,6 +637,8 @@
     yktcheckin: { title: '签到记录', large: '签到记录' },
     yktrefs: { title: '题库重温', large: '题库重温' },
     yktstatus: { title: '节点测速', large: '节点测速' },
+    cx: { title: '学习通', large: '学习通' },
+    cxcourse: { title: '课程资料', large: '课程资料' },
     onboarding: { title: '新用户引导', large: '新用户引导' },
     obhuixin: { title: '慧新易校', large: '慧新易校' },
     obportal: { title: '统一认证', large: '统一认证' },
@@ -647,6 +649,7 @@
   /* ============ 快捷栏（tabbar）：首页 / 课程表 / 我的 固定，中间最多 3 个自选 ============ */
   const QUICK_APPS = [
     { key: 'ykt', name: '雨课堂', icon: 'rain' },
+    { key: 'cx', name: '学习通', icon: 'cx' },
     { key: 'grades', name: '成绩单', icon: 'trend' },
     { key: 'exams', name: '考试安排', icon: 'doc' },
     { key: 'lib', name: '图书馆', icon: 'book' },
@@ -678,6 +681,7 @@
     if (['appearance','settings','devices','logs','profile','feedback'].includes(t)) return 'me';
     if (/^(overview|trend|records|recharge)$/.test(t) && quickbar().includes('overview')) return 'overview';
     if (/^ykt/.test(t) && quickbar().includes('ykt')) return 'ykt';
+    if (/^cx/.test(t) && quickbar().includes('cx')) return 'cx';
     return 'home';
   }
   /* 深链直接进入子页时的默认返回目标。 */
@@ -695,6 +699,7 @@
     xgzc: 'xg', xgjxj: 'xg', xgry: 'xg', xgkns: 'xg', xgqgzx: 'xg', xgdk: 'xg',
     focus: 'home', countdown: 'home', gpa: 'home', oracle: 'home', nfc: 'home',
     ykt: 'home', yktcourse: 'ykt', yktclass: 'ykt', yktcheckin: 'ykt', yktrefs: 'ykt', yktstatus: 'ykt',
+    cx: 'home', cxcourse: 'cx',
     onboarding: 'home', obhuixin: 'onboarding', obportal: 'obhuixin',
     obykt: 'obportal', oblife: 'obykt', obdone: 'oblife'
   };
@@ -839,6 +844,13 @@
     if (tab === 'yktstatus' && window.YktUI) {
       spinAction(right,'navYktStRefresh','重新测速',I.refresh,() => YktUI.renderStatus(ensurePage('yktstatus'), yktCtx()));
     }
+    if (tab === 'cx' && window.CxUI && window.CX && CX.getSession()) {
+      action(right,'navCxPrefs','提醒设置',I.bell || I.settings,() => CxUI.openPrefsSheet(cxCtx(), () => CxUI.renderHub(ensurePage('cx'), cxCtx(), { offline:true })));
+      spinAction(right,'navCxRefresh','同步学习通',I.refresh,() => CxUI.triggerSync(ensurePage('cx'), cxCtx()));
+    }
+    if (tab === 'cxcourse' && window.CxUI) {
+      spinAction(right,'navCxCourseRefresh','刷新课程资料',I.refresh,() => CxUI.renderCourse(ensurePage('cxcourse'), cxCtx(), true));
+    }
     if (tab === 'xg' && window.XgUI) {
       action(right,'navXgSearch','搜索学工',I.search,() => XgUI.openSearchSheet(xgCtx()));
       action(right,'navXgRefresh','刷新',I.refresh,() => XgUI.refresh('xg', ensurePage('xg'), xgCtx()));
@@ -971,6 +983,8 @@
       yktcheckin: p2 => YktUI.renderCheckin(p2, yktCtx()),
       yktrefs: p2 => YktUI.renderRefs(p2, yktCtx()),
       yktstatus: p2 => YktUI.renderStatus(p2, yktCtx()),
+      cx: p2 => CxUI.renderHub(p2, cxCtx()),
+      cxcourse: p2 => CxUI.renderCourse(p2, cxCtx()),
       onboarding: p2 => OnboardingUI.renderWelcome(p2, obCtx()),
       obhuixin: p2 => OnboardingUI.renderHuixin(p2, obCtx()),
       obportal: p2 => OnboardingUI.renderPortal(p2, obCtx()),
@@ -992,6 +1006,10 @@
 
   function yktCtx() {
     return { I, openSheet, closeSheet, setupSeg, switchTab, toast, copyText, skeletonHtml, decodeQrImage };
+  }
+
+  function cxCtx() {
+    return { I, openSheet, closeSheet, setupSeg, switchTab, toast, skeletonHtml, ensureNativeNotifyPermission };
   }
 
   function xgCtx() {
@@ -2454,6 +2472,7 @@
   function saveTasks(next) {
     try { localStorage.setItem('campus.tasks.v1',JSON.stringify(next)); }
     catch { toast('待办未保存，请检查本机存储',false); return false; }
+    if (window.CX && CX.scheduleReminders) CX.scheduleReminders();
     const current = $('#page-home [data-widget="tasks"]');
     if (current) renderTasks(current);
     const page = $('#page-tasks');
@@ -8558,6 +8577,20 @@
     setInterval(() => {
       if (hasRoom() && !document.hidden) Real.sync(true);
     }, 2 * 60 * 60 * 1000);
+  }
+  window.addEventListener('cx-tasks-updated', () => {
+    const current = $('#page-home [data-widget="tasks"]');
+    if (current) renderTasks(current);
+    const page = $('#page-tasks');
+    if (page) renderTasks(page);
+    if (currentTab === 'search') renderSearch($('#page-search'));
+  });
+  window.addEventListener('cx-session', () => {
+    if (currentTab === 'cx') setNav('cx');
+  });
+  if (window.CX && CX.scheduleReminders) {
+    CX.scheduleReminders();
+    if (window.HXDesktop) setInterval(() => { if (!document.hidden) CX.scheduleReminders(); }, 15 * 60 * 1000);
   }
   /* 启动后静默检查新版本（24 小时最多一次，可通过设置关闭） */
   if (window.AppUpdater && st().settings.autoCheckUpdate !== false) {

@@ -40,6 +40,8 @@ YKT_UPLOAD_HOSTS = {
 }
 _YKT_WS_TICKETS = {}
 _YKT_WS_LOCK = threading.Lock()
+_CX_DL_TICKETS = {}
+_CX_DL_LOCK = threading.Lock()
 # webvpn：信息门户（课程表/教务/图书馆/学工），路径必须以 / 开头（站内绝对路径）
 WEBVPN_UPSTREAM = 'https://webvpn.hfut.edu.cn'
 WEBVPN_JAR = os.path.join(os.getenv('HFUTBOX_PROFILE', ROOT), '.webvpn_cookies.json')
@@ -767,9 +769,267 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
+    @staticmethod
+    def _cx_allowed(url_str):
+        try:
+            u = urllib.parse.urlparse(url_str)
+            scheme = (u.scheme or '').lower()
+            host = (u.hostname or '').lower()
+            if scheme != 'https' or not host:
+                return False
+            return (host == 'chaoxing.com' or host.endswith('.chaoxing.com')
+                    or host == 'xuexitong.com' or host.endswith('.xuexitong.com')
+                    or host == 'cldisk.com' or host.endswith('.cldisk.com'))
+        except Exception:
+            return False
+
+    @staticmethod
+    def _merge_cookie_header(cookie_str, set_cookies):
+        jar = {}
+        for seg in str(cookie_str or '').split(';'):
+            s = seg.strip()
+            if '=' in s:
+                k, v = s.split('=', 1)
+                if k.strip():
+                    jar[k.strip()] = v.strip()
+        skip = {'path', 'domain', 'expires', 'max-age', 'samesite', 'secure', 'httponly'}
+        for line in (set_cookies or []):
+            first = str(line or '').split(';', 1)[0].strip()
+            if '=' in first:
+                k, v = first.split('=', 1)
+                if k.strip() and k.strip().lower() not in skip:
+                    jar[k.strip()] = v.strip()
+        return '; '.join(f'{k}={v}' for k, v in jar.items())
+
+    def _cx_open(self, url, method='GET', headers=None, data=None, timeout=25, follow=True, max_hops=8):
+        """受控转发超星请求：逐跳校验白名单并累积 Set-Cookie"""
+        opener = urllib.request.build_opener(
+            _NoRedirect,
+            urllib.request.HTTPSHandler(context=ssl.create_default_context())
+        )
+        cur_url = url
+        cur_method = method
+        cur_data = data
+        req_headers = dict(headers or {})
+        all_cookies = []
+        cookie_key = next((k for k in req_headers if k.lower() == 'cookie'), 'Cookie')
+        cur_cookie = req_headers.get(cookie_key, '')
+        hops = max(0, min(12, int(max_hops))) if follow else 0
+        status, resp_headers, raw_bytes = 0, {}, b''
+        for step in range(hops + 1):
+            if not self._cx_allowed(cur_url):
+                return 403, cur_url, {'set-cookie': all_cookies}, b'', 'host not allowed'
+            h = {k: v for k, v in req_headers.items() if k.lower() not in ('content-length', 'host')}
+            if cur_cookie:
+                h[cookie_key] = cur_cookie
+            if not any(k.lower() == 'user-agent' for k in h):
+                h['User-Agent'] = (
+                    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
+                    'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36')
+            host = (urllib.parse.urlparse(cur_url).hostname or '').lower()
+            if host.endswith('.cldisk.com') or host == 'cldisk.com':
+                h['Referer'] = 'https://pan-yz.chaoxing.com/'
+            req = urllib.request.Request(cur_url, data=cur_data, headers=h, method=cur_method)
+            try:
+                with opener.open(req, timeout=timeout) as resp:
+                    status = resp.status
+                    resp_headers = resp.headers
+                    raw_bytes = resp.read()
+            except urllib.error.HTTPError as e:
+                status = e.code
+                resp_headers = e.headers or {}
+                raw_bytes = e.read()
+            sc = resp_headers.get_all('Set-Cookie') if hasattr(resp_headers, 'get_all') else []
+            if sc:
+                all_cookies.extend(sc)
+                cur_cookie = self._merge_cookie_header(cur_cookie, sc)
+            loc = resp_headers.get('Location') if hasattr(resp_headers, 'get') else None
+            if follow and step < hops and status in (301, 302, 303, 307, 308) and loc:
+                next_url = urllib.parse.urljoin(cur_url, loc)
+                if next_url.startswith('http://'):
+                    next_url = 'https://' + next_url[7:]
+                cur_url = next_url
+                if status in (301, 302, 303):
+                    cur_method = 'GET'
+                    cur_data = None
+                    for ck in list(req_headers.keys()):
+                        if ck.lower() == 'content-type':
+                            del req_headers[ck]
+                continue
+            break
+        hdrs = {
+            'content-type': resp_headers.get('Content-Type') if hasattr(resp_headers, 'get') else '',
+            'content-disposition': resp_headers.get('Content-Disposition') if hasattr(resp_headers, 'get') else '',
+            'location': resp_headers.get('Location') if hasattr(resp_headers, 'get') else '',
+            'set-cookie': all_cookies,
+        }
+        return status, cur_url, hdrs, raw_bytes, None
+
+    def _cx_proxy(self):
+        """POST /cx_proxy {url, method, headers, body, form, binary, followRedirects, maxHops, timeout}"""
+        if os.environ.get('HFUTBOX_OFFLINE'):
+            self._json(503, {'error': 'offline (HFUTBOX_OFFLINE)'})
+            return
+        length = int(self.headers.get('Content-Length') or 0)
+        raw = self.rfile.read(length) if length else b''
+        try:
+            p = json.loads(raw.decode('utf-8')) if raw else {}
+        except ValueError:
+            self._json(400, {'error': 'bad json'})
+            return
+        url = str(p.get('url') or '')
+        if not self._cx_allowed(url):
+            self._json(403, {'error': 'host not allowed'})
+            return
+        method = str(p.get('method') or 'GET').upper()
+        binary = bool(p.get('binary'))
+        follow = p.get('followRedirects', True) is not False
+        max_hops = int(p.get('maxHops') or 8)
+        timeout = min(60, max(3, int(p.get('timeout') or 25000) // 1000))
+        headers = {str(k): str(v) for k, v in (p.get('headers') or {}).items() if str(k).lower() != 'content-length'}
+        data = None
+        if p.get('form') is not None and method != 'GET':
+            data = urllib.parse.urlencode(p['form']).encode('utf-8')
+            if not any(k.lower() == 'content-type' for k in headers):
+                headers['Content-Type'] = 'application/x-www-form-urlencoded; charset=UTF-8'
+        elif p.get('body') is not None and method != 'GET':
+            b = p.get('body')
+            if isinstance(b, (dict, list)):
+                data = json.dumps(b, ensure_ascii=False).encode('utf-8')
+                if not any(k.lower() == 'content-type' for k in headers):
+                    headers['Content-Type'] = 'application/json; charset=utf-8'
+            else:
+                data = str(b).encode('utf-8')
+        try:
+            status, final_url, hdrs, raw_bytes, err = self._cx_open(
+                url, method=method, headers=headers, data=data,
+                timeout=timeout, follow=follow, max_hops=max_hops
+            )
+            if err:
+                self._json(403, {'error': err})
+                return
+            out = {'status': status, 'url': final_url, 'headers': hdrs}
+            if binary:
+                out['b64'] = base64.b64encode(raw_bytes).decode('ascii')
+            else:
+                out['body'] = WebVpnSession._decode(raw_bytes, {'Content-Type': hdrs.get('content-type') or ''})
+            self._json(200, out)
+        except Exception as e:
+            self._json(200, {'status': 0, 'error': str(e), 'headers': {'set-cookie': []}})
+
+    def _cx_download_ticket(self):
+        """POST /cx_download_ticket {url, cookie, referer, fileName} -> {ticket}（60s 单次流式下载票据）"""
+        if os.environ.get('HFUTBOX_OFFLINE'):
+            self._json(503, {'error': 'offline (HFUTBOX_OFFLINE)'})
+            return
+        length = int(self.headers.get('Content-Length') or 0)
+        raw = self.rfile.read(length) if length else b''
+        try:
+            p = json.loads(raw.decode('utf-8')) if raw else {}
+        except ValueError:
+            self._json(400, {'error': 'bad json'})
+            return
+        url = str(p.get('url') or '')
+        if not self._cx_allowed(url):
+            self._json(403, {'error': 'host not allowed'})
+            return
+        tk = secrets.token_urlsafe(18)
+        now = time.time()
+        with _CX_DL_LOCK:
+            for k in [k for k, v in _CX_DL_TICKETS.items() if now - v[4] > 60]:
+                del _CX_DL_TICKETS[k]
+            _CX_DL_TICKETS[tk] = (
+                url,
+                str(p.get('cookie') or ''),
+                str(p.get('referer') or 'https://mooc2-ans.chaoxing.com/'),
+                str(p.get('fileName') or 'download.bin'),
+                now,
+            )
+        self._json(200, {'ticket': tk})
+
+    def _cx_download(self):
+        """GET /cx_download?ticket=...  64KB 流式透传超星课件（规避大文件 Base64 爆内存）"""
+        qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        tk = (qs.get('ticket') or [''])[0]
+        with _CX_DL_LOCK:
+            entry = _CX_DL_TICKETS.pop(tk, None)
+        if not entry:
+            self.send_error(404)
+            return
+        url, cookie, referer, file_name, _ = entry
+        opener = urllib.request.build_opener(
+            _NoRedirect,
+            urllib.request.HTTPSHandler(context=ssl.create_default_context())
+        )
+        cur_url = url
+        cur_cookie = cookie
+        cur_ref = referer
+        resp = None
+        try:
+            for _ in range(8):
+                if not self._cx_allowed(cur_url):
+                    self.send_error(403)
+                    return
+                host = (urllib.parse.urlparse(cur_url).hostname or '').lower()
+                if host.endswith('.cldisk.com') or host == 'cldisk.com':
+                    cur_ref = 'https://pan-yz.chaoxing.com/'
+                headers = {
+                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36',
+                    'Referer': cur_ref,
+                }
+                if cur_cookie:
+                    headers['Cookie'] = cur_cookie
+                req = urllib.request.Request(cur_url, headers=headers, method='GET')
+                try:
+                    resp = opener.open(req, timeout=45)
+                except urllib.error.HTTPError as e:
+                    if e.code in (301, 302, 303, 307, 308) and e.headers and e.headers.get('Location'):
+                        sc = e.headers.get_all('Set-Cookie') if hasattr(e.headers, 'get_all') else []
+                        if sc:
+                            cur_cookie = self._merge_cookie_header(cur_cookie, sc)
+                        nxt = urllib.parse.urljoin(cur_url, e.headers.get('Location'))
+                        if nxt.startswith('http://'):
+                            nxt = 'https://' + nxt[7:]
+                        cur_url = nxt
+                        continue
+                    self.send_error(e.code)
+                    return
+                break
+            if resp is None:
+                self.send_error(502)
+                return
+            try:
+                safe_name = re.sub(r'[\\/:*?"<>|\r\n\t]+', '_', file_name).strip()[:120] or 'download.bin'
+                ct = resp.headers.get('Content-Type') or 'application/octet-stream'
+                cl = resp.headers.get('Content-Length')
+                self.send_response(200)
+                self.send_header('Content-Type', ct)
+                if cl and cl.isdigit():
+                    self.send_header('Content-Length', cl)
+                self.send_header(
+                    'Content-Disposition',
+                    f"attachment; filename=\"download\"; filename*=UTF-8''{urllib.parse.quote(safe_name)}"
+                )
+                self.end_headers()
+                while True:
+                    chunk = resp.read(65536)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+            finally:
+                resp.close()
+        except Exception:
+            try:
+                self.send_error(502)
+            except Exception:
+                pass
+
     def do_GET(self):
         if self.path.startswith('/ykt_ws'):
             self._ykt_ws_relay()
+            return
+        if self.path.startswith('/cx_download'):
+            self._cx_download()
             return
         super().do_GET()
 
@@ -784,6 +1044,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self._ykt_proxy()
         elif self.path == '/ykt_ws_ticket':
             self._ykt_ws_ticket()
+        elif self.path == '/cx_proxy':
+            self._cx_proxy()
+        elif self.path == '/cx_download_ticket':
+            self._cx_download_ticket()
         else:
             self.send_error(404)
 

@@ -23,19 +23,29 @@ public class Notifier {
 
   static final String CH_POWER = "power_low";
   static final String CH_WASHER = "washer_done";
+  static final String CH_DEADLINE = "cx_deadline";
   static final String ACTION_WASHER_DONE = "com.hfutbox.app.WASHER_DONE";
+  static final String ACTION_DEADLINE_REMIND = "com.hfutbox.app.DEADLINE_REMIND";
   static final String EXTRA_LABEL = "label";
   static final String EXTRA_MODE = "mode";
   static final String EXTRA_DEV = "dev";
+  static final String EXTRA_REM_ID = "rem_id";
+  static final String EXTRA_TITLE = "rem_title";
+  static final String EXTRA_BODY = "rem_body";
+  static final String EXTRA_TAB = "rem_tab";
 
   private static final int ID_POWER = 2001;
   private static final int ID_WASHER = 2002;
+  private static final int ID_DEADLINE_BASE = 2100;
   private static final int REQ_POWER_OPEN = 31;
   private static final int REQ_WASHER_OPEN = 32;
   private static final int REQ_WASHER_ALARM = 33;
+  private static final int REQ_DEADLINE_BASE = 400;
+  private static final int MAX_DEADLINE_ALARMS = 24;
   private static final long POWER_COOLDOWN_MS = 12L * 60 * 60 * 1000;
   private static final String STATE_FILE = "notify_state.json";
   private static final String WASHER_FILE = "washer_alarm.json";
+  private static final String DEADLINE_FILE = "cx_reminders.json";
 
   static boolean canNotify(Context ctx) {
     NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -55,8 +65,11 @@ public class Notifier {
     p.setDescription("宿舍空调或照明电费低于设定阈值时提醒充值");
     NotificationChannel w = new NotificationChannel(CH_WASHER, "洗衣完成提醒", NotificationManager.IMPORTANCE_HIGH);
     w.setDescription("洗衣倒计时结束时提醒前往取衣");
+    NotificationChannel d = new NotificationChannel(CH_DEADLINE, "作业与考试提醒", NotificationManager.IMPORTANCE_HIGH);
+    d.setDescription("学习通作业、考试及待办临近截止前发出系统提醒");
     nm.createNotificationChannel(p);
     nm.createNotificationChannel(w);
+    nm.createNotificationChannel(d);
   }
 
   @SuppressWarnings("deprecation")
@@ -245,5 +258,85 @@ public class Notifier {
       return;
     }
     scheduleWasherAlarm(ctx, endAt, obj.optString("label"), obj.optString("modeName"), obj.optString("deviceNo"));
+  }
+
+  private static PendingIntent deadlineAlarmIntent(Context ctx, int slot, String remId, String title, String body, String tab) {
+    Intent i = new Intent(ctx, ReminderReceiver.class);
+    i.setAction(ACTION_DEADLINE_REMIND);
+    i.putExtra(EXTRA_REM_ID, remId == null ? "" : remId);
+    i.putExtra(EXTRA_TITLE, title == null ? "" : title);
+    i.putExtra(EXTRA_BODY, body == null ? "" : body);
+    i.putExtra(EXTRA_TAB, (tab == null || tab.isEmpty()) ? "cx" : tab);
+    return PendingIntent.getBroadcast(ctx, REQ_DEADLINE_BASE + slot, i,
+        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+  }
+
+  /** 批量同步截止提醒闹钟（自动清理旧槽位，最多挂载 24 条未来提醒） */
+  static void syncDeadlineReminders(Context ctx, String jsonArrayStr) {
+    AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+    if (am != null) {
+      for (int slot = 0; slot < MAX_DEADLINE_ALARMS; slot++) {
+        am.cancel(deadlineAlarmIntent(ctx, slot, "", "", "", "cx"));
+      }
+    }
+    org.json.JSONArray kept = new org.json.JSONArray();
+    long now = System.currentTimeMillis();
+    try {
+      org.json.JSONArray arr = (jsonArrayStr == null || jsonArrayStr.isEmpty())
+          ? new org.json.JSONArray() : new org.json.JSONArray(jsonArrayStr);
+      int slot = 0;
+      for (int i = 0; i < arr.length() && slot < MAX_DEADLINE_ALARMS; i++) {
+        JSONObject item = arr.optJSONObject(i);
+        if (item == null) continue;
+        long triggerAt = item.optLong("triggerAt", 0L);
+        if (triggerAt <= now + 5000L) continue;
+        String id = item.optString("id", "d" + slot);
+        String title = item.optString("title", "作业截止提醒");
+        String body = item.optString("body", "");
+        String tab = item.optString("tab", "cx");
+        if (am != null) {
+          PendingIntent pi = deadlineAlarmIntent(ctx, slot, id, title, body, tab);
+          if (Build.VERSION.SDK_INT >= 23) {
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi);
+          } else {
+            am.set(AlarmManager.RTC_WAKEUP, triggerAt, pi);
+          }
+        }
+        kept.put(item);
+        slot++;
+      }
+      Io.write(Io.file(ctx, DEADLINE_FILE), kept.toString());
+    } catch (Exception ignored) {}
+  }
+
+  static void notifyDeadline(Context ctx, String remId, String title, String body, String tab) {
+    if (!canNotify(ctx)) return;
+    ensureChannels(ctx);
+    NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+    if (nm == null) return;
+    Intent open = new Intent(ctx, MainActivity.class);
+    open.putExtra(TimetableWidget.EXTRA_TAB, (tab == null || tab.isEmpty()) ? "cx" : tab);
+    open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+    int nid = ID_DEADLINE_BASE + (Math.abs((remId == null ? "" : remId).hashCode()) % 90);
+    PendingIntent pi = PendingIntent.getActivity(ctx, nid, open,
+        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    String t = (title != null && !title.trim().isEmpty()) ? title.trim() : "作业即将截止";
+    String b = body == null ? "" : body.trim();
+    Notification n = newBuilder(ctx, CH_DEADLINE)
+        .setSmallIcon(R.drawable.ic_stat_notify)
+        .setContentTitle(t)
+        .setContentText(b)
+        .setStyle(new Notification.BigTextStyle().bigText(b))
+        .setContentIntent(pi)
+        .setAutoCancel(true)
+        .build();
+    nm.notify(nid, n);
+  }
+
+  static void rescheduleDeadlineRemindersIfPending(Context ctx) {
+    org.json.JSONArray arr = Io.readArr(ctx, DEADLINE_FILE);
+    if (arr != null && arr.length() > 0) {
+      syncDeadlineReminders(ctx, arr.toString());
+    }
   }
 }

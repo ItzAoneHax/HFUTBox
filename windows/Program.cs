@@ -467,7 +467,7 @@ internal sealed partial class Desktop : Form
             else a.Response=core!.Environment.CreateWebResourceResponse(null,404,"Not Found","");
             return;
         }
-        if(req.Method!="POST"||path is not ("/hx_proxy" or "/xl_proxy" or "/webvpn_proxy" or "/ykt_proxy" or "/ykt_ws_ticket"))return;
+        if(req.Method!="POST"||path is not ("/hx_proxy" or "/xl_proxy" or "/webvpn_proxy" or "/ykt_proxy" or "/ykt_ws_ticket" or "/cx_proxy" or "/cx_download_ticket"))return;
         try
         {
             using var defer=a.GetDeferral();

@@ -330,6 +330,32 @@ public class MainActivity extends Activity {
       }).start();
       return;
     }
+    if (code == REQUEST_CX_DOWNLOAD) {
+      String payload = pendingCxDownload;
+      String cb = pendingCxDownloadCb;
+      pendingCxDownload = null;
+      pendingCxDownloadCb = null;
+      if (cb == null) return;
+      if (result != RESULT_OK || data == null || data.getData() == null || payload == null) {
+        emitCxDownload(cb, "{\"state\":\"cancelled\"}");
+        return;
+      }
+      final android.net.Uri targetUri = data.getData();
+      new Thread(() -> {
+        try {
+          org.json.JSONObject p = new org.json.JSONObject(payload);
+          String url = p.optString("url", "");
+          String cookie = p.optString("cookie", "");
+          String referer = p.optString("referer", "");
+          String fileName = p.optString("fileName", "download.bin");
+          CxNet.downloadToUri(this, url, cookie, referer, targetUri, fileName,
+              ev -> emitCxDownload(cb, ev.toString()));
+        } catch (Exception e) {
+          emitCxDownload(cb, "{\"state\":\"error\",\"message\":\"下载参数无效\"}");
+        }
+      }).start();
+      return;
+    }
     if (code == ScanChromeClient.REQ_FILE && chrome != null) {
       chrome.onFileResult(result, data);
     }
@@ -337,8 +363,38 @@ public class MainActivity extends Activity {
 
   private static final int REQUEST_CSV = 7124;
   private static final int REQUEST_BIN_FILE = 7125;
+  private static final int REQUEST_CX_DOWNLOAD = 7126;
   private String pendingCsv;
   private String pendingBinB64;
+  private String pendingCxDownload;
+  private String pendingCxDownloadCb;
+
+  private void emitCxDownload(final String cb, final String json) {
+    if (web == null || cb == null) return;
+    runOnUiThread(() -> web.evaluateJavascript(cb + json + ")", null));
+  }
+
+  void chooseCxDownloadFile(String payloadJson, String jsCallback) {
+    if (pendingCxDownload != null) {
+      emitCxDownload(jsCallback, "{\"state\":\"error\",\"message\":\"已有课件正在保存\"}");
+      return;
+    }
+    try {
+      org.json.JSONObject p = new org.json.JSONObject(payloadJson);
+      String name = p.optString("fileName", "download.bin");
+      String mime = p.optString("mime", "application/octet-stream");
+      pendingCxDownload = payloadJson;
+      pendingCxDownloadCb = jsCallback;
+      startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
+          .addCategory(Intent.CATEGORY_OPENABLE)
+          .setType(mime != null && !mime.isEmpty() ? mime : "application/octet-stream")
+          .putExtra(Intent.EXTRA_TITLE, name), REQUEST_CX_DOWNLOAD);
+    } catch (Exception e) {
+      pendingCxDownload = null;
+      pendingCxDownloadCb = null;
+      emitCxDownload(jsCallback, "{\"state\":\"error\",\"message\":\"无法打开系统保存对话框\"}");
+    }
+  }
 
   void chooseCsvFile(String csv, String name) {
     if (pendingCsv != null) return;

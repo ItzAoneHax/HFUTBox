@@ -16,7 +16,7 @@
 
 面向合肥工业大学（合肥校区 / 宣城校区）学生的综合校园服务工具，基于原生 HTML、CSS 与 JavaScript 构建，支持浏览器、Android 和 Windows x64。
 
-当前版本：`v4.3.0`（`versionCode: 81`，Android 和 Windows x64）
+当前版本：`v4.4.0`（`versionCode: 82`，Android 和 Windows x64）
 开源仓库：[ItzAoneHax/HFUTBox](https://github.com/ItzAoneHax/HFUTBox)
 
 ## 界面预览
@@ -54,12 +54,14 @@
 - **浴室热水（凯路水控）**：支持合肥/宣城校区按手机号查询余额与校园卡充值。
 - **校园卡服务**：付款码、认证码、卡包选卡、消费账单明细、挂失/解挂、卡片密码修改（安全键盘）、绑定卡片、商户流水与学校侧缴费记录筛选。
 
-### 教务与雨课堂
+### 教务、雨课堂与学习通
 - **信息门户（WebVPN）**：统一认证登录、端侧离线验证码识别（Windows 和 Android 内置 ONNX Runtime 与 ddddocr 模型）、成绩单筛选排序、考试安排倒计时、图书馆与校方日程。
 - **学工系统（原生内置）**：内置学工桌面及全部 11 个站内子页——节假日离返校（支持新建/修改多段去向、回家住址回填、地区检索、审核流程、撤回与延期返校）、通知公告（栏目筛选、搜索、正文安全渲染、附件下载与已读/已办理）、学工消息与平台检索、学生请假（含学风请假申请/审核流/撤回/删除）、宿舍住宿、综合测评（指标与班均对比条及公示）、奖学金、荣誉称号、困难生认定、勤工助学（含薪资明细与空余时间配置）与助学贷款。
 - **雨课堂**：支持长江版、通用版、荷塘 Pro 与黄河版四节点切换与延迟测速；微信扫码、短信与密码登录及多账号切换；实时课堂 WebSocket 联动、免扫码与动态二维码签到、自动签到、课件随堂跟页与导出 PDF、全题型答题与补交、主观题多图上传、随堂点名提醒、历史回放、出勤统计、本地 OpenAI 兼容 AI 随堂参考、题库校准与错题重练。
 
 在「雨课堂 → 我的课程」切换在学与已归档课程，按课程名、教师或班级搜索。进入课程后可以按日期或标题查找已加载的课堂与课件，继续查看更早的记录。没有签到记录也能打开老师对学生开放的课件和录播。课件支持从上次阅读页继续，也可以在「标记」中回看本份课件的收藏和疑问页。
+
+- **超星学习通**：支持学习通扫码（手机端支持存图相册扫码）与手机号密码登录、多账号切换与离线缓存；统一浏览在学/归档课程的「资料区」（多级子目录、分页与流式下载）与「章节嵌入式课件」，支持教师禁下载课件导出为单份 PDF；跨课程聚合未交作业、在线考试倒计时与课程通知，可一键或自动同步至工大盒子待办清单并触发截止前本地系统提醒（Android `AlarmManager` 定时通知含开机重排、Windows 托盘提醒）。
 
 ### 校园工具与外观定制
 - **实用工具**：番茄专注（与首页实时状态联动、每周统计）、倒数日、绩点模拟器（支持从成绩单导入及 4.3 / 4.0 换算）、灵感签（答案之书与食堂转盘）。
@@ -104,7 +106,7 @@
 python server.py
 ```
 
-启动后访问 <http://127.0.0.1:8734>。`server.py` 同时提供静态页面与本地接口转发（`/hx_proxy`、`/webvpn_proxy`、`/xl_proxy`、`/ykt_proxy` 与雨课堂 WebSocket 中继 `/ykt_ws`）。请仅在可信本机/局域网环境运行，勿直接暴露到公网。
+启动后访问 <http://127.0.0.1:8734>。`server.py` 同时提供静态页面与本地接口转发（`/hx_proxy`、`/webvpn_proxy`、`/xl_proxy`、`/ykt_proxy`、`/cx_proxy`、`/cx_download` 与雨课堂 WebSocket 中继 `/ykt_ws`）。请仅在可信本机/局域网环境运行，勿直接暴露到公网。
 
 ## 从源码构建 Android APK
 
@@ -165,6 +167,7 @@ node tools/upgrade-regression.cjs
 node tools/ykt-regression.cjs
 node tools/ykt-courses-regression.cjs
 node tools/xg-regression.cjs
+node tools/cx-regression.cjs
 ```
 
 部分测试依赖 Playwright 与 Edge（可通过环境变量 `HX_BROWSER` 指定其他 Chromium 通道，`HX_SHOTS` 指定截图输出目录）。测试全程屏蔽外部 HTTP 请求，仅使用本地夹具数据。
@@ -178,6 +181,7 @@ css/
   app.css                   基础布局、主题、组件与动效
   appearance.css            主题色、字号、间距、插画与更新弹层样式
   ykt.css                   雨课堂页面样式
+  cx.css                    超星学习通页面样式
   xg.css                    学工系统内置子页样式
   onboarding.css            新用户多页引导向导样式
   campus-sc.woff2           Noto Sans SC 可变字体子集（SIL OFL 1.1）
@@ -192,6 +196,7 @@ js/
   icons.js                  内置 IconPark 矢量图标库
   tools.js                  番茄专注、倒数日、绩点模拟与灵感签
   ykt.js / ykt-ui.js        雨课堂协议层与交互界面
+  cx.js / cx-ui.js          超星学习通协议层与交互界面
   updater.js                GitHub Releases 自动更新模块
   onboarding.js             新用户多页引导与各账号配置向导
   app.js                    路由、页面渲染与业务交互

@@ -23,6 +23,8 @@ class Backend(server.Handler):
         # Single-use, 60s tickets are issued by the authenticated POST below.
         if self.path.startswith('/ykt_ws?') and self.headers.get('Origin') == 'https://hfutbox.local':
             self._ykt_ws_relay()
+        elif self.path.startswith('/cx_download?') and secrets.compare_digest(self.headers.get('X-Box', ''), key):
+            self._cx_download()
         else:
             self.send_error(403)
 

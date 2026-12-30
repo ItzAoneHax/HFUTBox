@@ -158,6 +158,13 @@ internal sealed partial class Desktop
                             var body = root.TryGetProperty("body", out var bEl) ? bEl.GetString() ?? "" : "";
                             ShowDesktopNotice(title, body);
                         }
+                        else if (action == "cxDownload")
+                        {
+                            var ticket = root.TryGetProperty("ticket", out var tkEl) ? tkEl.GetString() ?? "" : "";
+                            var fileName = root.TryGetProperty("fileName", out var fnEl) ? fnEl.GetString() ?? "download" : "download";
+                            var dlId = root.TryGetProperty("id", out var idEl) ? idEl.GetString() ?? "" : "";
+                            await StreamCxDownload(ticket, fileName, dlId);
+                        }
                     }
                     break;
                 case "check":
@@ -177,6 +184,78 @@ internal sealed partial class Desktop
             var msg = ex is InvalidDataException ? "更新校验失败" : "无法连接更新服务";
             if (cmd=="check") Reply(new {type="check",ok=false,error=msg});
             else if (cmd=="download") Reply(new {type="download",state=ex is OperationCanceledException?"cancelled":"error",message=msg});
+        }
+    }
+    async Task StreamCxDownload(string ticket, string fileName, string dlId)
+    {
+        if (string.IsNullOrWhiteSpace(ticket) || !ticket.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_'))
+        {
+            Reply(new { type = "cxDownload", id = dlId, state = "error", message = "下载票据无效" });
+            return;
+        }
+        var cleanName = string.Concat((fileName ?? "download.bin").Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c)).Trim();
+        if (string.IsNullOrEmpty(cleanName)) cleanName = "download.bin";
+        using var dlg = new SaveFileDialog
+        {
+            FileName = cleanName,
+            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            Filter = "所有文件 (*.*)|*.*"
+        };
+        var ext = Path.GetExtension(cleanName);
+        if (!string.IsNullOrEmpty(ext))
+        {
+            dlg.DefaultExt = ext.TrimStart('.');
+            dlg.Filter = $"{ext.TrimStart('.').ToUpperInvariant()} 文件 (*{ext})|*{ext}|所有文件 (*.*)|*.*";
+        }
+        if (dlg.ShowDialog(this) != DialogResult.OK || string.IsNullOrWhiteSpace(dlg.FileName))
+        {
+            Reply(new { type = "cxDownload", id = dlId, state = "cancelled" });
+            return;
+        }
+        var targetPath = dlg.FileName;
+        var savedName = Path.GetFileName(targetPath);
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, $"/cx_download?ticket={Uri.EscapeDataString(ticket)}");
+            using var resp = await backend.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, lifetime.Token);
+            if (!resp.IsSuccessStatusCode)
+            {
+                Reply(new { type = "cxDownload", id = dlId, state = "error", message = $"下载失败（{(int)resp.StatusCode}）" });
+                return;
+            }
+            var total = resp.Content.Headers.ContentLength ?? -1L;
+            using var input = await resp.Content.ReadAsStreamAsync(lifetime.Token);
+            using var output = File.Create(targetPath);
+            var buf = new byte[65536];
+            long loaded = 0;
+            long lastPct = -1;
+            long lastReport = 0;
+            int n;
+            while ((n = await input.ReadAsync(buf, lifetime.Token)) > 0)
+            {
+                await output.WriteAsync(buf.AsMemory(0, n), lifetime.Token);
+                loaded += n;
+                if (total > 0)
+                {
+                    var pct = loaded * 100 / total;
+                    if (pct != lastPct)
+                    {
+                        lastPct = pct;
+                        Reply(new { type = "cxDownload", id = dlId, state = "progress", loaded, total, percent = pct });
+                    }
+                }
+                else if (loaded - lastReport >= 262144)
+                {
+                    lastReport = loaded;
+                    Reply(new { type = "cxDownload", id = dlId, state = "progress", loaded, total = -1, percent = -1 });
+                }
+            }
+            Reply(new { type = "cxDownload", id = dlId, state = "done", name = savedName, loaded });
+        }
+        catch (Exception ex) when (!lifetime.IsCancellationRequested)
+        {
+            try { if (File.Exists(targetPath)) File.Delete(targetPath); } catch { }
+            Reply(new { type = "cxDownload", id = dlId, state = "error", message = ex.Message });
         }
     }
     internal void ApplyUpdate()
