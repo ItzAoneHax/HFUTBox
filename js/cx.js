@@ -16,7 +16,8 @@ window.CX = (() => {
     cache: 'cx.cache.v1',
     downloaded: 'cx.downloaded.v1',
     notified: 'cx.notified.v1',
-    reminders: 'cx.reminders.v1'
+    reminders: 'cx.reminders.v1',
+    courseMap: 'cx.coursemap.v1'
   };
 
   const DEFAULT_PREFS = {
@@ -731,6 +732,7 @@ window.CX = (() => {
     }
     const res = await authedRequest({ url, method: 'GET', headers: { Referer: tok.referer } });
     const parsed = parseMaterialsHtml(res.body || '', course);
+    recordMaterialsIndex(course, parsed.items, 'materials');
     // 根目录记录基线，用于识别后续上新课件
     if (!dataId && page === 1) {
       const cache = getCache() || {};
@@ -846,6 +848,7 @@ window.CX = (() => {
       // 如果页面中没有多卡片标记就只读 num=0
       if (!/num=1/.test(res.body || '') && num === 0) break;
     }
+    recordMaterialsIndex(course, docs, 'chapters');
     return docs;
   }
 
@@ -1200,6 +1203,7 @@ window.CX = (() => {
       items.push({
         id: `${course.courseId}:${workId}`,
         workId,
+        courseKey: course.key || `${course.courseId}:${course.clazzId}`,
         courseId: course.courseId,
         clazzId: course.clazzId,
         courseName: course.name,
@@ -1320,6 +1324,7 @@ window.CX = (() => {
       items.push({
         id: `${course.courseId}:exam:${examId}`,
         examId,
+        courseKey: course.key || `${course.courseId}:${course.clazzId}`,
         courseId: course.courseId,
         clazzId: course.clazzId,
         courseName: course.name,
@@ -1506,6 +1511,7 @@ window.CX = (() => {
     const due = dueIso || item.dueIso || '';
     const idx = tasks.findIndex(t => t.sourceId === sid);
     const leads = Array.isArray(leadHours) ? leadHours : getPrefs().remindLeads;
+    const ck = item.courseKey || (item.courseId && item.clazzId ? `${item.courseId}:${item.clazzId}` : '');
     if (idx >= 0) {
       tasks[idx] = {
         ...tasks[idx],
@@ -1515,6 +1521,9 @@ window.CX = (() => {
         done: item.state === 'done' || item.state === 'pending' ? true : tasks[idx].done,
         source: 'cx',
         sourceId: sid,
+        cxKind: kind,
+        cxWorkId: String(item.id || ''),
+        cxCourseKey: ck || tasks[idx].cxCourseKey || '',
         remindLeads: leads
       };
     } else {
@@ -1525,6 +1534,9 @@ window.CX = (() => {
         due,
         source: 'cx',
         sourceId: sid,
+        cxKind: kind,
+        cxWorkId: String(item.id || ''),
+        cxCourseKey: ck,
         remindLeads: leads
       });
     }
@@ -1597,6 +1609,7 @@ window.CX = (() => {
       const isPendingWork = item.state === 'todo' || (kind === 'exam' && item.state === 'upcoming');
       if (isPendingWork) {
         const text = kind === 'exam' ? `[考试] ${item.title}` : item.title;
+        const ck = item.courseKey || (item.courseId && item.clazzId ? `${item.courseId}:${item.clazzId}` : '');
         if (idx == null) {
           tasks.unshift({
             done: false,
@@ -1605,13 +1618,26 @@ window.CX = (() => {
             due: item.dueIso || '',
             source: 'cx',
             sourceId: sid,
+            cxKind: kind,
+            cxWorkId: String(item.id || ''),
+            cxCourseKey: ck,
             remindLeads: leads
           });
           changed = true;
         } else {
           const cur = tasks[idx];
-          if ((item.dueIso && cur.due !== item.dueIso) || cur.course !== (item.courseName || '')) {
-            tasks[idx] = { ...cur, due: item.dueIso || cur.due, course: item.courseName || cur.course };
+          if ((item.dueIso && cur.due !== item.dueIso)
+            || cur.course !== (item.courseName || '')
+            || (ck && cur.cxCourseKey !== ck)
+            || !cur.cxWorkId) {
+            tasks[idx] = {
+              ...cur,
+              due: item.dueIso || cur.due,
+              course: item.courseName || cur.course,
+              cxKind: cur.cxKind || kind,
+              cxWorkId: cur.cxWorkId || String(item.id || ''),
+              cxCourseKey: ck || cur.cxCourseKey || ''
+            };
             changed = true;
           }
         }
@@ -1652,7 +1678,9 @@ window.CX = (() => {
           leadHours: h,
           title: `${t.course ? t.course + ' · ' : ''}作业即将截止`,
           body: `${t.text} 将于 ${t.due.replace('T', ' ')} 截止（剩余约 ${h} 小时）`,
-          tab: t.source === 'cx' ? 'cx' : 'tasks'
+          tab: t.source === 'cx'
+            ? (t.cxWorkId && t.cxKind === 'work' ? `cxwork:${t.cxWorkId}` : 'cx:works')
+            : 'tasks'
         });
       });
     });
@@ -1672,7 +1700,7 @@ window.CX = (() => {
           leadHours: h,
           title: `${it.courseName || '学习通'} · ${label === 'exam' ? '考试提醒' : '作业截止提醒'}`,
           body: `${it.title} 将于 ${(it.dueIso || '').replace('T', ' ')} 截止`,
-          tab: 'cx'
+          tab: label === 'work' && it.id ? `cxwork:${it.id}` : 'cx:works'
         });
       });
     };
@@ -1722,6 +1750,168 @@ window.CX = (() => {
     return future;
   }
 
+  /* =========================================================
+   * 11. 跨模块索引、课程映射与本地搜索（零额外网络请求）
+   * ========================================================= */
+  function touchRecentCourse(courseKey) {
+    if (!courseKey) return;
+    const cache = getCache();
+    if (!cache) return;
+    const prev = Array.isArray(cache.recentCourses) ? cache.recentCourses : [];
+    const next = [String(courseKey), ...prev.filter(k => String(k) !== String(courseKey))].slice(0, 6);
+    patchCache({ recentCourses: next });
+  }
+
+  function recordMaterialsIndex(course, items, sourceKind = 'materials') {
+    if (!course || !course.key || !Array.isArray(items) || !items.length) return;
+    const files = items.filter(it => it && it.kind !== 'folder' && it.name);
+    if (!files.length) return;
+    const cache = getCache() || {};
+    const prevMap = { ...(cache.materialsIndex || {}) };
+    const existing = Array.isArray(prevMap[course.key]) ? prevMap[course.key] : [];
+    const byId = new Map(existing.map(x => [String(x.id), x]));
+    files.forEach(it => {
+      byId.set(String(it.id), {
+        id: String(it.id),
+        objectId: String(it.objectId || ''),
+        name: String(it.name),
+        ext: String(it.ext || ''),
+        sizeText: String(it.sizeText || ''),
+        allowDownload: it.allowDownload !== false,
+        sourceKind,
+        courseKey: course.key,
+        courseName: course.name || ''
+      });
+    });
+    prevMap[course.key] = Array.from(byId.values()).slice(-60);
+    patchCache({ materialsIndex: prevMap });
+  }
+
+  function normalizeCourseName(name) {
+    return String(name || '')
+      .normalize('NFKC')
+      .toLowerCase()
+      .replace(/[（(【\[][^）)\]】]*[）)\]】]/g, '')
+      .replace(/[（(].*$/g, '')
+      .replace(/[\s·•—\-_.,，、:：;；]+/g, '')
+      .replace(/[ⅠⅡⅢⅣⅤⅥ123456]+$/g, '');
+  }
+
+  function getCourseMap() {
+    return readJson(KEYS.courseMap, {});
+  }
+
+  function bindTimetableCourse(timetableName, courseKey) {
+    const k = normalizeCourseName(timetableName);
+    if (!k || !courseKey) return;
+    const m = getCourseMap();
+    m[k] = String(courseKey);
+    writeJson(KEYS.courseMap, m);
+  }
+
+  function unbindTimetableCourse(timetableName) {
+    const k = normalizeCourseName(timetableName);
+    if (!k) return;
+    const m = getCourseMap();
+    if (k in m) {
+      delete m[k];
+      writeJson(KEYS.courseMap, m);
+    }
+  }
+
+  function findCourseByKey(courseKey) {
+    if (!courseKey) return null;
+    const courses = getCache()?.courses || [];
+    return courses.find(c => String(c.key) === String(courseKey)) || null;
+  }
+
+  function findCourseForTimetable(courseName, teacher = '') {
+    const courses = getCache()?.courses || [];
+    if (!courses.length || !courseName) return null;
+    const norm = normalizeCourseName(courseName);
+    if (!norm) return null;
+    const mappedKey = getCourseMap()[norm];
+    if (mappedKey) {
+      const hit = courses.find(c => String(c.key) === String(mappedKey));
+      if (hit) return { course: hit, exact: true, mapped: true };
+    }
+    const teachers = String(teacher || '').split(/[、,，/\s]+/).map(x => x.trim()).filter(Boolean);
+    let best = null;
+    let bestScore = 0;
+    for (const c of courses) {
+      const cn = normalizeCourseName(c.name);
+      if (!cn) continue;
+      let score = 0;
+      if (cn === norm) score = 100;
+      else if (cn.length >= 2 && norm.length >= 2 && (cn.includes(norm) || norm.includes(cn))) {
+        score = 65 + Math.min(20, Math.round(20 * Math.min(cn.length, norm.length) / Math.max(cn.length, norm.length)));
+      }
+      if (!score) continue;
+      if (!c.archived) score += 12;
+      if (teachers.length && c.teacher && teachers.some(t => c.teacher.includes(t))) score += 18;
+      if (score > bestScore) { bestScore = score; best = c; }
+    }
+    return best ? { course: best, exact: bestScore >= 100, mapped: false } : null;
+  }
+
+  function findWorkForTask(task) {
+    if (!task) return null;
+    const cache = getCache();
+    if (!cache) return null;
+    const sid = String(task.sourceId || '');
+    const m = sid.match(/^cx:work:(.+)$/);
+    const wid = String(task.cxWorkId || (m ? m[1] : ''));
+    const works = flattenWorks(cache);
+    if (wid) {
+      const byId = works.find(w => String(w.id) === wid);
+      if (byId) return byId;
+    }
+    if (task.course && task.text) {
+      return works.find(w => w.title === task.text && w.courseName === task.course) || null;
+    }
+    return null;
+  }
+
+  function findWorkById(workId) {
+    if (!workId) return null;
+    const cache = getCache();
+    if (!cache) return null;
+    const q = String(workId);
+    return flattenWorks(cache).find(w => String(w.id) === q || String(w.workId) === q) || null;
+  }
+
+  function searchLocal(query) {
+    const q = String(query || '').normalize('NFKC').trim().toLowerCase();
+    if (!q || !getSession()) return { courses: [], files: [], notices: [] };
+    const cache = getCache();
+    if (!cache) return { courses: [], files: [], notices: [] };
+    const words = q.split(/\s+/).filter(Boolean);
+    const hit = (...fields) => {
+      const hay = fields.join(' ').normalize('NFKC').toLowerCase();
+      return words.every(w => hay.includes(w));
+    };
+    const courses = (cache.courses || [])
+      .filter(c => hit(c.name, c.teacher, c.className))
+      .sort((a, b) => Number(!!a.archived) - Number(!!b.archived))
+      .slice(0, 5);
+    const files = [];
+    const idxMap = cache.materialsIndex || {};
+    for (const arr of Object.values(idxMap)) {
+      if (!Array.isArray(arr)) continue;
+      for (const f of arr) {
+        if (hit(f.name, f.ext, f.courseName)) {
+          files.push(f);
+          if (files.length >= 6) break;
+        }
+      }
+      if (files.length >= 6) break;
+    }
+    const notices = (cache.notices || [])
+      .filter(n => hit(n.title, n.content, n.sender))
+      .slice(0, 4);
+    return { courses, files, notices };
+  }
+
   return {
     subscribe,
     encryptAesCbc,
@@ -1741,6 +1931,15 @@ window.CX = (() => {
     getCache,
     isDownloaded,
     markDownloaded,
+    touchRecentCourse,
+    normalizeCourseName,
+    bindTimetableCourse,
+    unbindTimetableCourse,
+    findCourseByKey,
+    findCourseForTimetable,
+    findWorkForTask,
+    findWorkById,
+    searchLocal,
     initQrLogin,
     pollQrStatus,
     loginWithPassword,

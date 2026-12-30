@@ -124,8 +124,29 @@ const errors = [];
     assert.match(await p.innerText('#page-obykt .ob-bound-card'), /张同学/);
     await shot(p, 'ob-ykt-bound');
 
-    // Step 5: 生活服务（笑联登录 + 手机号一键同步到浴室）
+    // Step 5: 超星学习通（自动预填手机号 + 密码登录 + 自动同步开关）
     await p.click('#obYktNext');
+    await p.waitForSelector('#page-obcx.active');
+    await p.click('#obCxAutoSw');
+    assert.equal(await p.evaluate(() => CX.getPrefs().autoSyncTasks), false);
+    await p.click('#obCxAutoSw');
+    assert.equal(await p.evaluate(() => CX.getPrefs().autoSyncTasks), true);
+    await p.click('#obCxSeg [data-value="pwd"]');
+    assert.equal(await p.inputValue('#obCxPhone'), '13800138000');
+    await p.evaluate(() => {
+      CX.loginWithPassword = async (phone) => CX.saveSession({
+        uid: '40280001', name: '林同学', school: '合肥工业大学', cookie: 'UID=40280001; vc3=mock'
+      });
+      CX.getCourses = async () => [];
+    });
+    await p.fill('#obCxPwd', 'CxPass123');
+    await p.click('#obCxPwdGo');
+    await p.waitForSelector('#obCxNext');
+    assert.match(await p.innerText('#page-obcx .ob-bound-card'), /林同学/);
+    await shot(p, 'ob-cx-bound');
+
+    // Step 6: 生活服务（笑联登录 + 手机号一键同步到浴室）
+    await p.click('#obCxNext');
     await p.waitForSelector('#page-oblife.active');
     assert.equal(await p.inputValue('#obXlMobile'), '13800138000');
     await p.evaluate(() => {
@@ -143,9 +164,9 @@ const errors = [];
     assert.equal(await p.inputValue('#obBathPhone'), '13800138000');
     await p.click('#obLifeSave');
 
-    // Step 6: 完成页（4/4 配置汇总 + 外观速配 + 进入首页）
+    // Step 7: 完成页（5/5 配置汇总 + 外观速配 + 进入首页）
     await p.waitForSelector('#page-obdone.active');
-    assert.match(await p.innerText('.ob-done-count'), /4 \/ 4/);
+    assert.match(await p.innerText('.ob-done-count'), /5 \/ 5/);
     await p.click('[data-ob-accent="jade"]');
     assert.equal(await p.getAttribute('html', 'data-accent'), 'jade');
     await shot(p, 'ob-done');
@@ -160,7 +181,8 @@ const errors = [];
 
     // Re-entry from Me -> 账号配置向导 & back navigation
     await p.click('[data-tab="me"]');
-    assert.match(await p.innerText('#meGuide'), /4 \/ 4 已配置/);
+    assert.match(await p.innerText('#meCx'), /林同学/);
+    assert.match(await p.innerText('#meGuide'), /5 \/ 5 已配置/);
     await p.click('#meGuide');
     await p.waitForSelector('#page-onboarding.active');
     assert.equal((await p.innerText('#navObSkip')).trim(), '返回首页');
@@ -185,7 +207,7 @@ const errors = [];
       } else {
         await p.evaluate(() => { Store.updateSettings({ textSize: 'normal', density: 'normal' }); Appearance.apply(); });
       }
-      for (const tab of ['onboarding', 'obhuixin', 'obportal', 'obykt', 'oblife', 'obdone']) {
+      for (const tab of ['onboarding', 'obhuixin', 'obportal', 'obykt', 'obcx', 'oblife', 'obdone']) {
         await p.goto(url + '?ov=' + tab + '#' + tab);
         await p.waitForTimeout(80);
         const overflow = await p.evaluate(() => {

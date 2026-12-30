@@ -1,9 +1,10 @@
 /* =========================================================
- * 新用户引导模块（6 个独立步骤页面）
+ * 新用户引导模块（7 个独立步骤页面）
  *  - onboarding : 欢迎、校区选择与账号清单总览
  *  - obhuixin   : 慧新易校与宿舍双表电费绑定
  *  - obportal   : 信息门户（WebVPN 统一认证）登录
  *  - obykt      : 雨课堂（节点 + 微信扫码/短信/密码 + 自动签到）
+ *  - obcx       : 超星学习通（扫码/手机号密码 + 课件与作业提醒）
  *  - oblife     : 宿舍生活服务（智慧笑联洗衣机 + 凯路水控浴室）
  *  - obdone     : 配置汇总、外观速配与进入首页
  * ========================================================= */
@@ -15,6 +16,7 @@ window.OnboardingUI = (() => {
     { route: 'obhuixin',   key: 'huixin',  title: '慧新易校', short: '慧新易校', sub: '校园卡与宿舍电费' },
     { route: 'obportal',   key: 'portal',  title: '统一认证', short: '信息门户', sub: '课表、成绩与学工' },
     { route: 'obykt',      key: 'ykt',     title: '雨课堂',   short: '雨课堂', sub: '上课提醒与自动签到' },
+    { route: 'obcx',       key: 'cx',      title: '学习通',   short: '学习通', sub: '课件下载与作业提醒' },
     { route: 'oblife',     key: 'life',    title: '生活服务', short: '洗衣与浴室', sub: '笑联洗衣与热水充值' },
     { route: 'obdone',     key: 'done',    title: '配置完成', short: '配置完成', sub: '外观速配与汇总' }
   ];
@@ -34,17 +36,23 @@ window.OnboardingUI = (() => {
     editPortal: false,
     editYkt: false,
     yktTab: 'qr',
+    editCx: false,
+    cxTab: 'qr',
     xlTab: 'pwd'
   };
 
   /* 异步轮询与倒计时句柄（切页时统一清理，防内存/回调泄漏） */
   let yktQrAbort = null;
   let yktSmsTimer = null;
+  let cxQrTimer = null;
+  let cxQrGen = 0;
   let xlSmsTimer = null;
 
   function cleanup() {
     if (yktQrAbort) { yktQrAbort.abort = true; yktQrAbort = null; }
     if (yktSmsTimer) { clearInterval(yktSmsTimer); yktSmsTimer = null; }
+    if (cxQrTimer) { clearTimeout(cxQrTimer); cxQrTimer = null; }
+    cxQrGen++;
     if (xlSmsTimer) { clearInterval(xlSmsTimer); xlSmsTimer = null; }
   }
 
@@ -57,6 +65,7 @@ window.OnboardingUI = (() => {
     draft.cardOnly = false;
     draft.editPortal = false;
     draft.editYkt = false;
+    draft.editCx = false;
   }
 
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({
@@ -85,6 +94,9 @@ window.OnboardingUI = (() => {
     const ptOk = !!(s.webvpnUser || '').trim();
     const yktSess = window.YKT ? YKT.getSession() : null;
     const yktOk = !!(yktSess && !yktSess.isExpired);
+    const cxSess = window.CX ? CX.getSession() : null;
+    const cxOk = !!(cxSess && !cxSess.isExpired);
+    const cxCourses = cxOk && window.CX ? (CX.getCache()?.courses || []).filter(c => !c.archived).length : 0;
     const xlAuth = window.Xiaolian ? Xiaolian.auth() : null;
     const hasWPhone = /^1\d{10}$/.test((s.washerPhone || '').trim());
     const hasBPhone = /^1\d{10}$/.test((s.bathPhone || '').trim());
@@ -116,6 +128,13 @@ window.OnboardingUI = (() => {
         badge: yktOk ? '已登录' : '未登录',
         desc: '实时上课提醒、自动签到、随堂课件同步与题库重温',
         detail: yktOk ? `${yktSess.name || '已登录'} · ${YKT.serverOf(yktSess.server).short}` : '支持微信扫码、短信或密码登录'
+      },
+      {
+        key: 'cx', route: 'obcx', name: '超星学习通', icon: 'cx', ink: '#1888BA',
+        ok: cxOk,
+        badge: cxOk ? '已登录' : (cxSess?.isExpired ? '已过期' : '未登录'),
+        desc: '课程资料与章节课件下载、作业截止提醒与课程通知',
+        detail: cxOk ? `${cxSess.name || '已登录'}${cxCourses ? ` · ${cxCourses} 门在学` : ''}` : '支持学习通扫码（可存图相册扫码）或手机号密码登录'
       },
       {
         key: 'life', route: 'oblife', name: '洗衣机与浴室热水', icon: 'washer', ink: '#12947F',
@@ -279,6 +298,7 @@ window.OnboardingUI = (() => {
         <button data-ob-go="obhuixin" id="obCardGoal">${I.card}用校园卡</button>
         <button data-ob-go="obhuixin">${I.zap}交电费</button>
         <button data-ob-go="obykt">${I.rain}进雨课堂</button>
+        <button data-ob-go="obcx">${I.cx}学习通课件</button>
         <button data-ob-go="oblife">${I.washer}洗衣与热水</button>
       </div>
       <div class="ob-actions">
@@ -306,7 +326,7 @@ window.OnboardingUI = (() => {
       btn.onclick = () => {
         const [tab,label] = ({
           obportal:['timetable','打开课表'], obhuixin:btn.id==='obCardGoal' ? ['home','查看校园卡余额'] : ['overview','查看宿舍用电'],
-          obykt:['ykt','进入雨课堂'], oblife:['home','保存并进入首页']
+          obykt:['ykt','进入雨课堂'], obcx:['cx','进入学习通'], oblife:['home','保存并进入首页']
         })[btn.dataset.obGo];
         draft.goal = {route:btn.dataset.obGo,tab,label};
         draft.cardOnly = btn.id === 'obCardGoal' && !ctx.isReal();
@@ -816,7 +836,7 @@ window.OnboardingUI = (() => {
             <b>${esc(sess.name || '雨课堂已登录')}</b>
             <small>${esc(window.YKT ? YKT.serverOf(sess.server).name : '')}${sess.school ? ' · ' + esc(sess.school) : ''}</small>
           </div>
-          <span class="ykt-pill ok">在线</span>
+          <span class="cx-tag ok">在线</span>
         </div>
         <div class="ob-bound-foot">
           <span>支持多节点切换与多账号管理</span>
@@ -825,7 +845,7 @@ window.OnboardingUI = (() => {
       </div>
       ${autoRowHtml}
       <div class="ob-actions">
-        <button class="btn primary" id="obYktNext">下一步：洗衣机与浴室 ${ctx.TT_CHEV_R}</button>
+        <button class="btn primary" id="obYktNext">下一步：超星学习通 ${ctx.TT_CHEV_R}</button>
         <div class="ob-actions-row">
           <button class="btn ghost" id="obYktPrev">上一步</button>
         </div>
@@ -896,14 +916,14 @@ window.OnboardingUI = (() => {
         draft.editYkt = true;
         renderYkt(p, ctx);
       };
-      wireNext(p.querySelector('#obYktNext'),ctx,'oblife');
+      wireNext(p.querySelector('#obYktNext'),ctx,'obcx');
       return;
     }
 
     p.querySelector('#obYktSkip').onclick = () => {
       cleanup();
       draft.editYkt = false;
-      ctx.switchTab('oblife', true, false);
+      ctx.switchTab('obcx', true, false);
     };
     const cancelBtn = p.querySelector('#obYktCancelEdit');
     if (cancelBtn) cancelBtn.onclick = () => {
@@ -1093,7 +1113,268 @@ window.OnboardingUI = (() => {
   }
 
   /* =========================================================
-   * 5. 洗衣机（智慧笑联）与浴室热水（凯路水控） (#oblife)
+   * 5. 超星学习通（扫码 / 手机号密码 + 自动作业提醒） (#obcx)
+   * ========================================================= */
+  function renderCx(p, ctx) {
+    cleanup();
+    const I = ctx.I;
+    const sess = window.CX ? CX.getSession() : null;
+    const loggedIn = !!(sess && !sess.isExpired);
+    const showForm = !loggedIn || draft.editCx;
+    const prefs = window.CX ? CX.getPrefs() : { autoSyncTasks: true };
+    const savedCount = window.CX ? CX.getAccounts().length : 0;
+    const activeCourses = loggedIn && window.CX ? (CX.getCache()?.courses || []).filter(c => !c.archived).length : 0;
+    let loginTab = draft.cxTab || 'qr';
+
+    const autoRowHtml = `
+      <div class="ob-switch-row" style="margin-bottom:14px">
+        <div class="ob-switch-txt">
+          <b>自动同步待交作业到待办清单</b>
+          <small>登录与刷新后自动汇总截止时间并开启截止前本机提醒</small>
+        </div>
+        <button type="button" class="ios-switch${prefs.autoSyncTasks ? ' on' : ''}" id="obCxAutoSw" role="switch" aria-checked="${!!prefs.autoSyncTasks}" aria-label="自动同步待交作业到待办清单"></button>
+      </div>`;
+
+    const boundHtml = !loggedIn ? '' : `
+      <div class="ob-bound-card">
+        <div class="ob-bound-top">
+          <span class="ob-bound-badge">${I.tick}</span>
+          <div class="ob-bound-info">
+            <b>${esc(sess.name || '学习通已登录')}</b>
+            <small>${esc([sess.school || '超星学习通', activeCourses ? `${activeCourses} 门在学课程` : ''].filter(Boolean).join(' · '))}</small>
+          </div>
+          <span class="cx-tag ok">在线</span>
+        </div>
+        <div class="ob-bound-foot">
+          <span>支持多账号切换与课程课件离线索引</span>
+          <button class="text-link" id="obCxEdit">切换 / 添加账号</button>
+        </div>
+      </div>
+      ${autoRowHtml}
+      <div class="ob-actions">
+        <button class="btn primary" id="obCxNext">下一步：洗衣机与浴室 ${ctx.TT_CHEV_R}</button>
+        <div class="ob-actions-row">
+          <button class="btn ghost" id="obCxPrev">上一步</button>
+        </div>
+      </div>`;
+
+    const formHtml = `
+      <section class="card">
+        <div class="ob-form" id="obCxForm">
+          <div class="seg" id="obCxSeg" role="group" aria-label="学习通登录方式">
+            <button type="button" class="seg-item${loginTab === 'qr' ? ' active' : ''}" data-value="qr">学习通扫码</button>
+            <button type="button" class="seg-item${loginTab === 'pwd' ? ' active' : ''}" data-value="pwd">手机号密码</button>
+          </div>
+          <div id="obCxTabBody"></div>
+          ${savedCount > 0 ? `<button type="button" class="btn ghost" id="obCxSavedBtn">选择已有账号 (${savedCount})</button>` : ''}
+          ${loggedIn ? '<button type="button" class="btn ghost" id="obCxCancelEdit">取消切换</button>' : ''}
+        </div>
+      </section>
+      ${autoRowHtml}
+      <div class="ob-actions">
+        <div class="ob-actions-row">
+          <button class="btn ghost" id="obCxPrev">上一步</button>
+          <button class="btn ghost" id="obCxSkip">跳过此步</button>
+        </div>
+      </div>`;
+
+    p.innerHTML = wrapShell(4, ctx, `
+      <div class="ob-step-head">
+        <span class="ob-step-ico" style="--ob-ink:#1888BA">${I.cx}</span>
+        <div class="ob-step-txt">
+          <h2>超星学习通</h2>
+          <p>用于查阅下载课程资料与章节课件、汇总作业与考试截止提醒及课程通知。</p>
+        </div>
+      </div>
+      <div class="ob-cap-list">
+        <span class="ob-cap">${I.download || I.export}课件下载</span>
+        <span class="ob-cap">${I.folder || I.book}章节资料</span>
+        <span class="ob-cap">${I.bell || I.tick}作业提醒</span>
+        <span class="ob-cap">${I.message}课程通知</span>
+      </div>
+      ${showForm ? formHtml : boundHtml}`);
+
+    wireShell(p, 4, ctx);
+
+    const autoSw = p.querySelector('#obCxAutoSw');
+    if (autoSw && window.CX) {
+      autoSw.onclick = () => {
+        const next = !CX.getPrefs().autoSyncTasks;
+        CX.updatePrefs({ autoSyncTasks: next });
+        autoSw.classList.toggle('on', next);
+        autoSw.setAttribute('aria-checked', String(next));
+      };
+    }
+
+    p.querySelector('#obCxPrev').onclick = () => {
+      cleanup();
+      draft.editCx = false;
+      ctx.switchTab('obykt', true, true);
+    };
+
+    if (!showForm) {
+      p.querySelector('#obCxEdit').onclick = () => {
+        draft.editCx = true;
+        renderCx(p, ctx);
+      };
+      wireNext(p.querySelector('#obCxNext'), ctx, 'oblife');
+      return;
+    }
+
+    p.querySelector('#obCxSkip').onclick = () => {
+      cleanup();
+      draft.editCx = false;
+      ctx.switchTab('oblife', true, false);
+    };
+    const cancelBtn = p.querySelector('#obCxCancelEdit');
+    if (cancelBtn) cancelBtn.onclick = () => {
+      cleanup();
+      draft.editCx = false;
+      renderCx(p, ctx);
+    };
+    const savedBtn = p.querySelector('#obCxSavedBtn');
+    if (savedBtn && window.CxUI && ctx.cxCtx) {
+      savedBtn.onclick = () => CxUI.openAuthSheet(ctx.cxCtx(), () => {
+        draft.editCx = false;
+        if (p.isConnected) renderCx(p, ctx);
+      });
+    }
+
+    const tabBody = p.querySelector('#obCxTabBody');
+    const isCoarse = (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches) || window.innerWidth <= 600;
+
+    const afterCxLogin = () => {
+      draft.editCx = false;
+      if (window.CX) CX.getCourses({ force: true }).catch(() => {});
+      if (p.isConnected) renderCx(p, ctx);
+    };
+
+    const renderTab = () => {
+      cleanup();
+      if (!window.CX || !tabBody.isConnected) return;
+      if (loginTab === 'qr') {
+        const myGen = ++cxQrGen;
+        let qrState = null;
+        tabBody.innerHTML = `
+          <div class="cx-qr-box">
+            <div class="cx-qr-frame" id="obCxQrBox"><span class="cx-qr-status">加载二维码...</span></div>
+            <div class="cx-qr-status" id="obCxQrStatus" aria-live="polite">正在获取学习通登录二维码</div>
+          </div>`;
+        const loadQr = async () => {
+          if (cxQrTimer) { clearTimeout(cxQrTimer); cxQrTimer = null; }
+          const gen = ++cxQrGen;
+          tabBody.innerHTML = `
+            <div class="cx-qr-box">
+              <div class="cx-qr-frame"><span class="cx-qr-status">加载二维码...</span></div>
+              <div class="cx-qr-status" id="obCxQrStatus" aria-live="polite">正在获取学习通登录二维码</div>
+            </div>`;
+          try {
+            const nextQr = await CX.initQrLogin();
+            if (!tabBody.isConnected || loginTab !== 'qr' || gen !== cxQrGen) return;
+            qrState = nextQr;
+            tabBody.innerHTML = `
+              <div class="cx-qr-box">
+                <div class="cx-qr-frame"><img id="obCxQrImg" src="${qrState.qrDataUrl}" alt="学习通登录二维码"></div>
+                <div class="cx-qr-status" id="obCxQrStatus" aria-live="polite">请使用学习通 App 扫码确认</div>
+                <div class="cx-qr-tip">本机单设备登录可先保存图片，再打开学习通「扫一扫 → 相册」识别</div>
+                <div class="cx-qr-actions">
+                  <button type="button" class="btn ghost" id="obCxQrRefresh">刷新二维码</button>
+                  <button type="button" class="btn ${isCoarse ? 'primary' : 'ghost'}" id="obCxQrSave">保存图片</button>
+                </div>
+              </div>`;
+            tabBody.querySelector('#obCxQrRefresh').onclick = loadQr;
+            tabBody.querySelector('#obCxQrSave').onclick = () => {
+              const b64 = qrState.qrDataUrl.split(',')[1] || '';
+              if (window.HXNative && HXNative.exportFile) {
+                HXNative.exportFile(b64, '学习通登录二维码.png', 'image/png');
+              } else {
+                const a = document.createElement('a');
+                a.href = qrState.qrDataUrl;
+                a.download = '学习通登录二维码.png';
+                a.click();
+              }
+              ctx.toast('已保存二维码，可在学习通相册扫码');
+            };
+            const poll = async () => {
+              if (!tabBody.isConnected || loginTab !== 'qr' || gen !== cxQrGen || !qrState) return;
+              try {
+                const st = await CX.pollQrStatus(qrState);
+                if (!tabBody.isConnected || loginTab !== 'qr' || gen !== cxQrGen) return;
+                if (st.cookie) qrState.cookie = st.cookie;
+                const stEl = tabBody.querySelector('#obCxQrStatus');
+                if (st.state === 'confirmed') {
+                  if (cxQrTimer) { clearTimeout(cxQrTimer); cxQrTimer = null; }
+                  ctx.toast(`已登录 ${st.session.name}`);
+                  afterCxLogin();
+                  return;
+                }
+                if (st.state === 'expired') {
+                  if (stEl) stEl.textContent = '二维码已过期，请点击刷新';
+                  return;
+                }
+                if (stEl && st.message) stEl.textContent = st.message;
+              } catch {}
+              if (tabBody.isConnected && loginTab === 'qr' && gen === cxQrGen) {
+                cxQrTimer = setTimeout(poll, 2000);
+              }
+            };
+            cxQrTimer = setTimeout(poll, 2000);
+          } catch (e) {
+            if (!tabBody.isConnected || loginTab !== 'qr' || gen !== cxQrGen) return;
+            tabBody.innerHTML = `<div class="cx-empty">${esc(e.message || '二维码获取失败')}<br><button type="button" class="btn ghost" id="obCxQrRetry">重试</button></div>`;
+            tabBody.querySelector('#obCxQrRetry').onclick = loadQr;
+          }
+        };
+        if (myGen === cxQrGen) loadQr();
+      } else {
+        const prePhone = draft.phone || Store.state.settings.washerPhone || Store.state.settings.bathPhone || '';
+        tabBody.innerHTML = `
+          <form class="cx-form-stack" id="obCxPwdForm">
+            <label class="cx-sr" for="obCxPhone">学习通绑定手机号</label>
+            <input class="ios-input" id="obCxPhone" type="tel" inputmode="numeric" autocomplete="username" aria-label="学习通绑定手机号" placeholder="学习通绑定手机号" value="${esc(prePhone)}">
+            <div class="password-field">
+              <label class="cx-sr" for="obCxPwd">学习通登录密码</label>
+              <input class="ios-input" id="obCxPwd" type="password" autocomplete="current-password" aria-label="学习通登录密码" placeholder="登录密码">
+              <button type="button" id="obCxEye" aria-label="显示密码">${I.eye}</button>
+            </div>
+            <div class="ob-status" id="obCxPwdMsg" role="status"></div>
+            <button type="submit" class="btn primary" id="obCxPwdGo">登录学习通</button>
+          </form>`;
+        wireEye(tabBody.querySelector('#obCxEye'), tabBody.querySelector('#obCxPwd'), I);
+        const msgEl = tabBody.querySelector('#obCxPwdMsg');
+        tabBody.querySelector('#obCxPwdForm').onsubmit = async e => {
+          e.preventDefault();
+          const phone = tabBody.querySelector('#obCxPhone').value.trim();
+          const pwd = tabBody.querySelector('#obCxPwd').value;
+          if (!phone || !pwd) return setStatus(msgEl, '请填写手机号与密码', 'err');
+          const btn = tabBody.querySelector('#obCxPwdGo');
+          btn.disabled = true;
+          btn.innerHTML = '<span class="spin"></span> 登录中…';
+          setStatus(msgEl, '');
+          try {
+            const s = await CX.loginWithPassword(phone, pwd);
+            if (/^1\d{10}$/.test(phone)) draft.phone = phone;
+            ctx.toast(`已登录 ${s.name}`);
+            afterCxLogin();
+          } catch (err) {
+            btn.disabled = false;
+            btn.textContent = '登录学习通';
+            setStatus(msgEl, err.message || '登录失败', 'err');
+          }
+        };
+      }
+    };
+
+    ctx.setupSeg(p.querySelector('#obCxForm'), val => {
+      loginTab = val;
+      draft.cxTab = val;
+      renderTab();
+    });
+    renderTab();
+  }
+
+  /* =========================================================
+   * 6. 洗衣机（智慧笑联）与浴室热水（凯路水控） (#oblife)
    * ========================================================= */
   function renderLife(p, ctx) {
     cleanup();
@@ -1105,7 +1386,7 @@ window.OnboardingUI = (() => {
     const bathPrefill = (s.bathPhone || '').trim();
     let xlMode = draft.xlTab || 'pwd';
 
-    p.innerHTML = wrapShell(4, ctx, `
+    p.innerHTML = wrapShell(5, ctx, `
       <div class="ob-step-head">
         <span class="ob-step-ico" style="--ob-ink:#078579">${I.washer}</span>
         <div class="ob-step-txt">
@@ -1200,7 +1481,7 @@ window.OnboardingUI = (() => {
         </div>
       </div>`);
 
-    wireShell(p, 4, ctx);
+    wireShell(p, 5, ctx);
 
     const wInput = p.querySelector('#obWasherPhone');
     const bInput = p.querySelector('#obBathPhone');
@@ -1379,7 +1660,7 @@ window.OnboardingUI = (() => {
 
     p.querySelector('#obLifePrev').onclick = () => {
       cleanup();
-      ctx.switchTab('obykt', true, true);
+      ctx.switchTab('obcx', true, true);
     };
     p.querySelector('#obLifeSkip').onclick = () => {
       cleanup();
@@ -1388,7 +1669,7 @@ window.OnboardingUI = (() => {
   }
 
   /* =========================================================
-   * 6. 外观速配与配置完成 (#obdone)
+   * 7. 外观速配与配置完成 (#obdone)
    * ========================================================= */
   function renderDone(p, ctx) {
     cleanup();
@@ -1400,7 +1681,7 @@ window.OnboardingUI = (() => {
     const hasNativeNotify = !!(window.HXNative && HXNative.hasNotificationPermission);
     const needNotify = hasNativeNotify && !HXNative.hasNotificationPermission();
 
-    p.innerHTML = wrapShell(5, ctx, `
+    p.innerHTML = wrapShell(6, ctx, `
       <div class="section-title ob-done-count">校园账号　${summary.doneCount} / ${summary.total}</div>
       ${accountChecklistHtml(summary, ctx, '去配置')}
 
@@ -1422,7 +1703,7 @@ window.OnboardingUI = (() => {
 
       ${needNotify ? `
         <div class="notify-tip" id="obNotifyTip" style="margin:0 0 14px">
-          <span>开启系统通知，可及时收到低电费预警与洗衣完成提醒</span>
+          <span>开启系统通知，可及时收到低电费预警、学习通作业截止与洗衣完成提醒</span>
           <button type="button" class="text-link" id="obGrantNotify">开启通知</button>
         </div>` : ''}
 
@@ -1430,7 +1711,7 @@ window.OnboardingUI = (() => {
         <button class="btn primary" id="obEnterApp">进入工大盒子</button>
       </div>`);
 
-    wireShell(p, 5, ctx);
+    wireShell(p, 6, ctx);
 
     p.querySelectorAll('[data-ob-go]').forEach(btn => {
       btn.onclick = () => ctx.switchTab(btn.dataset.obGo, true, true);
@@ -1471,6 +1752,7 @@ window.OnboardingUI = (() => {
     renderHuixin,
     renderPortal,
     renderYkt,
+    renderCx,
     renderLife,
     renderDone
   };

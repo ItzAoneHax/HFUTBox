@@ -36,14 +36,15 @@
         washerPhone: '',      // 智慧笑联（洗衣机充值 feeitemid=416）绑定手机号
         bathPhone: '',        // 凯路水控（浴室充值 feeitemid=448/445）绑定手机号
         showNext: true, singleDay: false, recentServices: [],
-        homeCards: ['agenda','tasks','exam','power','focus'],
+        homeCards: ['agenda','cx','tasks','exam','power','focus'],
         quickbar: [],         // 自定义快捷栏（页面 key，最多 3 个；首页/我的固定）
         monthlyBudget: 0,
         hideBalances: false,
         autoCheckUpdate: true,
         onboardingDone: false, // 首次安装引导完成标记（旧版升级自动置 true）
+        cxHomeMigrated: true,  // 学习通首页默认卡片与置顶迁移标记
         theme: 'auto',       // 外观：auto(跟随系统) | light | dark
-        pinned: ['elec','ykt','grades','washer']           // 首页置顶应用（act 顺序数组，见 renderHome 的 pinCatalog）
+        pinned: ['elec','ykt','cx','grades','washer']      // 首页置顶应用（act 顺序数组，见 renderHome 的 pinCatalog）
       },
       balances: { ac: null, light: null, room: null },   // 元
       meters: { ac: null, light: null },   // 最近一次电表读数（度）
@@ -102,9 +103,20 @@
     if (saved.settings.onboardingDone === undefined) {
       saved.settings.onboardingDone = true;
     }
+    const hadCxHomeMigrated = saved.settings.cxHomeMigrated === true;
     // 版本升级迁移：补齐缺失字段
     const def = defaultState();
     saved.settings = Object.assign({}, def.settings, saved.settings);
+    if (!hadCxHomeMigrated) {
+      saved.settings.cxHomeMigrated = true;
+      if (Array.isArray(saved.settings.homeCards) && !saved.settings.homeCards.includes('cx')) {
+        const ai = saved.settings.homeCards.indexOf('agenda');
+        saved.settings.homeCards.splice(ai >= 0 ? ai + 1 : 0, 0, 'cx');
+      }
+      if (Array.isArray(saved.settings.pinned) && saved.settings.pinned.join(',') === 'elec,ykt,grades,washer') {
+        saved.settings.pinned = ['elec', 'ykt', 'cx', 'grades', 'washer'];
+      }
+    }
     saved.balances = Object.assign({}, def.balances, saved.balances);
     saved.meters = Object.assign({}, def.meters, saved.meters);
     saved.real = Object.assign(JSON.parse(JSON.stringify(def.real)), saved.real || {});

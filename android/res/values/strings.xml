@@ -13,8 +13,6 @@
   <string name="sc_scan_long">扫洗衣机与签到码</string>
   <string name="sc_recharge_short">充宿舍电费</string>
   <string name="sc_recharge_long">空调与照明电费充值</string>
-  <string name="sc_ykt_short">雨课堂</string>
-  <string name="sc_ykt_long">进入雨课堂</string>
 
   <!-- HCE 食堂 POS 嗅探探针 -->
   <string name="hce_service_desc">工大盒子 HCE 食堂 POS 嗅探（仅记录 APDU，不参与扣款）</string>

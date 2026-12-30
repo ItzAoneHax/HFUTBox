@@ -74,8 +74,8 @@
 }
 .ob-prog-track {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 6px;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 5px;
 }
 .ob-prog-seg {
   height: 36px;
@@ -110,7 +110,6 @@
   font-weight: 550;
   font-size: .94rem;
 }
-.ob-goals button:last-child { grid-column: 1/-1 }
 .ob-goals button:is(:hover,:focus-visible,:active) { background:var(--soft); color:var(--ios-blue) }
 .ob-goals svg { width: 21px; height: 21px; flex: none; color: var(--ios-blue) }
 #obDormFields:not([hidden]) { display:grid; gap:12px }
@@ -271,6 +270,7 @@ html[data-icon-style=line] .ob-acc-ico {
   display: flex;
   align-items: flex-start;
   gap: 10px;
+  margin-top: 12px;
   padding: 12px 14px;
   border-radius: 14px;
   background: var(--ios-fill);
@@ -330,6 +330,15 @@ html[data-icon-style=line] .ob-acc-ico {
   flex-wrap: wrap;
   gap: 6px;
   margin-bottom: 14px;
+}
+@media (max-width: 480px) {
+  #page-obcx .ob-cap-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  #page-obcx .ob-cap {
+    justify-content: center;
+  }
 }
 .ob-cap {
   display: inline-flex;

@@ -41,18 +41,4 @@
       <extra android:name="tab" android:value="recharge"/>
     </intent>
   </shortcut>
-
-  <shortcut
-      android:shortcutId="sc_ykt"
-      android:enabled="true"
-      android:icon="@drawable/ic_sc_ykt"
-      android:shortcutShortLabel="@string/sc_ykt_short"
-      android:shortcutLongLabel="@string/sc_ykt_long">
-    <intent
-        android:action="android.intent.action.VIEW"
-        android:targetPackage="com.hfutbox.app"
-        android:targetClass="com.hfutbox.app.MainActivity">
-      <extra android:name="tab" android:value="ykt"/>
-    </intent>
-  </shortcut>
 </shortcuts>

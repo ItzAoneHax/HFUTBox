@@ -6,8 +6,8 @@
   'use strict';
 
   /* 版本号唯一出处：改这里，build_apk.py 会解析后注入 APK 的 versionCode/Name */
-  const APP_VERSION = '4.4.0';
-  const APP_VERSION_CODE = 82;
+  const APP_VERSION = '4.4.1';
+  const APP_VERSION_CODE = 83;
 
   const $ = s => document.querySelector(s);
   const $$ = s => Array.from(document.querySelectorAll(s));
@@ -643,6 +643,7 @@
     obhuixin: { title: '慧新易校', large: '慧新易校' },
     obportal: { title: '统一认证', large: '统一认证' },
     obykt: { title: '雨课堂', large: '雨课堂' },
+    obcx: { title: '超星学习通', large: '超星学习通' },
     oblife: { title: '生活服务', large: '生活服务' },
     obdone: { title: '配置完成', large: '配置完成' }
   };
@@ -701,7 +702,7 @@
     ykt: 'home', yktcourse: 'ykt', yktclass: 'ykt', yktcheckin: 'ykt', yktrefs: 'ykt', yktstatus: 'ykt',
     cx: 'home', cxcourse: 'cx',
     onboarding: 'home', obhuixin: 'onboarding', obportal: 'obhuixin',
-    obykt: 'obportal', oblife: 'obykt', obdone: 'oblife'
+    obykt: 'obportal', obcx: 'obykt', oblife: 'obcx', obdone: 'oblife'
   };
   const fullRail = matchMedia('(min-width:1050px)');
   fullRail.addEventListener('change',()=>markActiveTab(currentTab));
@@ -989,6 +990,7 @@
       obhuixin: p2 => OnboardingUI.renderHuixin(p2, obCtx()),
       obportal: p2 => OnboardingUI.renderPortal(p2, obCtx()),
       obykt: p2 => OnboardingUI.renderYkt(p2, obCtx()),
+      obcx: p2 => OnboardingUI.renderCx(p2, obCtx()),
       oblife: p2 => OnboardingUI.renderLife(p2, obCtx()),
       obdone: p2 => OnboardingUI.renderDone(p2, obCtx())
     };
@@ -999,7 +1001,7 @@
     return {
       I, Real, isReal, hasRoom, prefetchSchedule, applyBinding, sameBinding, UI,
       openSheet, closeSheet, setupSeg, switchTab, toast, escHtml, money,
-      applyTheme, ensureNativeNotifyPermission, yktCtx, exportCSV,
+      applyTheme, ensureNativeNotifyPermission, yktCtx, cxCtx, exportCSV,
       TT_CHEV_R, TT_CHEV_L, finishOnboarding
     };
   }
@@ -1475,6 +1477,19 @@
           ${menuRow('meBudget','trend','每月电费预算',s.monthlyBudget ? '¥' + s.monthlyBudget : '未设置')}
           ${menuRow('meThreshold','warn','低余额提醒',s.lowThreshold ? '¥' + s.lowThreshold : '关闭')}
         </div>
+        <div class="section-title">学习平台与提醒</div>
+        <div class="group">
+          ${menuRow('meCxPrefs','bell','学习通同步与提醒',(() => {
+            if (!window.CX) return '未启用';
+            const pr = CX.getPrefs();
+            if (!pr.autoSyncTasks && !(pr.remindLeads || []).length) return '已关闭';
+            return (pr.remindLeads || []).length ? `提前 ${pr.remindLeads.join('/')}h` : '仅同步待办';
+          })())}
+          ${menuRow('meCxAcc','cx','超星学习通账号',(() => {
+            const cs = window.CX && CX.getSession();
+            return !cs ? '未登录' : cs.isExpired ? '会话已过期' : (cs.name || '已登录');
+          })())}
+        </div>
       </div>
       <div class="settings-column">
         <div class="section-title">版本与更新</div>
@@ -1498,6 +1513,10 @@
       sw.querySelector('.ios-switch').classList.toggle('on', next);
     };
     $('#meCheckUpd').onclick = () => UI.checkForUpdate({ force: true });
+    $('#meCxPrefs').onclick = () => {
+      if (window.CxUI) CxUI.openPrefsSheet(cxCtx(), () => renderSettings(p));
+    };
+    $('#meCxAcc').onclick = () => switchTab('cx');
     $('#mePrice').onclick = () => UI.openPriceSheet();
     $('#meThreshold').onclick = () => UI.openThresholdSheet();
     $('#meBudget').onclick = () => {
@@ -2130,7 +2149,7 @@
         <div class="sheet-title">工大盒子</div>
         <div class="sheet-sub">合肥工业大学校园服务工具 · v${APP_VERSION}</div>
         <div class="info-rows" style="margin-bottom:4px">
-          <div class="info-row"><span class="ik">服务来源</span><span class="iv">慧新易校 · 信息门户 · 雨课堂 · 智慧笑联 · 凯路水控</span></div>
+          <div class="info-row"><span class="ik">服务来源</span><span class="iv">慧新易校 · 信息门户 · 雨课堂 · 超星学习通 · 智慧笑联 · 凯路水控</span></div>
           <div class="info-row"><span class="ik">雨课堂致谢</span><span class="iv">工小湖 (StalinDev54/gongxiaohu)</span></div>
           <div class="info-row"><span class="ik">开源仓库</span><span class="iv"><button class="text-link" id="abRepo" style="padding:0;font-size:inherit">ItzAoneHax/HFUTBox</button></span></div>
           <div class="info-row"><span class="ik">隐私</span><span class="iv">账号与记录保存在本机</span></div>
@@ -2274,6 +2293,7 @@
   const pinCatalog = () => Campus.catalog.filter(it => !['search','scan','me','timetable','agenda','cardyue'].includes(it.act));
   const HOME_CARDS = [
     {act:'agenda',name:'今日安排',icon:'calendar'},
+    {act:'cx',name:'学习通课件与作业',icon:'cx'},
     {act:'tasks',name:'待办清单',icon:'tick'},
     {act:'exam',name:'考试倒计时',icon:'doc'},
     {act:'power',name:'近七天用电',icon:'zap'},
@@ -2465,7 +2485,7 @@
       .slice(0,limit).map(({t,i})=>`<div class="task-row">
       <button data-check="${i}" aria-label="${escHtml(t.text)}" aria-pressed="${!!t.done}">${I.tick}</button>
       <button data-task="${i}">${escHtml(t.text)}
-        ${t.course ? `<small>${escHtml(t.course)}</small>` : ''}
+        ${t.course || t.source === 'cx' ? `<small>${escHtml(t.course || '')}${t.source === 'cx' ? '<span class="cx-task-src">学习通</span>' : ''}</small>` : ''}
         ${t.due ? `<small class="${!t.done && Date.parse(t.due)<Date.now()?'late':''}">${escHtml(taskDeadline(t))}</small>` : ''}
       </button></div>`).join('');
   }
@@ -2483,8 +2503,15 @@
   function editTask(tasks,index,source) {
     const task = tasks[index];
     const link = task || source;
+    const isCxTask = !!(task && task.source === 'cx' && window.CX && window.CxUI);
+    const cxWork = isCxTask ? CX.findWorkForTask(task) : null;
+    const cxCourse = isCxTask ? CX.findCourseByKey(task.cxCourseKey || cxWork?.courseKey) : null;
     const sheet = openSheet(`<div class="sheet-title">${task?'编辑':'添加'}待办</div>
-      ${link?.course ? `<div class="sheet-sub">${escHtml(link.course)}</div>` : ''}
+      ${link?.course ? `<div class="sheet-sub">${escHtml(link.course)}${isCxTask ? ' · 来自超星学习通' : ''}</div>` : (isCxTask ? '<div class="sheet-sub">来自超星学习通</div>' : '')}
+      ${isCxTask ? `<div class="cx-task-links">
+        ${cxWork ? '<button type="button" class="btn ghost" id="taskCxDetail">查看作业详情与附件</button>' : ''}
+        <button type="button" class="btn ghost" id="taskCxCourse">${cxCourse ? '打开课程资料' : '前往学习通'}</button>
+      </div>` : ''}
       <form class="task-form"><input class="ios-input" maxlength="120" required aria-label="待办内容" placeholder="待办内容" value="${escHtml(task?.text||'')}">
       <label class="task-time">截止时间<input type="datetime-local" value="${escHtml(task?.due||'')}"></label>
       <div class="plan-choices"></div>
@@ -2504,6 +2531,17 @@
     presets.forEach(([,v],i)=>choices.children[i].onclick=()=>{ due.value=v; mark(); });
     due.oninput=mark;
     mark();
+    if (isCxTask) {
+      sheet.querySelector('#taskCxDetail')?.addEventListener('click', () => {
+        closeSheet();
+        CxUI.openWorkDetailSheet(cxWork, cxCtx());
+      });
+      sheet.querySelector('#taskCxCourse')?.addEventListener('click', () => {
+        closeSheet();
+        if (cxCourse) CxUI.openCourse(cxCourse, cxCtx(), { tab: 'materials' });
+        else CxUI.openHubTab('works', cxCtx());
+      });
+    }
     input.focus();
     sheet.querySelector('form').onsubmit = e=>{
       e.preventDefault();
@@ -2601,6 +2639,19 @@
     agenda.remove();
     for (const key of st().settings.homeCards) {
       if (key==='agenda') { column.append(agenda); continue; }
+      if (key==='cx') {
+        if (!window.CX || !window.CxUI || !CX.getSession()) continue;
+        const box = document.createElement('section');
+        box.className = 'home-widget';
+        box.dataset.widget = key;
+        column.append(box);
+        CxUI.renderHomeCard(box, {
+          ...cxCtx(),
+          chevr: TT_CHEV_R,
+          onHomeRefresh: () => { if (currentTab === 'home' && p.isConnected) renderHome(p, { auto: false }); }
+        });
+        continue;
+      }
       if (key==='tasks') {
         const box = document.createElement('section');
         box.className = 'home-widget';
@@ -2889,6 +2940,18 @@
         }
       }).catch(() => {});
     }
+    if (opts.auto !== false && window.CX && window.CxUI && CX.getSession() && !CX.getSession().isExpired) {
+      const cxUpdated = CX.getCache()?.updatedAt || 0;
+      if (Date.now() - cxUpdated > 30 * 60 * 1000 && Date.now() - (renderHome._cxAt || 0) > 5 * 60 * 1000) {
+        renderHome._cxAt = Date.now();
+        CX.syncAll({ force: false }).then(() => {
+          if (currentTab === 'home' && p.isConnected) {
+            const cxBox = p.querySelector('[data-widget="cx"]');
+            if (cxBox) CxUI.renderHomeCard(cxBox, { ...cxCtx(), chevr: TT_CHEV_R, onHomeRefresh: () => renderHome(p, { auto: false }) });
+          }
+        }).catch(() => {});
+      }
+    }
     if (p._unsubHomeFocus) p._unsubHomeFocus();
     p._unsubHomeFocus = CampusTools.focus.subscribe((fSt, doneMins) => {
       if (currentTab !== 'home' || !p.isConnected) return;
@@ -2999,6 +3062,13 @@
         <div class="group">
           ${row('mePortal','portal','统一认证',s.webvpnUser || '未设置')}
           ${row('meYkt','rain','雨课堂',(() => { const ys = window.YKT && YKT.getSession(); return ys ? `${ys.name || ys.school_number || '已登录'} · ${YKT.serverOf(ys.server).short}` : '未登录'; })())}
+          ${row('meCx','cx','超星学习通',(() => {
+            const cs = window.CX && CX.getSession();
+            if (!cs) return '未登录';
+            if (cs.isExpired) return '会话已过期';
+            const cnt = (CX.getCache()?.courses || []).filter(c => !c.archived).length;
+            return `${cs.name || '已登录'}${cnt ? ` · ${cnt} 门课` : ''}`;
+          })())}
           ${bound ? row('meProfile','user','个人信息') + row('meDevices','lock','设备管理') : ''}
           ${row('meWasherPhone','washer','洗衣机手机号',s.washerPhone || '未设置')}
           ${row('meBathPhone','droplet','浴室手机号',s.bathPhone || '未设置')}
@@ -3019,9 +3089,13 @@
       const {doneCount,total} = summary;
       progress.insertAdjacentHTML('afterbegin',`<span class="guide-steps" aria-hidden="true">${Array.from({length:total},(_,i)=>`<i class="${i<doneCount?'done':''}"></i>`).join('')}</span>`);
     }
+    const cxVal = p.querySelector('#meCx .row-value');
+    if (cxVal && window.CX && CX.getSession()?.isExpired) {
+      cxVal.style.color = 'var(--danger-soft-text)';
+    }
     const handlers = {
       meAccount:() => UI.openAccountSheet(false,!hasRoom()), meRoom:() => UI.openAccountSheet(true),
-      mePortal:() => switchTab('portal'), meYkt:() => switchTab('ykt'), meProfile:() => switchTab('profile'),
+      mePortal:() => switchTab('portal'), meYkt:() => switchTab('ykt'), meCx:() => switchTab('cx'), meProfile:() => switchTab('profile'),
       meLook:() => switchTab('appearance'),
       meMessages:() => switchTab('messages'), meFeedback:() => switchTab('feedback'),
       meWasherPhone:() => UI.openPhoneSheet('washer'), meBathPhone:() => UI.openPhoneSheet('bath'),
@@ -5282,7 +5356,7 @@
     } catch {}
     p.innerHTML = `<form class="srch-bar">
       ${I.search.replace('<svg','<svg width="20" height="20"')}
-      <input id="srInput" type="search" aria-label="搜索" placeholder="搜索服务、课程、日程、待办"  autocomplete="off" maxlength="80" value="${escHtml(lastSearch)}">
+      <input id="srInput" type="search" aria-label="搜索" placeholder="搜索服务、课程、课件、日程、待办"  autocomplete="off" maxlength="80" value="${escHtml(lastSearch)}">
       ${isReal()?'<button class="nav-btn" id="srGo">校内搜索</button>':''}</form>
       <div id="srHist"></div><div id="srLocal"></div><div id="srBody"></div>`;
     const input = p.querySelector('#srInput'), local = p.querySelector('#srLocal');
@@ -5305,18 +5379,64 @@
         else input.value = b.textContent;
         search();
       });
-      const items = kw ? Campus.match(kw) : ['timetable','agenda','overview','grades','exams','lib','paycode','settings'].map(k => Campus.find(k === 'overview' ? 'elec' : k));
+      const items = kw ? Campus.match(kw) : ['timetable','agenda','cx','ykt','overview','grades','exams','paycode'].map(k => Campus.find(k === 'overview' ? 'elec' : k));
       const query = dateQuery(kw);
       const matches = matchesInAgenda(kw,query);
       const needle = kw.normalize('NFKC').toLowerCase();
       const tasks = kw ? readTasks().map((t,index)=>({...t,index}))
         .filter(t=>[t.text,t.course].some(v=>v?.normalize('NFKC').toLowerCase().includes(needle))).slice(0,8) : [];
+      const cxHits = kw && window.CX ? CX.searchLocal(kw) : { courses: [], files: [], notices: [] };
+      const hasCxHits = cxHits.courses.length || cxHits.files.length || cxHits.notices.length;
       const remote = isReal() && submit && kw.length >= 1;
       local.innerHTML = items.length ? `<div class="section-title">${kw ? '服务' : '快捷搜索'}</div>${serviceGrid(items)}` :
-        remote || matches.length || query || tasks.length ? '' : '<div class="empty-hint">没有搜索结果</div>';
+        remote || matches.length || query || tasks.length || hasCxHits ? '' : '<div class="empty-hint">没有搜索结果</div>';
       if (query) {
         local.insertAdjacentHTML('beforeend',`<button class="group-row" id="searchDate">${I.calendar} ${query.date} · 查看日程 ${TT_CHEV_R}</button>`);
         local.querySelector('#searchDate').onclick=()=>openAgenda(query.date);
+      }
+      if (cxHits.courses.length) {
+        local.insertAdjacentHTML('beforeend',`<div class="section-title">学习通课程</div><div class="group">${cxHits.courses.map((c,i)=>
+          `<button class="group-row agenda-result" data-cx-course-hit="${i}">
+            <span class="menu-icon">${I.folder || I.cx}</span><span class="row-main">
+              <span class="row-title">${escHtml(c.name)}</span>
+              <span class="row-sub">${escHtml([c.teacher, c.archived ? '归档' : '在学'].filter(Boolean).join(' · '))}</span>
+            </span><i class="chev"></i></button>`).join('')}</div>`);
+        local.querySelectorAll('[data-cx-course-hit]').forEach(b=>b.onclick=()=>{
+          remember(kw);
+          if (window.CxUI) CxUI.openCourse(cxHits.courses[+b.dataset.cxCourseHit], cxCtx(), { tab: 'materials' });
+        });
+      }
+      if (cxHits.files.length) {
+        local.insertAdjacentHTML('beforeend',`<div class="section-title">学习通课件</div><div class="group">${cxHits.files.map((f,i)=>
+          `<button class="group-row agenda-result" data-cx-file-hit="${i}">
+            <span class="menu-icon">${I.doc || I.folder}</span><span class="row-main">
+              <span class="row-title">${escHtml(f.name)}</span>
+              <span class="row-sub">${escHtml([f.courseName, f.ext ? f.ext.toUpperCase() : '', f.sizeText].filter(Boolean).join(' · '))}</span>
+            </span><i class="chev"></i></button>`).join('')}</div>`);
+        local.querySelectorAll('[data-cx-file-hit]').forEach(b=>b.onclick=()=>{
+          remember(kw);
+          const f = cxHits.files[+b.dataset.cxFileHit];
+          const c = f && CX.findCourseByKey(f.courseKey);
+          if (c && window.CxUI) {
+            CxUI.openCourse(c, cxCtx(), { tab: f.sourceKind === 'chapters' ? 'chapters' : 'materials', query: f.sourceKind === 'chapters' ? '' : f.name });
+          }
+        });
+      }
+      if (cxHits.notices.length) {
+        local.insertAdjacentHTML('beforeend',`<div class="section-title">学习通通知</div><div class="group">${cxHits.notices.map((n,i)=>
+          `<button class="group-row agenda-result" data-cx-notice-hit="${i}">
+            <span class="menu-icon">${I.message}</span><span class="row-main">
+              <span class="row-title">${escHtml(n.title)}</span>
+              <span class="row-sub">${escHtml([n.sender, n.time].filter(Boolean).join(' · '))}</span>
+            </span><i class="chev"></i></button>`).join('')}</div>`);
+        local.querySelectorAll('[data-cx-notice-hit]').forEach(b=>b.onclick=()=>{
+          remember(kw);
+          const n = cxHits.notices[+b.dataset.cxNoticeHit];
+          if (n && window.CxUI) {
+            CX.markNoticeReadLocal(n.id);
+            CxUI.openNoticeSheet(n, cxCtx());
+          }
+        });
       }
       if (tasks.length) {
         local.insertAdjacentHTML('beforeend',`<div class="section-title">待办清单</div><div class="group">${tasks.map(t=>
@@ -7625,8 +7745,14 @@
         ? `${mv.date || '第' + mv.weekIndex + '周'} → ${mv.newDate}（第 ${ttWeekNo(sem.startDate, mv.newDate)} 周）`
         : `${b.date} · 第 ${state.week} 周`;
       const roomStr = b.room;
+      const ttCourseTitle = les.courseName || lessonName(sc.lessonId);
+      const cxAuthed = !!(window.CX && window.CxUI && CX.getSession());
+      const cxHit = cxAuthed ? CX.findCourseForTimetable(ttCourseTitle, teachers) : null;
+      const cxTodoN = cxHit
+        ? ((CX.getCache()?.worksByCourse || {})[cxHit.course.key] || []).filter(w => w.state === 'todo').length
+        : 0;
       openSheet(`
-        <div class="sheet-title">${escHtml(les.courseName || lessonName(sc.lessonId))}</div>
+        <div class="sheet-title">${escHtml(ttCourseTitle)}</div>
         ${mv || b.stopped ? `<div class="sheet-sub">${mv ? '本地调课' : '停课一次'}</div>` : ''}
         <div class="info-rows" style="margin-top:4px">
           ${les.courseTypeName ? `<div class="info-row"><span class="ik">课程类型</span><span class="iv">${escHtml(les.courseTypeName)}</span></div>` : ''}
@@ -7651,6 +7777,13 @@
           <button class="info-row clickable" id="nbOnce"><span class="ik">本次（${b.date.slice(5)}）</span><span class="iv">${onceText ? escHtml(onceText) : '添加'}</span></button>
           <button class="info-row clickable" id="nbAll"><span class="ik">通用（每周）</span><span class="iv">${allText ? escHtml(allText) : '添加'}</span></button>
         </div>
+        ${cxAuthed ? `<div class="section-title">学习通课件</div>
+        <div class="info-rows">
+          ${cxHit
+            ? `<button class="info-row clickable" id="nbCxCourse"><span class="ik">${escHtml(cxHit.course.name)}</span><span class="iv" style="color:var(--ios-blue)">${cxTodoN ? `${cxTodoN} 项待交 · ` : ''}查看课件</span><i class="chev"></i></button>
+               <button class="info-row clickable" id="nbCxRemap"><span class="ik">更换关联课程</span><span class="iv">${cxHit.mapped ? '已手动关联' : '自动匹配'}</span><i class="chev" aria-hidden="true"></i></button>`
+            : `<button class="info-row clickable" id="nbCxRemap"><span class="ik">关联学习通课程</span><span class="iv" style="color:var(--ios-blue)">选择课程</span><i class="chev"></i></button>`}
+        </div>` : ''}
         <div class="event-actions" style="margin-top:10px">
           <button id="nbToTask">${I.tick} 加为待办</button>
           <button id="nbFocus">${I.focus} 专注这门课</button>
@@ -7659,6 +7792,18 @@
       const sheet = document.querySelector('#sheetRoot .sheet');
       const copyRoomBtn = sheet.querySelector('#nbCopyRoom');
       if (copyRoomBtn) copyRoomBtn.onclick = () => copyText(roomStr);
+      const nbCxCourse = sheet.querySelector('#nbCxCourse');
+      if (nbCxCourse && cxHit) nbCxCourse.onclick = () => {
+        closeSheet();
+        CxUI.openCourse(cxHit.course, cxCtx(), { tab: 'materials' });
+      };
+      const nbCxRemap = sheet.querySelector('#nbCxRemap');
+      if (nbCxRemap) nbCxRemap.onclick = () => {
+        CxUI.openCoursePickerSheet(ttCourseTitle, cxCtx(), picked => {
+          if (picked) CxUI.openCourse(picked, cxCtx(), { tab: 'materials' });
+          else showBlockSheet(b);
+        });
+      };
       sheet.querySelector('#nbToTask').onclick = () => editTask(readTasks(),-1,{course:b.name,lessonId:sc.lessonId,date:b.date,end:b.end});
       sheet.querySelector('#nbFocus').onclick = () => {
         CampusTools.focus.setTag(les.courseName || lessonName(sc.lessonId));
@@ -8554,6 +8699,30 @@
       switchTab('recharge', true, false, true);
       return;
     }
+    if ((link === 'cx:works' || link === 'cx:courses' || link === 'cx:notices') && window.CxUI) {
+      CxUI.openHubTab(link.slice(3), cxCtx());
+      return;
+    }
+    if (link.startsWith('cxcourse:') && window.CX && window.CxUI) {
+      let key = '';
+      try { key = decodeURIComponent(link.slice(9)); } catch {}
+      const course = key ? CX.findCourseByKey(key) : null;
+      if (course) {
+        if (cold) switchTab('cx', false, false, true);
+        CxUI.openCourse(course, cxCtx(), { tab: 'materials' });
+        return;
+      }
+      switchTab('cx', !cold && currentTab === 'cx', false, true);
+      return;
+    }
+    if (link.startsWith('cxwork:') && window.CX && window.CxUI) {
+      let wid = '';
+      try { wid = decodeURIComponent(link.slice(7)); } catch {}
+      CxUI.openHubTab('works', cxCtx());
+      const w = wid ? CX.findWorkById(wid) : null;
+      if (w) setTimeout(() => CxUI.openWorkDetailSheet(w, cxCtx()), cold ? 300 : 100);
+      return;
+    }
     switchTab(link, !cold && currentTab === link, false, true);
   }
   window.HXOpenTab = raw => openDeepLink(raw, false);
@@ -8581,12 +8750,17 @@
   window.addEventListener('cx-tasks-updated', () => {
     const current = $('#page-home [data-widget="tasks"]');
     if (current) renderTasks(current);
+    const cxCard = $('#page-home [data-widget="cx"]');
+    if (cxCard && window.CxUI) CxUI.renderHomeCard(cxCard, { ...cxCtx(), chevr: TT_CHEV_R, onHomeRefresh: () => renderHome($('#page-home'), { auto: false }) });
     const page = $('#page-tasks');
     if (page) renderTasks(page);
     if (currentTab === 'search') renderSearch($('#page-search'));
   });
   window.addEventListener('cx-session', () => {
     if (currentTab === 'cx') setNav('cx');
+    if (currentTab === 'me') renderMe($('#page-me'));
+    if (currentTab === 'settings') renderSettings($('#page-settings'));
+    if (currentTab === 'home') renderHome($('#page-home'), { auto: false });
   });
   if (window.CX && CX.scheduleReminders) {
     CX.scheduleReminders();

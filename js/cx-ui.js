@@ -675,17 +675,19 @@ window.CxUI = (() => {
   /* =========================================================
    * 2. 课程详情与课件页 (#page-cxcourse)
    * ========================================================= */
-  function openCourse(course, ctx) {
+  function openCourse(course, ctx, opts = {}) {
+    if (!course) return;
+    if (window.CX && CX.touchRecentCourse) CX.touchRecentCourse(course.key);
     courseViewSeq++;
     courseState = {
       course,
-      tab: 'materials',
+      tab: opts.tab || 'materials',
       crumbs: [{ dataId: '', enc: '', name: '全部文件' }],
       materials: null,
       matPage: 1,
       matTotalPage: 1,
       matReferer: '',
-      matQuery: '',
+      matQuery: opts.query || '',
       matError: '',
       chapters: null,
       chapError: '',
@@ -694,6 +696,13 @@ window.CxUI = (() => {
       exams: (CX.getCache()?.examsByCourse || {})[course.key] || null
     };
     ctx.switchTab('cxcourse');
+  }
+
+  function openHubTab(tab, ctx) {
+    if (tab === 'works' || tab === 'courses' || tab === 'notices') {
+      hubState.tab = tab;
+    }
+    ctx.switchTab('cx');
   }
 
   async function renderCourse(p, ctx, force = false) {
@@ -1627,9 +1636,146 @@ window.CxUI = (() => {
     });
   }
 
+  /* --- 首页学习通动态卡片（仅登录后展示，零未登录干扰） --- */
+  function renderHomeCard(box, ctx) {
+    const sess = window.CX ? CX.getSession() : null;
+    if (!sess) { box.remove(); return false; }
+    const { I, chevr = '' } = ctx;
+    const cache = CX.getCache() || { courses: [], worksByCourse: {}, examsByCourse: {}, notices: [], recentCourses: [] };
+    const courses = Array.isArray(cache.courses) ? cache.courses : [];
+    const activeCourses = courses.filter(c => !c.archived);
+    const works = CX.flattenWorks(cache).filter(w => w.state === 'todo');
+    const exams = CX.getPrefs().includeExams
+      ? CX.flattenExams(cache).filter(e => e.state === 'todo' || e.state === 'upcoming')
+      : [];
+    const unreadNotices = (cache.notices || []).filter(n => !n.isRead).length;
+    const pendingItems = [
+      ...works.map(w => ({ kind: 'work', item: w, dueTs: w.dueTs || Number.MAX_SAFE_INTEGER })),
+      ...exams.map(e => ({ kind: 'exam', item: e, dueTs: e.dueTs || Number.MAX_SAFE_INTEGER }))
+    ].sort((a, b) => a.dueTs - b.dueTs).slice(0, 2);
+
+    const recentKeys = Array.isArray(cache.recentCourses) ? cache.recentCourses : [];
+    const quickCourses = [];
+    const seenCourse = new Set();
+    for (const k of recentKeys) {
+      const c = courses.find(x => String(x.key) === String(k));
+      if (c && !seenCourse.has(c.key)) { seenCourse.add(c.key); quickCourses.push(c); }
+    }
+    for (const c of activeCourses) {
+      if (quickCourses.length >= 3) break;
+      if (!seenCourse.has(c.key)) { seenCourse.add(c.key); quickCourses.push(c); }
+    }
+    const topCourses = quickCourses.slice(0, 3);
+
+    const statusBits = [];
+    const totalPending = works.length + exams.length;
+    if (sess.isExpired) statusBits.push('会话已过期');
+    else {
+      if (totalPending) statusBits.push(`${totalPending} 待办`);
+      if (unreadNotices) statusBits.push(`${unreadNotices} 未读`);
+      if (!statusBits.length && activeCourses.length) statusBits.push(`${activeCourses.length} 门课`);
+    }
+
+    box.innerHTML = `
+      <div class="section-head">
+        <button data-cx-hm-tab="works">学习通${statusBits.length ? ` <small>${esc(statusBits.join(' · '))}</small>` : ''} ${chevr}</button>
+        <button class="text-link" data-cx-hm-tab="courses">课件 ${chevr}</button>
+      </div>
+      ${sess.isExpired ? `
+        <button class="cx-hm-row cx-hm-expired" id="cxHmRelogin">
+          <span class="cx-hm-main">
+            <span class="cx-hm-title">学习通登录已失效</span>
+            <span class="cx-hm-sub">点按重新登录以继续同步课件与作业提醒</span>
+          </span>
+          <span class="cx-tag danger">去登录</span>
+        </button>` : `
+        ${pendingItems.length ? `<div class="cx-hm-list">
+          ${pendingItems.map((entry, idx) => {
+            const it = entry.item;
+            const badge = formatDueBadge(it);
+            return `<button class="cx-hm-row" data-cx-hm-item="${idx}">
+              <span class="cx-hm-main">
+                <span class="cx-hm-title">${entry.kind === 'exam' ? '[考试] ' : ''}${esc(it.title)}</span>
+                <span class="cx-hm-sub">${esc(it.courseName || '学习通')}</span>
+              </span>
+              <span class="cx-tag ${badge.cls}">${esc(badge.text)}</span>
+            </button>`;
+          }).join('')}
+        </div>` : `<div class="cx-hm-idle">${unreadNotices ? `暂无待交作业，有 ${unreadNotices} 条未读课程通知` : '暂无待交作业，可直接进入课程查阅课件'}</div>`}
+        ${topCourses.length ? `<div class="cx-hm-courses" aria-label="快捷课件入口">
+          ${topCourses.map((c, idx) => `<button class="cx-hm-course" data-cx-hm-course="${idx}" title="${esc(c.name)}">
+            ${I.folder || I.book}<span>${esc(c.name)}</span>
+          </button>`).join('')}
+        </div>` : ''}`}`;
+
+    box.querySelectorAll('[data-cx-hm-tab]').forEach(b => b.onclick = () => openHubTab(b.dataset.cxHmTab, ctx));
+    const relogin = box.querySelector('#cxHmRelogin');
+    if (relogin) relogin.onclick = () => openAuthSheet(ctx, () => {
+      if (ctx.onHomeRefresh) ctx.onHomeRefresh();
+    }, { forceLogin: true });
+    box.querySelectorAll('[data-cx-hm-item]').forEach(b => b.onclick = () => {
+      const entry = pendingItems[+b.dataset.cxHmItem];
+      if (!entry) return;
+      if (entry.kind === 'work') openWorkDetailSheet(entry.item, ctx, () => ctx.onHomeRefresh?.());
+      else openHubTab('works', ctx);
+    });
+    box.querySelectorAll('[data-cx-hm-course]').forEach(b => b.onclick = () => {
+      const c = topCourses[+b.dataset.cxHmCourse];
+      if (c) openCourse(c, ctx, { tab: 'materials' });
+    });
+    return true;
+  }
+
+  /* --- 课表课程关联学习通课程选择器 --- */
+  function openCoursePickerSheet(timetableName, ctx, onPicked) {
+    const { openSheet, closeSheet, toast } = ctx;
+    const courses = (CX.getCache()?.courses || []).slice().sort((a, b) => Number(!!a.archived) - Number(!!b.archived));
+    if (!courses.length) {
+      toast('学习通尚未同步课程，请先进入学习通刷新', false);
+      openHubTab('courses', ctx);
+      return;
+    }
+    const curHit = CX.findCourseForTimetable(timetableName);
+    const sheet = openSheet(`
+      <div class="sheet-title">关联学习通课程</div>
+      <div class="sheet-sub">为「${esc(timetableName)}」指定课件与作业来源</div>
+      <div class="cx-sheet-list">
+        ${courses.map((c, idx) => `
+          <button class="cx-sheet-row cx-pick-row" data-cpick="${idx}">
+            <span class="cx-row-main">
+              <span class="cx-row-title">${esc(c.name)}${c.archived ? '（归档）' : ''}</span>
+              <span class="cx-row-sub">${esc([c.teacher, fmtClassName(c.className)].filter(Boolean).join(' · ') || '学习通课程')}</span>
+            </span>
+            ${curHit?.course?.key === c.key ? '<span class="cx-tag accent">当前</span>' : '<i class="chev" aria-hidden="true"></i>'}
+          </button>`).join('')}
+      </div>
+      ${curHit?.mapped ? '<div class="cx-sheet-actions"><button class="btn ghost" id="cxUnbindCourse">恢复自动匹配</button></div>' : ''}`);
+    sheet.querySelectorAll('[data-cpick]').forEach(b => b.onclick = () => {
+      const picked = courses[+b.dataset.cpick];
+      if (!picked) return;
+      CX.bindTimetableCourse(timetableName, picked.key);
+      closeSheet();
+      toast(`已关联 ${shortName(picked.name, 16)}`);
+      onPicked?.(picked);
+    });
+    const unbind = sheet.querySelector('#cxUnbindCourse');
+    if (unbind) unbind.onclick = () => {
+      CX.unbindTimetableCourse(timetableName);
+      closeSheet();
+      toast('已恢复自动匹配');
+      onPicked?.(null);
+    };
+  }
+
   return {
     renderHub,
     renderCourse,
+    renderHomeCard,
+    openCourse,
+    openHubTab,
+    openWorkDetailSheet,
+    openNoticeSheet,
+    openCoursePickerSheet,
     openAuthSheet,
     openPrefsSheet,
     triggerSync: (p, ctx) => triggerFullSync(p, ctx, true)

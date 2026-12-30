@@ -88,8 +88,10 @@ html[data-theme=dark] .serviceArt { filter:saturate(.88) brightness(.96) }
 #page-services .svc-ico { background:none }
 #page-services .service-section,#page-home .day-column>:is(.day-preview,.home-widget) { margin:0; padding:var(--campus-space) 0; background:none; border-radius:0; border-top:1px solid var(--campus-line); box-shadow:none }
 #page-home .day-column>.day-preview { padding-block:min(var(--space-md),var(--campus-space)) var(--space-sm) }
-@media (max-width:599px) {
+@media (max-width:1049px) {
   .campus-links:has(> :nth-child(6)):not(:has(> :nth-child(7))) { grid-template-columns:repeat(3,minmax(0,1fr)) }
+}
+@media (max-width:599px) {
   .campus-links:has(> :nth-child(7)):not(:has(> :nth-child(9))) { grid-template-columns:repeat(4,minmax(0,1fr)) }
   .campus-links:not(:has(> :nth-child(5))) { grid-template-columns:none; grid-auto-flow:column; grid-auto-columns:1fr }
 }

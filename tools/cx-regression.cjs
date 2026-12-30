@@ -217,9 +217,12 @@ async function auditUi(page, label, opts = {}) {
     const rootEl = sheet || active;
     if (!rootEl) return { overflow: ['missing-root'], emojis: [], bangs: [], nonTabular: [], nestedInteractive: [], badTablist: [], unlabeledInputs: [] };
 
-    const overflow = [...rootEl.querySelectorAll('.group,.seg,.seg-item,.cx-row,.cx-row-split,.cx-toolbar,.cx-summary-bar,.cx-account-card,.cx-crumbs,.cx-banner,.cx-detail-kv,.cx-doc-item,.cx-sheet-list,.cx-chips-grid')]
+    const overflow = [...rootEl.querySelectorAll('.group,.seg,.seg-item,.cx-row,.cx-row-split,.cx-toolbar,.cx-summary-bar,.cx-account-card,.cx-crumbs,.cx-banner,.cx-detail-kv,.cx-doc-item,.cx-sheet-list,.cx-chips-grid,.cx-hm-list,.cx-hm-row,.cx-hm-courses,[data-widget="cx"]')]
       .filter(el => el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 2)
       .map(el => `${el.tagName}.${el.className}(${el.scrollWidth}>${el.clientWidth})`);
+    const pageOverflow = rootEl.scrollWidth > rootEl.clientWidth + 2
+      ? [`ROOT(${rootEl.scrollWidth}>${rootEl.clientWidth})`] : [];
+    overflow.push(...pageOverflow);
 
     const txt = rootEl.innerText || '';
     const emojiRe = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu;
@@ -558,6 +561,133 @@ async function auditUi(page, label, opts = {}) {
     await page.click('[data-kid="1277801194"]');
     await page.waitForSelector('.cx-node-docs');
     assert.equal(cardReqCount, beforeCards + 1, 're-expanding cached chapter makes zero duplicate cards requests');
+
+    // === 一级平台集成与跨模块联动校验 ===
+    // 1) 「我的 → 账号与服务」应显示学习通入口与 1 / 5 配置向导
+    await page.evaluate(() => HXOpenTab('me'));
+    await page.waitForSelector('#page-me.active');
+    assert.match(await page.innerText('#meCx'), /林同学.*3 门课/, 'meCx shows logged-in user and active course count');
+    assert.match(await page.innerText('#meGuide'), /1 \/ 5/, 'meGuide counts cx among 5 platform accounts');
+    await auditUi(page, '14-me-accounts-mobile');
+
+    // 2) 「设置」页应提供学习通同步与提醒入口
+    await page.click('#meSettings');
+    await page.waitForSelector('#page-settings.active');
+    assert.ok(await page.$('#meCxPrefs'), 'settings includes meCxPrefs');
+    assert.ok(await page.$('#meCxAcc'), 'settings includes meCxAcc');
+
+    // 3) 「关于工大盒子」服务来源应含超星学习通
+    await page.evaluate(() => HXOpenTab('me'));
+    await page.waitForSelector('#meAbout');
+    await page.click('#meAbout');
+    await page.waitForSelector('#sheetRoot .sheet .info-rows');
+    assert.match(await page.innerText('#sheetRoot .sheet'), /超星学习通/, 'about sheet lists 超星学习通');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(150);
+
+    // 4) 首页学习通卡片（手机浅色 + 桌面深色）与默认置顶 3x2 对称网格
+    await page.evaluate(() => HXOpenTab('home'));
+    await page.waitForSelector('#page-home.active [data-widget="cx"]');
+    assert.ok(await page.$('#page-home .campus-links [data-act="cx"]'), 'home default pinned includes cx');
+    assert.match(await page.innerText('#page-home [data-widget="cx"]'), /参数估计/, 'home cx card displays urgent homework');
+    assert.ok(await page.$('#page-home [data-cx-hm-course="0"]'), 'home cx card shows quick courseware chip');
+    await auditUi(page, '16-home-cx-mobile-light');
+
+    // 点击首页学习通课程胶囊直达课程资料页
+    await page.click('#page-home [data-cx-hm-course="0"]');
+    await page.waitForSelector('#page-cxcourse.active');
+
+    // 桌面端深色首页 + 左侧常用栏含学习通 + 全部服务「教学平台」独立分组
+    await page.setViewportSize({ width: 1366, height: 820 });
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.evaluate(() => HXOpenTab('home'));
+    await page.waitForSelector('#page-home.active [data-widget="cx"]');
+    assert.ok(await page.$('.rail-services [data-rail="cx"]'), 'desktop sidebar rail includes cx');
+    await auditUi(page, '17-home-cx-desktop-dark');
+
+    await page.emulateMedia({ colorScheme: 'light' });
+    await page.evaluate(() => HXOpenTab('services'));
+    await page.waitForSelector('#page-services.active');
+    const platformHead = await page.locator('#page-services .service-section h2').allInnerTexts();
+    assert.ok(platformHead.includes('教学平台'), 'services page has standalone 教学平台 group');
+    await auditUi(page, '15-services-platform-desktop');
+
+    // 5) 待办清单反向直达学习通作业详情与课程资料
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.evaluate(() => HXOpenTab('tasks'));
+    await page.waitForSelector('#page-tasks.active .cx-task-src');
+    await page.locator('#page-tasks .task-row', { hasText: '参数估计' }).locator('[data-task]').click();
+    await page.waitForSelector('#taskCxDetail');
+    assert.ok(await page.$('#taskCxCourse'), 'cx task edit sheet provides course materials jump');
+    await page.click('#taskCxDetail');
+    await page.waitForSelector('.cx-detail-kv');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(150);
+
+    // 6) 全局搜索命中学习通课程、已缓存课件文件名与课程通知
+    await page.evaluate(() => HXOpenTab('search'));
+    await page.waitForSelector('#srInput');
+    await page.fill('#srInput', 'DynamicProgramming');
+    await page.waitForSelector('[data-cx-file-hit="0"]');
+    await auditUi(page, '18-search-cx-hits-mobile');
+    await page.click('[data-cx-file-hit="0"]');
+    await page.waitForSelector('#page-cxcourse.active');
+    assert.match(await page.inputValue('#cxMatSearch'), /DynamicProgramming/, 'clicking file search hit prefills materials filter');
+
+    await page.evaluate(() => HXOpenTab('search'));
+    await page.fill('#srInput', '调课');
+    await page.waitForSelector('[data-cx-notice-hit="0"]');
+
+    // 7) 课程表课程详情自动匹配学习通课程并直达课件
+    await page.evaluate(() => {
+      const today = new Date();
+      const pad = n => String(n).padStart(2, '0');
+      const dStr = `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}`;
+      const wd = today.getDay() === 0 ? 7 : today.getDay();
+      const mon = new Date(today.getTime() - (wd - 1) * 86400000);
+      const monStr = `${mon.getFullYear()}-${pad(mon.getMonth() + 1)}-${pad(mon.getDate())}`;
+      localStorage.setItem('portal.e5.meta', JSON.stringify({
+        dataId: 12345, studentId: 67890,
+        semesters: [{ id: 901, nameZh: '2026-2027学年第一学期', startDate: monStr, endDate: '2099-12-31' }]
+      }));
+      localStorage.setItem('portal.e5.table.901', JSON.stringify({
+        units: [
+          { indexNo: 1, startTime: 800, endTime: 940, startTimeText: '08:00', endTimeText: '09:40' },
+          { indexNo: 2, startTime: 1000, endTime: 1140, startTimeText: '10:00', endTimeText: '11:40' }
+        ],
+        weeks: [1, 2],
+        currentWeek: 1,
+        lessonMap: { '501': { courseName: '概率论与数理统计', courseTypeName: '必修', teachers: ['于莉'] } },
+        scheduleList: [{ lessonId: 501, date: dStr, weekIndex: 1, weekday: wd, startTime: 800, endTime: 940, roomName: '科教楼B1102', personName: '于莉', periods: 2 }],
+        _ts: Date.now()
+      }));
+    });
+    await page.evaluate(() => HXOpenTab('timetable'));
+    await page.waitForSelector('#page-timetable.active .tt-block');
+    await page.click('#page-timetable .tt-block');
+    await page.waitForSelector('#nbCxCourse');
+    assert.match(await page.innerText('#nbCxCourse'), /1 项待交.*查看课件/, 'timetable block sheet links matched Chaoxing courseware');
+    await auditUi(page, '19-timetable-cx-sheet');
+    await page.click('#nbCxCourse');
+    await page.waitForSelector('#page-cxcourse.active');
+
+    // 8) 结构化深链直达
+    await page.evaluate(() => HXOpenTab('cx:notices'));
+    await page.waitForSelector('#page-cx.active [data-nidx="0"]');
+    await page.evaluate(() => HXOpenTab('cxcourse:26880001:15990001'));
+    await page.waitForSelector('#page-cxcourse.active');
+    await page.evaluate(() => HXOpenTab('cxwork:60014047'));
+    await page.waitForSelector('#sheetRoot .sheet .cx-detail-kv');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(150);
+
+    // 9) 七步配置向导欢迎页 3x2 目标与 #page-obcx 视觉截图
+    await page.evaluate(() => HXOpenTab('onboarding'));
+    await page.waitForSelector('#page-onboarding.active [data-ob-go="obcx"]');
+    await auditUi(page, '21-onboarding-welcome-goals');
+    await page.click('[data-ob-go="obcx"]');
+    await page.waitForSelector('#page-obcx.active .ob-bound-card');
+    await auditUi(page, '20-onboarding-cx-mobile');
 
     assert.deepEqual(errors, [], 'zero runtime page errors');
     console.log('cx-regression PASSED:', { totalRequests: requests.length, syncedTasks: tasksAfterSync.length, cardRequests: cardReqCount });
