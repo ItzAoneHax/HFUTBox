@@ -20,10 +20,10 @@ HFUTBox 是合肥工业大学学生自制的非官方校园工具，支持合肥
 
 ## 安装与更新
 
-| 下载 v4.4.5 | 运行要求 |
+| 下载 v4.4.6 | 运行要求 |
 | --- | --- |
-| [Android APK](https://github.com/ItzAoneHax/HFUTBox/releases/download/v4.4.5/HFUTBox-v4.4.5.apk) | Android 7.0 及以上，`arm64-v8a` 或 `x86_64` |
-| [Windows x64](https://github.com/ItzAoneHax/HFUTBox/releases/download/v4.4.5/HFUTBox-v4.4.5-win-x64-Setup.exe) | 需要 Edge WebView2 运行时，已内置 .NET 和 Python |
+| [Android APK](https://github.com/ItzAoneHax/HFUTBox/releases/download/v4.4.6/HFUTBox-v4.4.6.apk) | Android 7.0 及以上，`arm64-v8a` 或 `x86_64` |
+| [Windows x64](https://github.com/ItzAoneHax/HFUTBox/releases/download/v4.4.6/HFUTBox-v4.4.6-win-x64-Setup.exe) | 需要 Edge WebView2 运行时，已内置 .NET 和 Python |
 
 应用默认在启动时检查更新。Android 下载后需确认安装，Windows 在后台下载，退出时安装。可在 **我的 → 设置 → 版本与更新** 手动检查或关闭自动更新。
 
@@ -135,7 +135,7 @@ python tools/webvpn-regression.py
 
 部分脚本支持用 `HX_BROWSER` 指定 Chromium 通道，用 `HX_SHOTS` 指定截图目录。
 
-1. 递增 [js/app.js](js/app.js) 中的 `APP_VERSION` 和 `APP_VERSION_CODE`（v4.4.5 对应 87），同步更新本文下载链接。Android 构建会回写 [AndroidManifest.xml](android/AndroidManifest.xml)。
+1. 递增 [js/app.js](js/app.js) 中的 `APP_VERSION` 和 `APP_VERSION_CODE`（v4.4.6 对应 88），同步更新本文下载链接。Android 构建会回写 [AndroidManifest.xml](android/AndroidManifest.xml)。
 2. 提交版本变更，基于同一提交构建双端安装包并打标签 `vX.Y.Z`。覆盖更新需沿用原 Android 签名。
 3. 在 GitHub Releases 上传 `HFUTBox-vX.Y.Z.apk` 和 `HFUTBox-vX.Y.Z-win-x64-Setup.exe`。若发布时缺少 Windows 安装包，[工作流](.github/workflows/windows.yml) 会自动构建并补传。
 

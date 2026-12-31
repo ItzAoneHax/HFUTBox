@@ -305,7 +305,7 @@ window.YKT = (() => {
     if (typeof lessonOrId === 'object') {
       if (lessonOrId.joined || lessonOrId.isJoined || lessonOrId.is_joined ||
           lessonOrId.checkedIn || lessonOrId.isCheckedIn || lessonOrId.hasCheckedIn) return true;
-      id = String(lessonOrId.lessonId || lessonOrId.id || lessonOrId.lesson_id || '');
+      id = String(lessonOrId.lessonId || lessonOrId.lesson_id || lessonOrId.id || '');
     } else {
       id = String(lessonOrId);
     }
@@ -348,16 +348,11 @@ window.YKT = (() => {
         catch (e) { clearTimeout(timer); delete cbWait[id]; reject(e); }
       });
     }
-    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    if (opts.signal && ctrl) {
-      if (opts.signal.aborted) throw Object.assign(new Error('已取消'), { aborted: true });
-      opts.signal.addEventListener('abort', () => ctrl.abort(), { once: true });
-    }
     const res = await fetch('/ykt_proxy', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: payload,
-      signal: ctrl ? ctrl.signal : undefined
+      signal: opts.signal
     });
     if (!res.ok) return { status: res.status, body: '', headers: { 'set-cookie': [] } };
     return await res.json();
@@ -455,6 +450,8 @@ window.YKT = (() => {
       timeout: 38000,
       signal
     });
+    // 原生桥接请求无法中途撤回，切换登录方式后丢弃迟到的结果。
+    if (signal?.aborted) return;
     const d = safeJson(r.body);
     if (r.status === 200 && d && d.code !== undefined) {
       const code = Number(d.code);
@@ -463,6 +460,7 @@ window.YKT = (() => {
         let ck = mergeCookies('', ckMap);
         const bodyProf = extractProfile(d);
         const { profile, extraCookies } = await fetchProfile(ck, srv);
+        if (signal?.aborted) return;
         ck = mergeCookies(ck, extraCookies);
         const rawD = d.data || {};
         const uid = (profile && profile.user_id) || (bodyProf && bodyProf.user_id) ||
@@ -704,12 +702,12 @@ window.YKT = (() => {
     if (r.status === 200 && Number(d.code) === 0) {
       const list = (d.data && Array.isArray(d.data.onLessonClassrooms)) ? d.data.onLessonClassrooms : [];
       return list.map(item => {
-        const lid = String(item.lessonId || item.id || item.lesson_id || '');
+        const lid = String(item.lessonId || item.lesson_id || item.id || '');
         return {
           ...item,
           lessonId: lid,
           isCheckedIn: isLessonCheckedIn(item),
-          requiresDynamicCode: dynamicQrLessons.has(lid)
+          requiresDynamicCode: item.requiresDynamicCode === true || dynamicQrLessons.has(lid)
         };
       });
     }
@@ -730,7 +728,7 @@ window.YKT = (() => {
       const d = safeJson(r.body);
       const rawList = (d.data && Array.isArray(d.data.presentationList)) ? d.data.presentationList : [];
       const presList = rawList.map(p => ({
-        id: String(p.id || p.presentationID || ''),
+        id: String(p.id || p.presentationId || p.presentationID || p.presentation_id || ''),
         title: p.Title || p.title || '课堂课件',
         slide_count: Array.isArray(p.slides) ? p.slides.length : 0
       })).filter(p => p.id);
@@ -880,8 +878,10 @@ window.YKT = (() => {
     if (!sess || !Array.isArray(lessons) || !lessons.length) return lessons;
     for (const item of lessons) {
       if (!sameSession(sess)) break;
-      const lid = String(item.lessonId || item.id || '');
-      if (!lid || isLessonCheckedIn(item)) { item.isCheckedIn = true; continue; }
+      const lid = String(item.lessonId || item.lesson_id || item.id || '');
+      if (!lid) continue;
+      if (isLessonCheckedIn(item)) { item.isCheckedIn = true; continue; }
+      if (item.requiresDynamicCode || dynamicQrLessons.has(lid)) continue;
       try {
         const res = await checkinLesson(lid, server || sess.server);
         if (res.code === 0) { item.isCheckedIn = true; item.requiresDynamicCode = false; }
@@ -1165,10 +1165,10 @@ window.YKT = (() => {
     return dataUrl.split(',')[1] || '';
   }
 
-  async function uploadSubjectiveImage(file, server, lessonId) {
+  async function uploadSubjectiveImage(file, server, lessonId, bearerToken) {
     const sess = getSession();
     const tok = lessonId ? getLessonToken(lessonId) : null;
-    const bearer = (tok && tok.bearer_token) || '';
+    const bearer = bearerToken || (tok && tok.bearer_token) || '';
     const srv = serverOf(server || (sess && sess.server)).id;
     const base = baseUrl(srv);
     const ck = parseCookies((sess && sess.cookie) || '');
@@ -1437,7 +1437,7 @@ window.YKT = (() => {
       if (!Array.isArray(rows)) continue;
       for (const row of rows) {
         if (!row) continue;
-        const id = String(typeof row === 'object' ? row.presentationId || row.presentation_id || row.id || '' : row).trim();
+        const id = String(typeof row === 'object' ? row.presentationId || row.presentationID || row.presentation_id || row.id || '' : row).trim();
         if (!id || list.has(id)) continue;
         list.set(id, { id, title: String(row.title || `课件 ${list.size + 1}`).trim(),
           slideCount: Number(row.totalCount || row.slide_count || 0), problemCount: Number(row.problemCount || 0) });
@@ -1541,7 +1541,7 @@ window.YKT = (() => {
       : Array.isArray(d.data && d.data.list) ? d.data.list : [];
     const records = raw.map((x, idx) => {
       const cType = Number(x.coursewareType ?? x.type ?? 0);
-      const lid = String(x.coursewareId ?? x.courseware_id ?? x.lessonId ?? '').trim();
+      const lid = String(x.coursewareId ?? x.courseware_id ?? x.lessonId ?? x.lesson_id ?? '').trim();
       const ct = toMs(x.createTime || x.create_time || 0);
       return {
         id: String(x.id || `${cType}_${lid}_${ct}_${idx}`),
@@ -1858,7 +1858,7 @@ window.YKT = (() => {
   }
 
   function extractOptions(prob, slide, pType) {
-    const t = Number(pType || (prob && (prob.problemType || prob.type)) || 1);
+    const t = Number(pType || detectProblemType(prob));
     if (![1, 2, 3].includes(t)) return [];
     const srcs = [prob, prob && prob.problemData, prob && prob.problem, slide && slide.problem].filter(x => x && typeof x === 'object');
     const fields = ['options', 'Options', 'bullets', 'Bullets', 'choices', 'Choices', 'items', 'Items'];
@@ -1970,7 +1970,8 @@ window.YKT = (() => {
   function problemPhase(item, { isPublished, isCompleted, allowOvertime = getPrefs().allowOvertime, nowMs = Date.now() } = {}) {
     const p = (item && item.problemData) || item || {};
     const pub = isPublished !== undefined ? Boolean(isPublished) : (item && item.isPublished !== undefined ? Boolean(item.isPublished) : (item && item.type !== 'embedded_problem'));
-    const done = isCompleted !== undefined ? Boolean(isCompleted) : Boolean((item && item.isCompleted) || p.isSubmitted || p.isCompleted || p.answered || hasAnswerValue(p.user_answer ?? p.result));
+    const done = isCompleted !== undefined ? Boolean(isCompleted) : Boolean(item?.isSubmitted || item?.isCompleted ||
+      p.isSubmitted || p.isCompleted || p.answered || hasAnswerValue(p.user_answer ?? p.result));
     const cd = calcCountdown(!pub || done ? null : item, nowMs);
     if (done) return { phase: 'completed', countdown: cd, label: '已作答', btnText: '已作答', disabled: true, isRetry: false };
     if (!pub) return { phase: 'unreleased', countdown: cd, label: '未发布', btnText: '未发布', disabled: true, isRetry: false };
@@ -1984,11 +1985,12 @@ window.YKT = (() => {
     return { phase: 'active', countdown: cd, label: '去作答', btnText: '提交答案', disabled: false, isRetry: false };
   }
 
-  function isSelfRollcall(ev) {
+  function isSelfRollcall(ev, identityId) {
     if (!ev) return false;
     if (ev.isSelf) return true;
     const sess = getSession();
     const uids = new Set(), names = new Set(), nos = new Set();
+    if (identityId) uids.add(String(identityId));
     if (sess) {
       if (sess.user_id) uids.add(String(sess.user_id));
       if (sess.name && sess.name.length >= 2 && sess.name !== '雨课堂学员') names.add(sess.name);
@@ -1996,9 +1998,9 @@ window.YKT = (() => {
     if (window.Store && Store.state && Store.state.real && Store.state.real.studentId) {
       nos.add(String(Store.state.real.studentId));
     }
-    const euid = String(ev.uid || ev.user_id || ev.userid || '').trim();
+    const euid = String(ev.uid || ev.user_id || ev.userid || ev.userId || ev.identityId || '').trim();
     if (euid && uids.has(euid)) return true;
-    const hay = [ev.name, ev.title, ev.desc, ev.student_name, ev.user_name].filter(Boolean).join(' ');
+    const hay = [ev.name, ev.title, ev.desc, ev.student_name, ev.user_name, ev.username].filter(Boolean).join(' ');
     for (const n of nos) if (n.length >= 4 && hay.includes(n)) return true;
     for (const n of names) if (hay.includes(n)) return true;
     return false;
@@ -2191,6 +2193,7 @@ window.YKT = (() => {
     const saved = saveRef({
       problemId: String((problem && problem.id) || ''),
       problemType,
+      multipleVote: problemType === 3 && isMultipleVote(problem),
       typeLabel,
       title: stem || `${typeLabel}`,
       questionText: stem || `${typeLabel}`,

@@ -45,6 +45,67 @@ const SLIDES_FIXTURE = [
   }
 ];
 
+async function checkNativeRequests(browser) {
+  const p = await browser.newPage();
+  p.setDefaultTimeout(5000);
+  p.on('pageerror', e => errors.push(e.stack));
+  await p.route(/^https?:/, r => r.abort());
+  await p.addInitScript(() => {
+    window.checkins = [];
+    window.details = [];
+    window.HXNative = {
+      yktRequestAsync(payload, prefix) {
+        const { url, body } = JSON.parse(payload);
+        const target = new URL(url);
+        const reply = (data, cookies = []) => window.__yktCB(prefix.split("'")[1], {
+          status: 200, headers: { 'set-cookie': cookies }, body: JSON.stringify({ code: 0, data })
+        });
+        switch (target.pathname) {
+          case '/api/v3/user/login/pre-info': return reply({ token: 'old' });
+          case '/api/v3/user/login':
+            window.finishQr = () => reply({ user_id: 'old' }, ['sessionid=old']);
+            return;
+          case '/api/v3/classroom/on-lesson':
+            return reply({ onLessonClassrooms: [
+              { id: 'row', lesson_id: 'live' }, { lessonId: 'qr', requiresDynamicCode: true }
+            ] });
+          case '/api/v3/lesson/checkin':
+            window.checkins.push(body.lessonId);
+            return reply({ lessonToken: 'live-token' });
+          case '/v/lesson/lesson_info_v2': return reply({ presentationList: [{ presentationId: 'deck' }] });
+          case '/api/v3/activities/received/': return reply([{ id: 'row', lesson_id: 'record', title: '课堂' }]);
+          case '/api/v3/classroom-report/student/detail':
+            window.details.push(target.searchParams.get('lesson_id'));
+            return reply({ detail: { valid: window.details.length > 1 ? 1 : 0 } });
+          default: return reply({});
+        }
+      }
+    };
+  });
+  for (const onboarding of [true, false]) {
+    await p.goto(url + (onboarding ? '?login=wizard#obykt' : '?login=sheet#ykt'));
+    if (!onboarding) await p.click('#yktGoLogin');
+    await p.waitForFunction(() => !!window.finishQr);
+    await p.click((onboarding ? '#obYktSeg' : '#yktAuthSeg') + ' [data-value=sms]');
+    await p.evaluate(() => window.finishQr());
+    assert.equal(await p.evaluate(() => YKT.getSession()), null);
+  }
+  await p.keyboard.press('Escape');
+  await p.evaluate(() => YKT.saveSession({ user_id: 'new', server: 'pro', cookie: 'sessionid=new' }));
+  await p.click('#navYktRefresh');
+  await p.waitForSelector('[data-lidx="1"]');
+  await p.click('#yktAutoSwitch');
+  await p.waitForFunction(() => YKT.getLessonToken('live')?.active_presentation_id === 'deck');
+  assert.deepEqual(await p.evaluate(() => window.checkins), ['live']);
+  await p.click('#yktGoCheckin');
+  await p.waitForSelector('[data-ckidx="0"]:has-text("未签到")');
+  await p.click('#navYktCkRefresh');
+  await p.waitForSelector('[data-ckidx="0"]:has-text("已签到")');
+  assert.deepEqual(await p.evaluate(() => window.details), ['record', 'record']);
+  await p.close();
+  console.log('QR cancellation, lesson IDs, automatic check-in and attendance refresh passed');
+}
+
 // The desktop host serves local assets under HTTPS and issues a loopback WebSocket ticket.
 async function checkDesktopLive(browser) {
   const p = await browser.newPage({ viewport: { width: 960, height: 650 } });
@@ -53,6 +114,7 @@ async function checkDesktopLive(browser) {
   const origin = 'https://hfutbox.local';
   const pres = '1827364518273645182';
   const sent = [], tickets = [], requests = [], danmuReqs = [];
+  const quizRequests = [];
   let socket, resume, finishOld;
   const slow = new Promise(resolve => { resume = resolve; });
   const old = new Promise(resolve => { finishOld = resolve; });
@@ -76,10 +138,22 @@ async function checkDesktopLive(browser) {
     if (url.pathname !== '/ykt_proxy') return route.abort();
     const payload = req.postDataJSON();
     const target = new URL(payload.url);
+    if (payload.aiProxy && target.hostname === 'model.test') {
+      const content = JSON.stringify({ options: ['A', 'B'] });
+      return route.fulfill({ json: { status: 200, body: JSON.stringify({ choices: [{ message: { content } }] }) } });
+    }
     const ok = (data, headers = {}) => route.fulfill({ json: { status: 200, headers, body: JSON.stringify({ code: 0, data }) } });
     if (target.pathname.endsWith('/on-lesson')) return ok({ onLessonClassrooms: [{ lessonId: '701', courseName: '软件工程' }] });
     if (target.pathname.endsWith('/checkin')) return ok({ lessonToken: 'live', identityId: 'id-42' }, { 'set-auth': 'ppt' });
     if (target.pathname.endsWith('/lesson_info_v2')) return ok({ presentationList: [] });
+    if (['/pc/generate_qiniu_token', '/api/v3/lesson/problem/answer', '/api/v3/lesson/problem/retry'].includes(target.pathname)) {
+      quizRequests.push(payload);
+      return ok({ token: 'upload-test', domain: 'https://slides.test' });
+    }
+    if (target.hostname === 'upload.qiniup.com') {
+      quizRequests.push(payload);
+      return route.fulfill({ json: { status: 200, body: JSON.stringify({ key: 'answer.jpg' }) } });
+    }
     if (target.pathname.endsWith('/danmu/send')) {
       danmuReqs.push({ url: payload.url, method: payload.method, headers: payload.headers, body: payload.body });
       if (payload.body?.message === '敏感词测试') {
@@ -182,7 +256,7 @@ async function checkDesktopLive(browser) {
   const loadingOld = p.waitForRequest(req => req.url().endsWith('/ykt_proxy') && req.postData().includes('presentation_id=old'));
   socket.send('{"op":"showpresentation","presentation":"old","si":1}');
   await loadingOld;
-  socket.send('{"op":"showpresentation","presentation":"bad","si":2}');
+  socket.send('{"op":"showpresentation","presentationId":"bad","si":2}');
   await p.click('#yktRetryPres');
   await p.waitForSelector('#yktStageImg[src="https://slides.test/bad/2"]');
   const completedOld = p.waitForResponse(res => res.request().postData()?.includes('presentation_id=old'));
@@ -191,6 +265,11 @@ async function checkDesktopLive(browser) {
   await p.clock.fastForward(20001);
   await waitSent('heartbeat');
   assert.equal(await p.getAttribute('#yktStageImg', 'src'), 'https://slides.test/bad/2');
+  // Timeline entries keep the presentation as well as the page.
+  await p.click(`[data-tl-pres="${pres}"][data-tl-slide="2"]`);
+  await p.waitForSelector(`#yktStageImg[src="https://slides.test/${pres}/3"]`);
+  await p.click('#yktFollowBtn');
+  await p.waitForSelector('#yktStageImg[src="https://slides.test/bad/2"]');
   socket.close();
   await p.waitForSelector('.ykt-stage-tools .ykt-pill:text-is("重连中")');
   await p.clock.fastForward(1501);
@@ -199,8 +278,67 @@ async function checkDesktopLive(browser) {
   assert.equal(socket.url(), 'ws://127.0.0.1:12345/ykt_ws?ticket=test%2F3');
   socket.send('{"op":"hello","presentation":"bad","data":{"page":3}}');
   await p.waitForSelector('#yktStageImg[src="https://slides.test/bad/3"]');
+  socket.send('{"op":"callroll","userId":"id-42"}');
+  await p.waitForSelector('#yktLiveBar:has-text("老师点到了你")');
+  // Simulate losing the short-lived token cache while the room is still open.
+  await p.evaluate(() => YKT.forgetLessonToken('701', 'live'));
+  socket.send('{"op":"unlockproblem","problemId":"901","limit":-1}');
+  socket.send('{"op":"probleminfo","problem":{"problemId":"901","problemType":"multi","options":["红","蓝"],"result":[]},"dt":1735520000}');
+  socket.send('{"op":"unlockproblem","problem":{"problemId":"902","problemType":5},"limit":-1,"dt":1735520001}');
+  await p.click('#yktClsSeg [data-value=quiz]');
+  await p.click('[data-open-pid="901"]');
+  assert.equal(await p.locator('[data-opt]').count(), 2);
+  await p.click('[data-opt=A]');
+  await p.click('[data-opt=B]');
+  socket.send('{"op":"problemfinished","problemId":"901"}');
+  await p.waitForSelector('[data-cd-pid="901"]:text("可补交")');
+  socket.send('{"op":"extendtime","problemId":"902","extend":-1}');
+  await p.waitForSelector('#toast:has-text("不限时")');
+  assert.equal(await p.innerText('[data-cd-pid="901"]'), '可补交');
+  await p.clock.fastForward(1001);
+  await p.waitForSelector('#yktSubmitAns:text("超时补交")');
+  await p.click('#yktSubmitAns');
+  await p.waitForSelector('#yktSubmitAns', { state: 'hidden' });
+  assert.deepEqual(quizRequests[0].body.problems, [
+    { problemId: '901', dt: 1735520000, problemType: 2, result: ['A', 'B'], retry_times: null }
+  ]);
+  await p.click('[data-open-pid="902"]');
+  assert.equal(await p.innerText('#yktSubmitAns'), '提交答案');
+  await p.fill('#yktSubjTxt', '附图');
+  await p.setInputFiles('#yktPicFile', path.join(root, 'favicon.png'));
+  await p.waitForSelector('.ykt-pic-item img');
+  await p.click('#yktSubmitAns');
+  await p.waitForSelector('#yktSubmitAns', { state: 'hidden' });
+  assert.deepEqual(quizRequests.map(r => new URL(r.url).pathname),
+    ['/api/v3/lesson/problem/retry', '/pc/generate_qiniu_token', '/', '/api/v3/lesson/problem/answer']);
+  for (const i of [0, 1, 3]) {
+    assert.equal(new URL(quizRequests[i].url).hostname, 'pro.yuketang.cn');
+    assert.equal(quizRequests[i].headers.Authorization, 'Bearer ppt-next');
+  }
+  assert.equal(quizRequests[2].headers.Authorization, undefined);
+  assert.equal(quizRequests[2].multipart.fields.token, 'upload-test');
+  assert.ok(quizRequests[2].multipart.fileB64);
+  assert.equal(quizRequests[3].body.problemId, '902');
+  assert.equal(quizRequests[3].body.result.pics[0].pic, 'https://slides.test/answer.jpg');
+  assert.equal(quizRequests[3].body.result.content, '附图');
+  await p.evaluate(() => YKT.updatePrefs({ aiBaseUrl: 'https://model.test', aiApiKey: 'fixture', aiModel: 'test' }));
+  socket.send('{"op":"unlockproblem","problem":{"problemId":"903","problemType":3,"pollingCount":2,"options":["甲","乙","丙"]},"limit":-1}');
+  await p.click('[data-open-pid="903"]');
+  await p.click('#yktAskAi');
+  await p.waitForSelector('.ykt-ai-box:not(.ykt-shimmer)');
+  assert.equal(await p.locator('[data-opt].selected').count(), 2);
+  assert.equal(await p.evaluate(() => YKT.getRefs()[0].multipleVote), true);
+  await p.keyboard.press('Escape');
   await p.click('#navBack');
   await waitSent('leavelesson');
+  await p.click('#yktGoRefs');
+  await p.click('#yktStartReview');
+  await p.click('#yktPbGo');
+  await p.click('[data-rqopt=A]');
+  await p.click('[data-rqopt=B]');
+  await p.click('#yktRqAct');
+  await p.click('#yktRqAct');
+  assert.match(await p.innerText('#page-yktrefs'), /1 \/ 1/);
   await p.close();
   console.log('Desktop ticket, live timeline, delayed slides, retry and reconnect passed');
 }
@@ -274,12 +412,7 @@ async function checkDesktopLive(browser) {
     await p.click('#yktGoLogin');
     await p.waitForSelector('#yktQrBox img');
     await shot('ykt-auth-qr');
-    await p.click('#yktAuthSeg [data-value=sms]');
-    await p.waitForSelector('#yktPhone');
-    await p.click('#yktAuthSeg [data-value=pwd]');
-    await p.waitForSelector('#yktUser');
-    await p.keyboard.press('Escape');
-    await p.waitForTimeout(260);
+    await require('./ykt-auth-fixture.cjs')(p, false);
 
     // Seed two accounts & refresh hub
     await p.evaluate(() => {
@@ -756,6 +889,7 @@ async function checkDesktopLive(browser) {
     await p.evaluate(() => YKT.clearAllData());
     assert.equal(await p.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('ykt.')).length), 0);
 
+    await checkNativeRequests(browser);
     await checkDesktopLive(browser);
     assert.deepEqual(errors, []);
     console.log('ALL YKT REGRESSION CHECKS PASSED');

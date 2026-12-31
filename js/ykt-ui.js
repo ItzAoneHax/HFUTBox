@@ -425,7 +425,7 @@ window.YktUI = (() => {
     const { toast, switchTab } = ctx;
     const sess = YKT.getSession();
     if (!sess) return openAuthSheet(ctx, () => renderHub(document.getElementById('page-ykt'), ctx, { refresh: true }), { forceLogin: true });
-    const lid = String(item.lessonId || item.id || '');
+    const lid = String(item.lessonId || item.lesson_id || item.id || '');
     const checked = item.isCheckedIn || YKT.isLessonCheckedIn(item);
     const needQr = !checked && (item.requiresDynamicCode || YKT.dynamicQrLessons.has(lid));
     const join = info => {
@@ -477,7 +477,7 @@ window.YktUI = (() => {
     let smsTimer = null;
 
     const stopLoops = () => {
-      if (qrAbort) { qrAbort.abort = true; qrAbort = null; }
+      if (qrAbort) { qrAbort.abort(); qrAbort = null; }
       if (smsTimer) { clearInterval(smsTimer); smsTimer = null; }
     };
 
@@ -564,7 +564,7 @@ window.YktUI = (() => {
             </div>`;
           const loadQr = async () => {
             stopLoops();
-            const token = { abort: false };
+            const token = new AbortController();
             qrAbort = token;
             const box = body.querySelector('#yktQrBox');
             const st = body.querySelector('#yktQrStatus');
@@ -574,7 +574,7 @@ window.YktUI = (() => {
             st.textContent = '获取二维码…';
             try {
               const qr = await YKT.fetchQrLogin(selServer);
-              if (token.abort || !box.isConnected) return;
+              if (token.signal.aborted || !box.isConnected) return;
               if (qr.qrImage) {
                 box.innerHTML = `<img src="${esc(qr.qrImage)}" referrerpolicy="no-referrer" alt="微信登录二维码">`;
               } else if (qr.qrUrl && window.QRCode) {
@@ -582,9 +582,9 @@ window.YktUI = (() => {
                 new QRCode(box, { width: 164, height: 164, text: String(qr.qrUrl), correctLevel: QRCode.CorrectLevel.M });
               }
               st.textContent = '等待扫码';
-              for (let round = 0; round < 5 && !token.abort; round++) {
-                const res = await YKT.pollQrLogin(qr.token || qr.sceneId, selServer);
-                if (token.abort || !box.isConnected) return;
+              for (let round = 0; round < 5 && !token.signal.aborted; round++) {
+                const res = await YKT.pollQrLogin(qr.token || qr.sceneId, selServer, token.signal);
+                if (token.signal.aborted || !box.isConnected) return;
                 if (res && (res.code === 0 || res.status === 'success')) {
                   toast('登录成功');
                   closeSheet();
@@ -602,7 +602,7 @@ window.YktUI = (() => {
                 }
               }
             } catch (e) {
-              if (!token.abort && st && st.isConnected) {
+              if (!token.signal.aborted && st && st.isConnected) {
                 st.className = 'ykt-pill danger';
                 st.textContent = e.message || '获取失败';
               }
@@ -627,7 +627,7 @@ window.YktUI = (() => {
             sendBtn.disabled = true;
             try {
               const cap = await YKT.runTencentCaptcha();
-              await YKT.sendSmsCode(phone, selServer, cap.ticket, cap.randstr);
+              await YKT.sendSmsCode({ phone, server: selServer, ticket: cap.ticket, rand: cap.randstr });
               toast('验证码已发送');
               smsCooldown = 60;
               sendBtn.textContent = smsCooldown + 's';
@@ -642,7 +642,7 @@ window.YktUI = (() => {
               }, 1000);
             } catch (e) {
               sendBtn.disabled = false;
-              if (e.message !== '已取消安全验证') toast(e.message || '发送失败', false);
+              if (!e.cancelled) toast(e.message || '发送失败', false);
             }
           };
           body.querySelector('#yktSmsSubmit').onclick = async e => {
@@ -652,7 +652,7 @@ window.YktUI = (() => {
             const btn = e.currentTarget;
             btn.disabled = true;
             try {
-              await YKT.loginBySms(phone, code, selServer);
+              await YKT.loginBySms({ phone, code, server: selServer });
               toast('登录成功');
               closeSheet();
               onDone && onDone();
@@ -676,13 +676,13 @@ window.YktUI = (() => {
             btn.disabled = true;
             try {
               const cap = await YKT.runTencentCaptcha();
-              await YKT.loginByPassword(u, pw, selServer, cap.ticket, cap.randstr);
+              await YKT.loginByPassword({ account: u, password: pw, server: selServer, ticket: cap.ticket, rand: cap.randstr });
               toast('登录成功');
               closeSheet();
               onDone && onDone();
             } catch (err) {
               btn.disabled = false;
-              if (err.message !== '已取消安全验证') toast(err.message || '登录失败', false);
+              if (!err.cancelled) toast(err.message || '登录失败', false);
             }
           };
         }
@@ -895,6 +895,7 @@ window.YktUI = (() => {
       pendingSlide: null,
       slides: [],
       slideIdx: 0,
+      teacherPresId: String(params.presId || ''),
       teacherIdx: 0,
       followTeacher: true,
       tab: history ? 'ppt' : 'all',
@@ -952,12 +953,24 @@ window.YktUI = (() => {
     cls.wsState = 'offline';
   }
 
+  function eventPresentationId(event) {
+    return String(event.presentation || event.presentationid || event.presentationId ||
+      event.presentationID || event.presentation_id || event.pres || '');
+  }
+
   function clsRecordPres(pid, title) {
     if (!cls || !pid) return;
     const id = String(pid);
     const ex = cls.presList.find(x => String(x.id || x.presentation_id || x) === id);
     if (!ex) cls.presList.push({ id, title: title || '课堂课件' });
-    else if (title && !ex.title) ex.title = title;
+    else if (title && typeof ex === 'object' && (!ex.title || ex.title === '课堂课件')) ex.title = title;
+  }
+
+  function problemIdOf(event, useId = true) {
+    const pr = event.problem;
+    return String(event.problemId || event.problemid || event.problem_id || event.prob ||
+      pr?.problemId || pr?.problemid || pr?.problem_id || pr?.prob || pr?.id ||
+      (useId && event.id) || '').replace(/^prob-/, '');
   }
 
   function clsExtractProblemsFromSlides(slides, presId) {
@@ -965,9 +978,10 @@ window.YktUI = (() => {
     slides.forEach((sl, idx) => {
       if (!sl || !sl.problem) return;
       const pr = sl.problem;
-      const pid = String(pr.problemId || pr.problemid || pr.prob || pr.id || '').replace(/^prob-/, '');
+      const pid = problemIdOf(pr);
       if (!pid) return;
       const prev = cls.problems.get(pid) || {};
+      const result = [prev.result, pr.result, pr.user_answer].find(YKT.hasAnswerValue);
       const merged = {
         ...prev,
         ...pr,
@@ -977,7 +991,8 @@ window.YktUI = (() => {
         page: idx + 1,
         cover_url: sl.cover_url || prev.cover_url || '',
         unlocked: prev.unlocked || Boolean(pr.unlocked || pr.dt || pr.limit != null),
-        isSubmitted: prev.isSubmitted || Boolean(pr.isSubmitted || pr.result || pr.user_answer)
+        result,
+        isSubmitted: prev.isSubmitted || Boolean(pr.isSubmitted || pr.answered || YKT.hasAnswerValue(result))
       };
       cls.problems.set(pid, merged);
     });
@@ -1035,7 +1050,7 @@ window.YktUI = (() => {
     const room = cls;
     if (id !== room.presId) {
       room.presId = id;
-      room.slideIdx = room.teacherIdx = 0;
+      room.slideIdx = 0;
       room.slides = [];
       room.pendingSlide = room.presLoad = null;
     }
@@ -1067,6 +1082,13 @@ window.YktUI = (() => {
     drawClassroom();
   }
 
+  function followPresentation(pid, target, notify = false) {
+    if (!pid) return;
+    if (cls.teacherPresId !== String(pid)) cls.teacherIdx = 0;
+    cls.teacherPresId = String(pid);
+    return clsLoadPres(pid, target, notify);
+  }
+
   function clsPushTimeline(item) {
     if (!cls || !item) return;
     if (item.id && cls.timeline.some(x => x.id === item.id)) return;
@@ -1077,46 +1099,42 @@ window.YktUI = (() => {
   function clsParseWsTimeline(arr) {
     if (!cls || !Array.isArray(arr)) return;
     arr = arr.filter(Boolean);
-    const closedSet = new Set();
-    arr.forEach(s => {
-      const op = String(s.type || s.op || '').toLowerCase();
-      const pid = String(s.prob || s.problemid || s.problemId || '').replace(/^prob-/, '');
-      if (['problemfinished', 'closeproblem', 'problemoff', 'finishproblem', 'stopproblem'].includes(op) && pid) {
-        closedSet.add(pid);
-      }
-    });
     arr.forEach((s, i) => {
       const op = String(s.type || s.op || '').toLowerCase();
       const ts = s.dt ? (Number(s.dt) < 1e10 ? Number(s.dt) * 1000 : Number(s.dt)) : (Date.now() - (arr.length - i) * 1000);
-      if (op === 'problem' || op === 'unlockproblem' || s.prob || s.problemid || s.problemId) {
-        const pid = String(s.prob || s.problemid || s.problemId || '').replace(/^prob-/, '');
-        if (!pid) return;
+      const closed = ['problemfinished', 'closeproblem', 'problemoff', 'finishproblem', 'stopproblem'].includes(op);
+      const pid = problemIdOf(s, closed || op === 'problem' || op === 'unlockproblem');
+      if (pid) {
         const prev = cls.problems.get(pid) || {};
+        if (closed && prev.unlocked) {
+          prev.isClosed = true;
+          return;
+        }
         const prob = {
           ...prev,
+          ...(typeof s.problem === 'object' ? s.problem : {}),
           id: pid,
-          presId: String(s.pres || s.presentation || prev.presId || cls.presId || ''),
+          presId: eventPresentationId(s) || prev.presId || cls.presId,
           page: s.si != null ? Number(s.si) : (prev.page || 0),
-          limit: s.limit != null ? Number(s.limit) : prev.limit,
+          limit: s.limit ?? s.problem?.limit ?? prev.limit,
           dt: ts,
           unlocked: true,
-          isClosed: closedSet.has(pid) || Boolean(prev.isClosed)
+          isClosed: closed || Boolean(prev.isClosed)
         };
         cls.problems.set(pid, prob);
         clsPushTimeline({ id: 'tl-prob-' + pid, type: 'problem', probId: pid, title: prob.body || prob.title || `第 ${prob.page || '?'} 页习题`, timestamp: ts });
       } else if (['slide', 'slidenav', 'slideupdated', 'slideshow'].includes(op) || s.si != null || s.slideindex != null || s.page != null) {
-        const pres = String(s.pres || s.presentation || cls.presId || '');
+        const pres = eventPresentationId(s) || cls.presId;
         const target = slideTarget(s);
         if (target) {
           clsPushTimeline({ id: `tl-slide-${pres}-${target.id || target.number}`, type: 'slide', presId: pres, target, timestamp: ts });
         }
       } else if (op === 'callroll' || op === 'callpaused' || s.code === 'RANDOM_PICK') {
-        const sess = YKT.getSession();
-        const isSelf = YKT.isSelfRollcall(s, sess);
+        const isSelf = YKT.isSelfRollcall(s, cls.identityId);
         const name = s.name || s.user_name || s.student_name || '同学';
         clsPushTimeline({ id: `tl-cr-${s.msgid || ts}`, type: 'callroll', name, isSelf, title: isSelf ? '老师点到了你' : `随机点名 · ${name}`, timestamp: ts });
       } else if (['pres', 'showpresentation', 'presentationon', 'presentationstart'].includes(op)) {
-        const pres = String(s.pres || s.presentation || '');
+        const pres = eventPresentationId(s);
         if (pres) clsRecordPres(pres, s.title);
         clsPushTimeline({ id: `tl-pres-${pres}-${ts}`, type: 'event', title: s.title || '开始放映课件', timestamp: ts });
       } else if (['showfinished', 'presentationoff', 'presentationstop', 'presentationfinish'].includes(op)) {
@@ -1335,25 +1353,25 @@ window.YktUI = (() => {
           cls.danmuKnown = true;
         }
       }
-      let pid = String(e.presentation || e.presentationid || e.pres || '');
+      let pid = eventPresentationId(e);
       let target = slideTarget(e);
       if ((!pid || !target) && Array.isArray(e.timeline)) {
         for (let i = e.timeline.length - 1; i >= 0; i--) {
           const t = e.timeline[i];
           if (!t) continue;
-          const pres = String(t.pres || t.presentation || '');
+          const pres = eventPresentationId(t);
           if (pid && pres && pid !== pres) continue;
           pid ||= pres;
           target ||= slideTarget(t);
           if (pid && target) break;
         }
       }
-      if (!pid) pid = cls.presId;
-      if (pid) clsLoadPres(pid, target);
+      if (!pid) pid = cls.teacherPresId || cls.presId;
+      followPresentation(pid, target);
       clsParseWsTimeline(e.timeline);
       if (Array.isArray(e.unlockedproblem)) {
         e.unlockedproblem.forEach(pId => {
-          const id = String(pId || '').replace(/^prob-/, '');
+          const id = pId && typeof pId === 'object' ? problemIdOf(pId) : String(pId || '').replace(/^prob-/, '');
           if (!id) return;
           const prev = cls.problems.get(id) || { id };
           prev.unlocked = true;
@@ -1418,30 +1436,30 @@ window.YktUI = (() => {
     }
 
     if (op === 'presentationcreated') {
-      clsRecordPres(e.presentation || e.presentationid, e.title);
+      clsRecordPres(eventPresentationId(e), e.title);
       drawClassroom();
       return;
     }
 
     if (op === 'showpresentation' || op === 'presentationstart') {
-      const pid = String(e.presentation || e.presentationid || e.pres || cls.presId);
+      const pid = eventPresentationId(e) || cls.teacherPresId || cls.presId;
       clsParseWsTimeline(e.timeline);
       cls.liveBanner = { type: 'slide', text: '切换课件' };
-      if (pid) clsLoadPres(pid, slideTarget(e));
+      followPresentation(pid, slideTarget(e));
       clsPushTimeline({ id: `pres-${pid}-${Date.now()}`, type: 'event', title: e.title || '放映新课件' });
       drawClassroom();
       return;
     }
 
     if (['slidenav', 'slide', 'presentationupdated', 'slideupdated', 'presentationon', 'slideshow'].includes(op)) {
-      const pid = e.presentation || e.presentationid || e.pres || cls.presId;
-      if (pid) clsLoadPres(pid, slideTarget(e), true);
+      const pid = eventPresentationId(e) || cls.teacherPresId || cls.presId;
+      followPresentation(pid, slideTarget(e), true);
       return;
     }
 
     if (op === 'unlockproblem' || op === 'problemon') {
       const pr = (e.problem && typeof e.problem === 'object') ? e.problem : {};
-      const pid = String(e.problemid || e.prob || pr.id || pr.prob || '').replace(/^prob-/, '');
+      const pid = problemIdOf(e);
       if (!pid) return;
       const prev = cls.problems.get(pid) || {};
       const now = Date.now();
@@ -1453,7 +1471,7 @@ window.YktUI = (() => {
         id: pid,
         unlocked: true,
         isClosed: false,
-        limit: Number(e.limit ?? pr.limit ?? e.timelimit ?? pr.timelimit ?? prev.limit ?? 0),
+        limit: YKT.pickLimit(e.limit, pr.limit, e.timelimit, pr.timelimit) ?? prev.limit,
         dt: Number(dtRaw) < 1e10 ? Number(dtRaw) * 1000 : Number(dtRaw),
         serverNow: Number(snRaw) < 1e10 ? Number(snRaw) * 1000 : Number(snRaw),
         _receivedLocalTime: now
@@ -1470,14 +1488,17 @@ window.YktUI = (() => {
 
     if (op === 'probleminfo') {
       const pr = (e.problem && typeof e.problem === 'object') ? e.problem : {};
-      const pid = String(e.problemid || e.prob || e.id || pr.problemid || pr.prob || pr.id || '').replace(/^prob-/, '');
+      const pid = problemIdOf(e);
       if (!pid) return;
-      const prev = cls.problems.get(pid) || { id: pid };
+      const prev = cls.problems.get(pid) || {};
+      const savedAnswer = prev.result;
+      const submitted = prev.isSubmitted;
+      Object.assign(prev, pr, { id: pid });
       const now = Date.now();
       const lim = e.limit ?? pr.limit ?? e.timelimit ?? pr.timelimit;
       const lt = e.leaveTime ?? e.leavetime ?? pr.leaveTime ?? pr.leavetime;
       const dt = e.dt ?? pr.dt;
-      const sn = e.now ?? pr.now;
+      const sn = e.now ?? e.serverNow ?? pr.now ?? pr.serverNow;
       if (lim != null && lim !== '') prev.limit = Number(lim);
       if (lt != null && lt !== '' && !isNaN(Number(lt))) {
         prev.leaveTime = Number(lt);
@@ -1486,13 +1507,14 @@ window.YktUI = (() => {
       }
       if (dt != null) prev.dt = Number(dt) < 1e10 ? Number(dt) * 1000 : Number(dt);
       if (sn != null) { prev.serverNow = Number(sn) < 1e10 ? Number(sn) * 1000 : Number(sn); prev._receivedLocalTime = now; }
-      const closed = e.is_closed ?? e.isClosed ?? e.closed ?? (e.status === 'closed' || e.status === 'finished' ? true : undefined);
+      const closed = e.is_closed ?? e.isClosed ?? e.closed ?? pr.is_closed ?? pr.isClosed ?? pr.closed ??
+        (['closed', 'finished'].includes(e.status ?? pr.status) ? true : undefined);
       if (closed !== undefined) prev.isClosed = Boolean(closed);
       else if (prev.leaveTime != null) prev.isClosed = prev.leaveTime !== -1 && prev.leaveTime <= 0;
-      const resVal = e.result ?? e.user_answer ?? e.my_answer;
-      if (e.answered || e.is_answered || e.has_answered || YKT.hasAnswerValue(resVal)) {
+      const resVal = [e.result, e.user_answer, e.my_answer, pr.result, pr.user_answer, pr.my_answer, savedAnswer].find(YKT.hasAnswerValue);
+      if (submitted || e.answered || e.is_answered || e.has_answered || pr.answered || pr.is_answered || pr.has_answered || resVal != null) {
         prev.isSubmitted = true;
-        if (YKT.hasAnswerValue(resVal)) prev.result = resVal;
+        if (resVal != null) prev.result = resVal;
       }
       prev.unlocked = true;
       cls.problems.set(pid, prev);
@@ -1502,7 +1524,7 @@ window.YktUI = (() => {
 
     if (op === 'extendtime') {
       const t = e.problem || e;
-      const pid = String(t.prob || t.problemid || t.id || '').replace(/^prob-/, '');
+      const pid = problemIdOf(e);
       const now = Date.now();
       if (now - cls.lastExtendAt < 2000 && cls.lastExtendKey === pid) return;
       cls.lastExtendAt = now;
@@ -1526,7 +1548,7 @@ window.YktUI = (() => {
     }
 
     if (op === 'problemfinished' || op === 'closeproblem' || op === 'problemoff') {
-      const pid = String(e.prob || e.problemid || e.id || (e.problem && (e.problem.id || e.problem.prob)) || '').replace(/^prob-/, '');
+      const pid = problemIdOf(e);
       if (pid && cls.problems.has(pid)) cls.problems.get(pid).isClosed = true;
       else if (!pid) cls.problems.forEach(p => { p.isClosed = true; });
       cls.liveBanner = { type: 'finish', text: YKT.getPrefs().allowOvertime ? '已收题 · 可补交' : '已收题' };
@@ -1536,7 +1558,7 @@ window.YktUI = (() => {
 
     if (['callpaused', 'callroll', 'callrollstop', 'callrollpause', 'randompick'].includes(op)) {
       const name = e.name || e.user_name || e.username || e.student_name || '同学';
-      const isSelf = YKT.isSelfRollcall(e, sess);
+      const isSelf = YKT.isSelfRollcall(e, cls.identityId);
       clsPushTimeline({ id: 'cr-' + (e.msgid || Date.now()), type: 'callroll', name, isSelf, title: isSelf ? '老师点到了你' : `随机点名 · ${name}` });
       cls.liveBanner = { type: isSelf ? 'callroll_self' : 'callroll', text: isSelf ? '老师点到了你！' : `随机点名 · ${name}` };
       if (isSelf) {
@@ -1809,6 +1831,7 @@ window.YktUI = (() => {
         const ph = YKT.problemPhase(pr, { isPublished: Boolean(pr.unlocked) });
         sheetCd.textContent = ph.label;
         sheetCd.className = 'ykt-pill ' + phasePillClass(ph.phase);
+        syncSubmitButton(document.getElementById('yktSubmitAns'), ph);
       }
     }
   }
@@ -2006,6 +2029,14 @@ window.YktUI = (() => {
     if (reconnect) reconnect.onclick = refreshClassroom;
     const retryPres = p.querySelector('#yktRetryPres');
     if (retryPres) retryPres.onclick = () => history ? clsInitHistory(cls.presId, !cls.presList.length) : clsLoadPres(cls.presId);
+    const syncTeacher = () => {
+      cls.followTeacher = true;
+      if (cls.teacherPresId && cls.teacherPresId !== cls.presId) {
+        return clsLoadPres(cls.teacherPresId, { number: cls.teacherIdx + 1 });
+      }
+      cls.slideIdx = cls.teacherIdx;
+      drawClassroom();
+    };
     const lb = p.querySelector('#yktLiveBar');
     if (lb) lb.onclick = () => {
       const b = cls.liveBanner;
@@ -2018,16 +2049,12 @@ window.YktUI = (() => {
         }
       }
       else if (b.type === 'callroll' || b.type === 'callroll_self') { cls.tab = 'callroll'; drawClassroom(); }
-      else if (b.pageIndex != null) { cls.followTeacher = true; cls.slideIdx = b.pageIndex; drawClassroom(); }
+      else if (b.type === 'slide') syncTeacher();
     };
     const fol = p.querySelector('#yktFollowBtn');
-    if (fol) fol.onclick = () => {
-      cls.followTeacher = true;
-      cls.slideIdx = cls.teacherIdx;
-      drawClassroom();
-    };
+    if (fol) fol.onclick = syncTeacher;
     const goSlide = idx => {
-      if (idx < 0 || idx >= slides.length) return;
+      if (idx < 0 || idx >= cls.slides.length) return;
       cls.slideIdx = idx;
       savePosition();
       if (cls.mode === 'live' && idx !== cls.teacherIdx) cls.followTeacher = false;
@@ -2083,7 +2110,16 @@ window.YktUI = (() => {
       const pr = cls.problems.get(b.dataset.openPid);
       if (pr) openQuizSheet(pr);
     });
-    p.querySelectorAll('[data-tl-slide]').forEach(b => b.onclick = () => goSlide(+b.dataset.tlSlide));
+    p.querySelectorAll('[data-tl-slide]').forEach(b => b.onclick = async () => {
+      const room = cls;
+      const pres = b.dataset.tlPres;
+      if (pres && pres !== room.presId) {
+        room.followTeacher = false;
+        await clsLoadPres(pres);
+        if (room !== cls || room.destroyed || room.presId !== pres) return;
+      }
+      goSlide(+b.dataset.tlSlide);
+    });
     const expBtn = p.querySelector('#yktExportPdf');
     if (expBtn) expBtn.onclick = () => startPdfExport();
 
@@ -2149,7 +2185,7 @@ window.YktUI = (() => {
       const sl = slides[idx];
       const cov = (sl && sl.cover_url) || it.cover || '';
       return `
-        <button class="ykt-tl-card clickable" data-tl-slide="${idx}">
+        <button class="ykt-tl-card clickable" data-tl-pres="${esc(it.presId)}" data-tl-slide="${idx}">
           <div class="ykt-tl-slide-row">
             ${cov ? `<div class="ykt-tl-thumb"><img src="${esc(cov)}" loading="lazy" referrerpolicy="no-referrer" alt=""></div>` : ''}
             <div class="row-main">
@@ -2218,6 +2254,13 @@ window.YktUI = (() => {
   /* =========================================================
    * 6. 随堂答题底栏弹层（5 题型 + 草稿 + 传图 + 补交 + AI 参考）
    * ========================================================= */
+  function syncSubmitButton(button, phase) {
+    if (!button || button.dataset.sending) return;
+    button.disabled = phase.disabled;
+    button.textContent = phase.disabled ? phase.label : phase.isRetry ? '超时补交' : '提交答案';
+    button.className = 'btn ' + (phase.disabled ? 'ghost' : phase.isRetry ? 'accent' : 'primary');
+  }
+
   function openQuizSheet(pr) {
     if (!pr || !cls) return;
     const { openSheet, closeSheet, toast, I } = ctxRef;
@@ -2225,7 +2268,8 @@ window.YktUI = (() => {
     cls.activeQuizId = pr.id;
 
     const pType = YKT.detectProblemType(pr);
-    const options = YKT.extractOptions(pr);
+    const slide = cls.presMap[pr.presId || cls.presId]?.slides[pr.pageIndex];
+    const options = YKT.extractOptions(pr, slide, pType);
     const multiVote = pType === 3 && YKT.isMultipleVote(pr);
     const rawMaxVotes = pType === 3 ? YKT.voteMaxCount(pr) : 0;
     const maxVotes = rawMaxVotes > 0 ? rawMaxVotes : 99;
@@ -2240,7 +2284,7 @@ window.YktUI = (() => {
     let aiInfo = pr._aiInfo || null;
     let aiLoading = false;
 
-    if (pr.result) {
+    if (YKT.hasAnswerValue(pr.result)) {
       if (Array.isArray(pr.result) && [1, 2, 3].includes(pType)) pr.result.forEach(x => selectedOpts.add(String(x).toUpperCase()));
       else if (Array.isArray(pr.result) && pType === 4) blankVals = pr.result.map(String);
       else if (typeof pr.result === 'object' && pr.result.content != null) {
@@ -2249,7 +2293,7 @@ window.YktUI = (() => {
       }
     }
 
-    const coverUrl = pr.cover_url || (pr.pageIndex != null && cls.slides[pr.pageIndex] && cls.slides[pr.pageIndex].cover_url) || '';
+    const coverUrl = pr.cover_url || slide?.cover_url || '';
     const stem = YKT.cleanText(pr.body || pr.title);
     const officialAns = Array.isArray(pr.answers) && pr.answers.length
       ? pr.answers.join('、')
@@ -2262,8 +2306,6 @@ window.YktUI = (() => {
     const renderSheet = () => {
       if (!root || !root.isConnected) return;
       const ph = YKT.problemPhase(pr, { isPublished: Boolean(pr.unlocked) });
-      const canSubmit = !pr.isSubmitted && cls.mode === 'live' && !ph.disabled;
-      const isOvertime = Boolean(ph.isRetry);
 
       let inputHtml = '';
       if ([1, 2, 3].includes(pType)) {
@@ -2326,9 +2368,9 @@ window.YktUI = (() => {
         ${inputHtml}
         ${pr.isSubmitted
           ? '<button class="btn ghost" disabled>已提交</button>'
-          : canSubmit
-          ? `<button class="btn ${isOvertime ? 'accent' : 'primary'}" id="yktSubmitAns">${isOvertime ? '超时补交' : '提交答案'}</button>`
-          : `<button class="btn ghost" disabled>${cls.mode === 'history' ? '回放模式' : ph.label}</button>`}`;
+          : cls.mode === 'live'
+          ? '<button id="yktSubmitAns"></button>'
+          : '<button class="btn ghost" disabled>回放模式</button>'}`;
 
       const qImg = root.querySelector('#yktQzImg');
       if (qImg) qImg.onclick = () => openLightbox([coverUrl], 0);
@@ -2378,7 +2420,7 @@ window.YktUI = (() => {
           if (!f) return;
           toast('上传中…');
           try {
-            const up = await YKT.uploadSubjectiveImage(f, cls.server);
+            const up = await YKT.uploadSubjectiveImage(f, cls.server, cls.lessonId, cls.bearerToken);
             subjPics.push(up);
             YKT.saveDraft(pr.id, { text: subjText, pics: subjPics });
             renderSheet();
@@ -2422,7 +2464,12 @@ window.YktUI = (() => {
       root.querySelector('#yktAskAi').onclick = runAi;
 
       const subBtn = root.querySelector('#yktSubmitAns');
+      syncSubmitButton(subBtn, ph);
       if (subBtn) subBtn.onclick = async () => {
+        const current = cls.problems.get(pr.id);
+        if (!current || current.isSubmitted) return;
+        const phase = YKT.problemPhase(current, { isPublished: Boolean(current.unlocked) });
+        if (phase.disabled) return updateCountdownDom();
         let payload;
         if ([1, 2, 3].includes(pType)) {
           payload = Array.from(selectedOpts).sort();
@@ -2435,24 +2482,33 @@ window.YktUI = (() => {
           payload = { content: subjText.trim(), pics: subjPics.length ? subjPics : [{ pic: '', thumb: '' }], videos: [] };
         }
         subBtn.disabled = true;
-        const out = await YKT.submitAnswer({
-          problemId: pr.id,
-          lessonId: cls.lessonId,
-          problemType: pType,
-          result: payload,
-          problemDt: pr.dt,
-          retry: isOvertime,
-          server: cls.server
-        });
+        subBtn.dataset.sending = '1';
+        let out;
+        try {
+          out = await YKT.submitAnswer({
+            problemId: current.id,
+            lessonId: cls.lessonId,
+            problemType: pType,
+            result: payload,
+            problemDt: current.dt,
+            retry: phase.isRetry,
+            server: cls.server,
+            bearerToken: cls.bearerToken
+          });
+        } catch (err) {
+          out = { ok: false, message: err.message };
+        } finally {
+          delete subBtn.dataset.sending;
+        }
         if (out.ok || out.alreadySubmitted) {
-          pr.isSubmitted = true;
-          pr.result = payload;
+          current.isSubmitted = true;
+          current.result = payload;
           YKT.clearDraft(pr.id);
           toast(out.message);
-          closeSheet();
+          if (sheet.isConnected && !sheet.inert) closeSheet();
           drawClassroom();
         } else {
-          subBtn.disabled = false;
+          updateCountdownDom();
           toast(out.message || '提交失败', false);
         }
       };
@@ -2590,14 +2646,14 @@ window.YktUI = (() => {
       }
     };
 
-    const hydrateAttendance = async items => {
+    const hydrateAttendance = async (items, forceRefresh) => {
       const targets = (items || []).map(it => String(it.lessonId || it.courseware_id || it.id || ''))
-        .filter(lid => lid && !checkinState.attendance[lid]);
+        .filter(lid => lid && (forceRefresh || !checkinState.attendance[lid]));
       for (let i = 0; i < targets.length; i += 3) {
         if (!current() || !p.classList.contains('active')) return;
         await Promise.all(targets.slice(i, i + 3).map(async lid => {
           try {
-            const r = await YKT.fetchLessonDetail(lid, { server: sess.server });
+            const r = await YKT.fetchLessonDetail(lid, { server: sess.server, forceRefresh });
             const d = (r && r.data) || r;
             if (d && (d.status === 'checked_in' || d.status === 'not_checked_in')) {
               checkinState.attendance[lid] = d;
@@ -2633,7 +2689,7 @@ window.YktUI = (() => {
         if (!YKT.getSession() && p.isConnected) return renderCheckin(p, ctx);
         if (current()) {
           draw();
-          if (added.length) hydrateAttendance(added);
+          if (added.length) hydrateAttendance(added, !cursor && !!opts.forceRefresh);
         }
       }
     };
@@ -2867,7 +2923,8 @@ window.YktUI = (() => {
 
     const item = q.items[q.idx];
     const isChoice = [1, 2, 3].includes(Number(item.problemType)) && Array.isArray(item.options) && item.options.length;
-    const isMulti = Number(item.problemType) === 2;
+    const isMulti = Number(item.problemType) === 2 || (Number(item.problemType) === 3 &&
+      (item.multipleVote ?? (item.typeLabel === '多选投票' || item.selectedOptions?.length > 1)));
     const target = expectedAnswer(item);
     const pct = Math.round(((q.idx + 1) / q.items.length) * 100);
 

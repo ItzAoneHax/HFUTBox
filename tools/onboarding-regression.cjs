@@ -103,24 +103,12 @@ const errors = [];
     assert.match(await p.innerText('#page-obportal .ob-bound-card'), /20261234/);
     await shot(p, 'ob-portal-bound');
 
-    // Step 4: 雨课堂（切短信登录 + 开启自动签到）
+    // Step 4: 雨课堂（短信、密码登录 + 开启自动签到）
     await p.click('#obPtNext');
     await p.waitForSelector('#page-obykt.active');
     await p.click('#obYktAutoSw');
     assert.equal(await p.evaluate(() => YKT.getPrefs().autoCheckin), true);
-    await p.click('#obYktSeg [data-value="sms"]');
-    await p.evaluate(() => {
-      YKT.runTencentCaptcha = async () => ({ ticket: 't', randstr: 'r' });
-      YKT.sendSmsCode = async () => true;
-      YKT.loginBySms = async (phone, code, srv) => YKT.saveSession({
-        user_id: '88001', name: '张同学', school: '合肥工业大学', server: srv, cookie: 'sessionid=mock'
-      });
-    });
-    await p.fill('#obYktPhone', '13800138000');
-    await p.click('#obYktSendSms');
-    await p.fill('#obYktCode', '123456');
-    await p.click('#obYktSmsGo');
-    await p.waitForSelector('#obYktNext');
+    await require('./ykt-auth-fixture.cjs')(p, true);
     assert.match(await p.innerText('#page-obykt .ob-bound-card'), /张同学/);
     await shot(p, 'ob-ykt-bound');
 

@@ -6,8 +6,8 @@
   'use strict';
 
   /* 版本号唯一出处：改这里，build_apk.py 会解析后注入 APK 的 versionCode/Name */
-  const APP_VERSION = '4.4.5';
-  const APP_VERSION_CODE = 87;
+  const APP_VERSION = '4.4.6';
+  const APP_VERSION_CODE = 88;
 
   const $ = s => document.querySelector(s);
   const $$ = s => Array.from(document.querySelectorAll(s));
@@ -837,7 +837,7 @@
       action(right,'navYktClsSet','随堂设置',I.settings,() => YktUI.openSettingsSheet(yktCtx()));
     }
     if (tab === 'yktcheckin' && window.YktUI) {
-      spinAction(right,'navYktCkRefresh','刷新记录',I.refresh,() => YktUI.renderCheckin(ensurePage('yktcheckin'), yktCtx(), { refresh:true, loud:true }));
+      spinAction(right,'navYktCkRefresh','刷新记录',I.refresh,() => YktUI.renderCheckin(ensurePage('yktcheckin'), yktCtx(), { refresh:true, forceRefresh:true }));
     }
     if (tab === 'yktrefs' && window.YktUI) {
       action(right,'navYktRefsBatch','批量管理',I.edit,() => YktUI.toggleRefsBatch());

@@ -50,7 +50,7 @@ window.OnboardingUI = (() => {
   let xlSmsTimer = null;
 
   function cleanup() {
-    if (yktQrAbort) { yktQrAbort.abort = true; yktQrAbort = null; }
+    if (yktQrAbort) { yktQrAbort.abort(); yktQrAbort = null; }
     if (yktSmsTimer) { clearInterval(yktSmsTimer); yktSmsTimer = null; }
     if (cxQrTimer) { clearTimeout(cxQrTimer); cxQrTimer = null; }
     cxLogin?.abort();
@@ -956,7 +956,7 @@ window.OnboardingUI = (() => {
           </div>`;
         const loadQr = async () => {
           cleanup();
-          const token = { abort: false };
+          const token = new AbortController();
           yktQrAbort = token;
           const box = tabBody.querySelector('#obYktQrBox');
           const stEl = tabBody.querySelector('#obYktQrStatus');
@@ -966,7 +966,7 @@ window.OnboardingUI = (() => {
           stEl.textContent = '获取二维码…';
           try {
             const qr = await YKT.fetchQrLogin(selServer);
-            if (token.abort || !box.isConnected) return;
+            if (token.signal.aborted || !box.isConnected) return;
             if (qr.qrImage) {
               box.innerHTML = `<img src="${esc(qr.qrImage)}" alt="微信登录二维码">`;
             } else if (qr.qrUrl && window.QRCode) {
@@ -974,9 +974,9 @@ window.OnboardingUI = (() => {
               new QRCode(box, { width: 164, height: 164, text: String(qr.qrUrl), correctLevel: QRCode.CorrectLevel.M });
             }
             stEl.textContent = '使用微信扫一扫登录';
-            for (let round = 0; round < 5 && !token.abort; round++) {
-              const res = await YKT.pollQrLogin(qr.token || qr.sceneId, selServer);
-              if (token.abort || !box.isConnected) return;
+            for (let round = 0; round < 5 && !token.signal.aborted; round++) {
+              const res = await YKT.pollQrLogin(qr.token || qr.sceneId, selServer, token.signal);
+              if (token.signal.aborted || !box.isConnected) return;
               if (res && (res.code === 0 || res.status === 'success')) {
                 draft.editYkt = false;
                 ctx.toast('雨课堂登录成功');
@@ -994,7 +994,7 @@ window.OnboardingUI = (() => {
               }
             }
           } catch (e) {
-            if (!token.abort && stEl.isConnected) {
+            if (!token.signal.aborted && stEl.isConnected) {
               box.innerHTML = '<span class="ykt-pill muted">暂未获取</span>';
               stEl.className = 'ykt-pill warn';
               const raw = (e && e.message) || '';
@@ -1025,7 +1025,7 @@ window.OnboardingUI = (() => {
           setStatus(msgEl, '');
           try {
             const cap = await YKT.runTencentCaptcha();
-            await YKT.sendSmsCode(phone, selServer, cap.ticket, cap.randstr);
+            await YKT.sendSmsCode({ phone, server: selServer, ticket: cap.ticket, rand: cap.randstr });
             draft.phone = phone;
             ctx.toast('验证码已发送');
             let cd = 60;
@@ -1041,7 +1041,7 @@ window.OnboardingUI = (() => {
             }, 1000);
           } catch (e) {
             sendBtn.disabled = false;
-            if (e.message !== '已取消安全验证') setStatus(msgEl, e.message || '发送失败', 'err');
+            if (!e.cancelled) setStatus(msgEl, e.message || '发送失败', 'err');
           }
         };
         tabBody.querySelector('#obYktSmsGo').onclick = async e => {
@@ -1052,7 +1052,7 @@ window.OnboardingUI = (() => {
           btn.disabled = true;
           btn.innerHTML = '<span class="spin"></span> 登录中…';
           try {
-            await YKT.loginBySms(phone, code, selServer);
+            await YKT.loginBySms({ phone, code, server: selServer });
             draft.phone = phone;
             draft.editYkt = false;
             ctx.toast('雨课堂登录成功');
@@ -1085,7 +1085,7 @@ window.OnboardingUI = (() => {
           btn.innerHTML = '<span class="spin"></span> 登录中…';
           try {
             const cap = await YKT.runTencentCaptcha();
-            await YKT.loginByPassword(u, pw, selServer, cap.ticket, cap.randstr);
+            await YKT.loginByPassword({ account: u, password: pw, server: selServer, ticket: cap.ticket, rand: cap.randstr });
             if (/^1\d{10}$/.test(u)) draft.phone = u;
             draft.editYkt = false;
             ctx.toast('雨课堂登录成功');
@@ -1093,7 +1093,7 @@ window.OnboardingUI = (() => {
           } catch (err) {
             btn.disabled = false;
             btn.textContent = '密码登录';
-            if (err.message !== '已取消安全验证') setStatus(msgEl, err.message || '登录失败', 'err');
+            if (!err.cancelled) setStatus(msgEl, err.message || '登录失败', 'err');
           }
         };
       }
