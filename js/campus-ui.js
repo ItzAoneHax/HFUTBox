@@ -72,5 +72,11 @@ window.CampusUI = (() => {
     if (document.documentElement.dataset.iconStyle === 'color') return mini(key);
     return I(Campus.find(key)?.icon || 'apps');
   }
-  return { scene, icon, engraving };
+  // 各服务入口共用首页图标和用户选择的校园封面。
+  function accessHeader(key, title) {
+    return `<div class="campus-access-head">
+      <span aria-hidden="true">${icon(key)}</span><h2>${title}</h2>
+    </div>`;
+  }
+  return { scene, icon, engraving, accessHeader };
 })();

@@ -42,8 +42,14 @@ class Backend(server.Handler):
         pass
 
 
-with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Backend) as srv:
-    print(srv.server_port, flush=True)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    sys.stdin.read(1)  # The write handle also closes if the host crashes.
-    srv.shutdown()
+# On Windows, a blocking read on stdin can stall the first NumPy import
+# in a captcha worker while it holds the GIL, freezing every proxy route.
+# Keep the host pipe on a private descriptor and leave stdin nonblocking at EOF.
+with os.fdopen(os.dup(sys.stdin.fileno()), 'rb') as control:
+    with open(os.devnull, 'rb') as null:
+        os.dup2(null.fileno(), sys.stdin.fileno())
+    with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Backend) as srv:
+        print(srv.server_port, flush=True)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        control.read(1)  # The write handle also closes if the host crashes.
+        srv.shutdown()

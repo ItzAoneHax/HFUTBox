@@ -45,6 +45,7 @@ window.OnboardingUI = (() => {
   let yktQrAbort = null;
   let yktSmsTimer = null;
   let cxQrTimer = null;
+  let cxLogin = null;
   let cxQrGen = 0;
   let xlSmsTimer = null;
 
@@ -52,6 +53,8 @@ window.OnboardingUI = (() => {
     if (yktQrAbort) { yktQrAbort.abort = true; yktQrAbort = null; }
     if (yktSmsTimer) { clearInterval(yktSmsTimer); yktSmsTimer = null; }
     if (cxQrTimer) { clearTimeout(cxQrTimer); cxQrTimer = null; }
+    cxLogin?.abort();
+    cxLogin = null;
     cxQrGen++;
     if (xlSmsTimer) { clearInterval(xlSmsTimer); xlSmsTimer = null; }
   }
@@ -1262,6 +1265,9 @@ window.OnboardingUI = (() => {
           </div>`;
         const loadQr = async () => {
           if (cxQrTimer) { clearTimeout(cxQrTimer); cxQrTimer = null; }
+          cxLogin?.abort();
+          cxLogin = new AbortController();
+          const { signal } = cxLogin;
           const gen = ++cxQrGen;
           tabBody.innerHTML = `
             <div class="cx-qr-box">
@@ -1269,7 +1275,7 @@ window.OnboardingUI = (() => {
               <div class="cx-qr-status" id="obCxQrStatus" aria-live="polite">正在获取学习通登录二维码</div>
             </div>`;
           try {
-            const nextQr = await CX.initQrLogin();
+            const nextQr = await CX.initQrLogin(signal);
             if (!tabBody.isConnected || loginTab !== 'qr' || gen !== cxQrGen) return;
             qrState = nextQr;
             tabBody.innerHTML = `
@@ -1298,7 +1304,7 @@ window.OnboardingUI = (() => {
             const poll = async () => {
               if (!tabBody.isConnected || loginTab !== 'qr' || gen !== cxQrGen || !qrState) return;
               try {
-                const st = await CX.pollQrStatus(qrState);
+                const st = await CX.pollQrStatus(qrState, signal);
                 if (!tabBody.isConnected || loginTab !== 'qr' || gen !== cxQrGen) return;
                 if (st.cookie) qrState.cookie = st.cookie;
                 const stEl = tabBody.querySelector('#obCxQrStatus');
@@ -1313,7 +1319,10 @@ window.OnboardingUI = (() => {
                   return;
                 }
                 if (stEl && st.message) stEl.textContent = st.message;
-              } catch {}
+              } catch (e) {
+                if (signal.aborted || gen !== cxQrGen) return;
+                tabBody.querySelector('#obCxQrStatus').textContent = e.message || '暂时无法获取扫码状态';
+              }
               if (tabBody.isConnected && loginTab === 'qr' && gen === cxQrGen) {
                 cxQrTimer = setTimeout(poll, 2000);
               }
@@ -1348,15 +1357,20 @@ window.OnboardingUI = (() => {
           const pwd = tabBody.querySelector('#obCxPwd').value;
           if (!phone || !pwd) return setStatus(msgEl, '请填写手机号与密码', 'err');
           const btn = tabBody.querySelector('#obCxPwdGo');
+          if (btn.disabled) return;
+          cxLogin = new AbortController();
+          const { signal } = cxLogin;
           btn.disabled = true;
           btn.innerHTML = '<span class="spin"></span> 登录中…';
           setStatus(msgEl, '');
           try {
-            const s = await CX.loginWithPassword(phone, pwd);
+            const s = await CX.loginWithPassword(phone, pwd, signal);
+            if (signal.aborted || !btn.isConnected) return;
             if (/^1\d{10}$/.test(phone)) draft.phone = phone;
             ctx.toast(`已登录 ${s.name}`);
             afterCxLogin();
           } catch (err) {
+            if (signal.aborted || !btn.isConnected) return;
             btn.disabled = false;
             btn.textContent = '登录学习通';
             setStatus(msgEl, err.message || '登录失败', 'err');

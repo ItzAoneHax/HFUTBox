@@ -185,11 +185,11 @@ const NOTICES_JSON = {
   status: true,
   notices: {
     lastGetId: 'n_page_2',
-    lastPage: false,
+    lastPage: '0',
     list: [
       {
         uuid: 'n001', title: '第六章作业提交说明与实验模板更新', createrName: '于莉',
-        completeTime: '2026-12-30 19:20', isread: 0,
+        completeTime: '2026-12-30 19:20', isread: '0',
         content: '请各位同学于本周四 23:59 前提交第六章参数估计作业，PDF 或手写拍照清晰即可。',
         attachment: JSON.stringify([{ attachmentType: 25, att_web: { examOrWork: 'work', title: '第六章 参数估计课后作业', content: '12-31 23:59', url: 'https://mooc1.chaoxing.com/mooc2/work/list' } }])
       },
@@ -217,7 +217,7 @@ async function auditUi(page, label, opts = {}) {
     const rootEl = sheet || active;
     if (!rootEl) return { overflow: ['missing-root'], emojis: [], bangs: [], nonTabular: [], nestedInteractive: [], badTablist: [], unlabeledInputs: [] };
 
-    const overflow = [...rootEl.querySelectorAll('.group,.seg,.seg-item,.cx-row,.cx-row-split,.cx-toolbar,.cx-summary-bar,.cx-account-card,.cx-crumbs,.cx-banner,.cx-detail-kv,.cx-doc-item,.cx-sheet-list,.cx-chips-grid,.cx-hm-list,.cx-hm-row,[data-widget="cx"]')]
+    const overflow = [...rootEl.querySelectorAll('.group,.seg,.seg-item,.cx-row,.cx-row-split,.cx-toolbar,.cx-summary-bar,.cx-account-card,.cx-crumbs,.cx-banner,.cx-detail-kv,.cx-doc-item,.cx-sheet-list,.cx-chips-grid,.cx-hm-list,.cx-hm-row,[data-widget="cx"],.cx-file-tools,.cx-batch,.cx-batch-tools,.cx-batch-row,.cx-batch-actions .btn')]
       .filter(el => el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 2)
       .map(el => `${el.tagName}.${el.className}(${el.scrollWidth}>${el.clientWidth})`);
     const pageOverflow = rootEl.scrollWidth > rootEl.clientWidth + 2
@@ -228,7 +228,7 @@ async function auditUi(page, label, opts = {}) {
     const emojiRe = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu;
     const emojis = txt.match(emojiRe) || [];
     const bangs = (txt.match(/[!！]/g) || []);
-    const nonTabular = [...rootEl.querySelectorAll('.cx-summary-cell b, .cx-tag, .cx-kv-cell b, .cx-sec-meta, .cx-chip')]
+    const nonTabular = [...rootEl.querySelectorAll('.cx-summary-cell b, .cx-tag, .cx-kv-cell b, .cx-sec-meta, .cx-chip, .cx-batch-status, .cx-row-sub, .cx-doc-sub, .cx-more-btn')]
       .filter(el => el.offsetParent && !getComputedStyle(el).fontVariantNumeric.includes('tabular-nums'))
       .map(el => el.className);
 
@@ -272,6 +272,8 @@ async function auditUi(page, label, opts = {}) {
   let cardReqCount = 0;
   let failSecondCourse = true;
   let delayNextMaterials = false;
+  let failStream = 0;
+  let failSubfolder = false;
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, colorScheme: 'light' });
   page.on('pageerror', e => errors.push(e.stack || e.message));
   page.setDefaultTimeout(6000);
@@ -290,6 +292,7 @@ async function auditUi(page, label, opts = {}) {
       }
       if (url.pathname === '/cx_download') {
         requests.push('dl_stream');
+        if (failStream && --failStream === 0) return route.fulfill({ status: 503, body: 'offline' });
         return route.fulfill({
           status: 200,
           headers: { 'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment; filename="slide.pptx"' },
@@ -356,6 +359,7 @@ async function auditUi(page, label, opts = {}) {
           await new Promise(r => setTimeout(r, 260));
         }
         const did = target.searchParams.get('dataId');
+        if (did && failSubfolder) return route.fulfill({ json: { status: 503, url: p.url, body: '' } });
         const pg = target.searchParams.get('pages');
         const html = did ? MAT_SUB_HTML : (pg === '2' ? MAT_ROOT_PAGE2_HTML : MAT_ROOT_HTML);
         return route.fulfill({ json: { status: 200, url: p.url, headers: { 'set-cookie': [] }, body: html } });
@@ -386,7 +390,17 @@ async function auditUi(page, label, opts = {}) {
         return route.fulfill({ json: { status: 200, url: p.url, headers: { 'set-cookie': [] }, body: EXAMS_HTML(target.searchParams.get('courseid')) } });
       }
       if (target.pathname.endsWith('/getNoticeList')) {
-        return route.fulfill({ json: { status: 200, url: p.url, headers: { 'set-cookie': [] }, body: JSON.stringify(NOTICES_JSON) } });
+        const result = p.form.lastValue ? { status: true, notices: {
+          lastGetId: 'n_page_2', lastPage: '0',
+          list: [NOTICES_JSON.notices.list[1], {
+            uuid: 'n003', title: '期末复习资料与实验报告格式要求', createrName: '李老师', isread: '0',
+            completeTime: '2026-12-27 15:00', content: '请使用新版模板，提交截止时间为 2027年1月8日 17:00。',
+            attachment: [{att_web: {title: '课程主页', content: '参考资料'}},
+              {att_clouddisk: {name: '复习提纲与报告模板.pdf', fileId: 'file123', size: 8192}},
+              {att_clouddisk: {name: '2026年秋季学期概率论与数理统计期末复习题参考答案（修订版）.docx', fileId: 'file124', size: 183040}}]
+          }, { uuid: 'n004', title: '补课安排', isread: false, createrName: '于莉' }]
+        } } : NOTICES_JSON;
+        return route.fulfill({ json: { status: 200, url: p.url, headers: { 'set-cookie': [] }, body: JSON.stringify(result) } });
       }
       return route.fulfill({ json: { status: 404, url: p.url, headers: { 'set-cookie': [] }, body: '' } });
     });
@@ -405,6 +419,59 @@ async function auditUi(page, label, opts = {}) {
     }));
     assert.deepEqual(loggedOutNav, { refresh: false, prefs: false }, 'logged-out nav hides refresh/prefs');
     await auditUi(page, '12-login-empty-mobile');
+
+    // Windows：内置代理无法连接登录页，宿主通道应接管整个扫码流程，密码只提交一次。
+    await page.evaluate(png => {
+      const bridge = window.chrome.webview = new EventTarget();
+      window.HXDesktop = { cxLogin: true };
+      window.__loginCalls = [];
+      window.__origFetch = window.fetch;
+      window.fetch = (url, opts) => {
+        if (url !== '/cx_proxy') return window.__origFetch(url, opts);
+        const path = new URL(JSON.parse(opts.body).url).pathname;
+        window.__loginCalls.push('proxy' + path);
+        return Response.json({ status: 0, error: 'timed out' });
+      };
+      bridge.postMessage = raw => {
+        if (!raw.startsWith('{')) return;
+        const p = JSON.parse(raw);
+        if (p.cmd !== 'cxLogin') return;
+        window.__loginCalls.push(p.op);
+        const reply = data => bridge.dispatchEvent(new MessageEvent('message', {
+          data: { type: 'cxLogin', id: p.id, status: 200, headers: {}, ...data }
+        }));
+        if (p.op === 'login') {
+          if (window.__failLogin) return reply({ status: 0, error: 'timeout' });
+          return reply({ body: '<input value="q1" id="uuid"><input value="e1" id="enc">', headers: { 'set-cookie': ['route=test; Path=/'] } });
+        }
+        if (p.cookie !== 'route=test') throw new Error('login cookie lost');
+        if (p.op === 'createqr' && p.uuid === 'q1') return reply({ b64: png });
+        if (p.op === 'getauthstatus' && p.form.enc === 'e1') return reply({ body: '{"status":false,"type":3}' });
+        if (p.op === 'fanyalogin' && p.form.password !== 'fixture') return reply({ status: 0, error: 'timeout' });
+        throw new Error('unexpected login operation');
+      };
+    }, SAMPLE_PNG_B64);
+    await page.click('#cxGoLogin');
+    await page.waitForFunction(() => document.querySelector('#cxQrImg')?.naturalWidth > 0 &&
+      document.querySelector('#cxQrStatus')?.innerText === '等待扫码');
+    await page.click('#cxAuthSeg [data-value="pwd"]');
+    await page.fill('#cxPhone', '13800138000');
+    await page.fill('#cxPwd', 'fixture');
+    await page.click('#cxPwdSub');
+    await page.waitForSelector('#cxPwdMsg');
+    assert.match(await page.innerText('#cxPwdMsg'), /超时/);
+    assert.equal(await page.isEnabled('#cxPwdSub'), true);
+    await page.evaluate(() => { window.__failLogin = true; });
+    await page.click('#cxPwdSub');
+    await page.waitForSelector('#cxPwdSub:enabled');
+    assert.deepEqual(await page.evaluate(() => {
+      window.fetch = window.__origFetch;
+      delete window.chrome.webview;
+      delete window.HXDesktop;
+      return window.__loginCalls;
+    }), ['proxy/login', 'login', 'createqr', 'getauthstatus', 'proxy/login', 'login', 'fanyalogin', 'proxy/login', 'login']);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#cxAuthBody', { state: 'detached' });
 
     // 打开登录弹层，检查二维码与密码切换
     await page.click('#cxGoLogin');
@@ -546,7 +613,122 @@ async function auditUi(page, label, opts = {}) {
     await page.keyboard.press('Escape');
     await page.waitForTimeout(180);
     assert.ok((await page.textContent('[data-nu="1"]')).includes('0'), 'opening notice marks it read locally');
-    assert.equal((await page.textContent('.cx-summary-cell[data-jump="notices"] b')).trim(), '0', 'summary unread counter synced to 0');
+    assert.equal((await page.textContent('#cxMainSeg [data-value="notices"] b')).trim(), '0', 'tab unread counter synced to 0');
+
+    // 翻页去重、按附件检索、批量已读只处理当前结果，撤销不影响已打开的通知。
+    await page.click('#cxMoreNotices');
+    await page.waitForSelector('[data-nidx="3"]');
+    assert.equal(await page.locator('#cxMoreNotices').count(), 0, 'stop on a repeated cursor');
+    await page.click('[data-nu="1"]');
+    await page.fill('#cxNoticeSearch', '提纲');
+    assert.equal(await page.locator('[data-nidx]').count(), 1);
+    assert.match(await page.innerText('.cx-notice-attachment'), /提纲/);
+    await page.setViewportSize({ width: 360, height: 740 });
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await auditUi(page, '30-notice-filter-dark');
+    await page.click('#cxMarkRead');
+    assert.equal(await page.innerText('[data-nu="1"]'), '未读 1');
+    assert.equal(await page.locator('[data-nidx]').count(), 0);
+    await page.click('#toastAct');
+    assert.equal(await page.innerText('[data-nu="1"]'), '未读 2');
+    await page.click('[data-nidx="0"]');
+    await page.click('#cxNoticeSave');
+    assert.equal(await page.getAttribute('#cxNoticeSave', 'aria-pressed'), 'true');
+    await auditUi(page, '31-notice-saved-mobile');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#sheetRoot .sheet', { state: 'detached' });
+    await page.evaluate(() => CX.getNotices());
+    await page.click('[data-nu="2"]');
+    assert.equal(await page.innerText('[data-nu="1"]'), '未读 0', 'local read survives refresh');
+    assert.equal(await page.innerText('[data-nu="2"]'), '收藏 1');
+    assert.equal(await page.locator('#cxMoreNotices').count(), 0);
+    assert.equal(await page.evaluate(() => CX.searchLocal('李老师 提纲').notices[0]?.id), 'n003');
+    await page.click('[data-nidx="0"]');
+    await page.click('#cxNoticeToTask');
+    const deadline = page.locator('#sheetRoot input[type=datetime-local]');
+    assert.equal(await deadline.inputValue(), '2027-01-08T17:00', 'fall back to body after undated attachment');
+    await deadline.fill('2031-01-09T09:15');
+    await page.fill('.task-form .ios-input', '提交实验报告');
+    await page.click('.task-form button[type=submit]');
+    await page.waitForSelector('#sheetRoot .sheet', { state: 'detached' });
+    await page.click('[data-nidx="0"]');
+    assert.equal(await page.innerText('#cxNoticeToTask'), '编辑待办');
+    await page.click('#cxNoticeToTask');
+    assert.equal(await deadline.inputValue(), '2031-01-09T09:15');
+    assert.equal(await page.inputValue('.task-form .ios-input'), '提交实验报告');
+    await page.click('#taskCxCourse');
+    assert.match(await page.innerText('.cx-notice-body'), /新版模板/);
+    await page.setViewportSize({ width: 320, height: 680 });
+    await page.evaluate(() => { document.documentElement.dataset.textSize = 'larger'; });
+    await auditUi(page, '33-notice-detail-large-text');
+    await page.click('#cxNoticeSave');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#sheetRoot .sheet', { state: 'detached' });
+    assert.equal(await page.innerText('[data-nu="2"]'), '收藏 0');
+    await page.evaluate(() => CX.getNotices());
+    const taskState = await page.evaluate(() => {
+      const task = JSON.parse(localStorage.getItem('campus.tasks.v1')).find(t => t.cxKind === 'notice');
+      const reminder = JSON.parse(localStorage.getItem('cx.reminders.v1')).find(r => r.id.startsWith(task.sourceId));
+      return [CX.findNoticeForTask(task)?.id, reminder?.tab];
+    });
+    assert.deepEqual(taskState, ['n003', 'tasks'], 'task retains original notice after removing star and refreshing');
+    await page.click('[data-nu="0"]');
+    await auditUi(page, '34-notice-list-large-text');
+    await page.click('[data-nu="3"]');
+    assert.equal(await page.innerText('[data-nu="3"]'), '文件 2');
+    assert.equal(await page.locator('#cxNoticeListWrap [data-natt]').count(), 1);
+    assert.match(await page.innerText('#cxNoticeListWrap .cx-row-title'), /报告模板.pdf/);
+    await page.fill('#cxNoticeSearch', '课程主页');
+    assert.equal(await page.locator('#cxNoticeListWrap [data-natt]').count(), 0, 'link title does not match its sibling file');
+    await page.fill('#cxNoticeSearch', '李老师 提纲');
+    await page.evaluate(() => {
+      window.__noticeDownloads = [];
+      window.HXNative = {
+        cxDownloadFile(raw, cb) {
+          const name = JSON.parse(raw).fileName;
+          window.__noticeDownloads.push(name);
+          window.__finishNotice = () => window.__cxDlCB(cb.split("'")[1], { state: 'done', name });
+        }
+      };
+    });
+    await page.click('#cxNoticeListWrap [data-natt]');
+    await page.waitForFunction(() => !!window.__finishNotice);
+    await page.click('[data-nidx="0"]');
+    assert.equal(await page.isDisabled('#sheetRoot [data-natt]'), true, 'shared download in progress');
+    await page.evaluate(() => window.__finishNotice());
+    await page.waitForSelector('#sheetRoot [data-natt]:enabled');
+    assert.equal(await page.innerText('#sheetRoot [data-natt]'), '重新下载');
+    assert.deepEqual(await page.evaluate(() => { delete window.HXNative; return window.__noticeDownloads; }), ['复习提纲与报告模板.pdf']);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#sheetRoot .sheet', { state: 'detached' });
+    await page.click('#cxNoticeClear');
+    await page.locator('#cxNoticeListWrap [data-natt]').last().scrollIntoViewIfNeeded();
+    const title = page.locator('#cxNoticeListWrap .cx-row-title').last();
+    assert.ok(await title.evaluate(el => el.scrollHeight <= el.clientHeight + 1), 'full file extension remains visible');
+    await auditUi(page, '35-notice-files-large-text');
+    await page.fill('#cxNoticeSearch', '提纲');
+    await page.click('[data-nu="0"]');
+    await page.click('[data-nidx="0"]');
+    await page.click('#cxNoticeSave');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#sheetRoot .sheet', { state: 'detached' });
+    await page.evaluate(() => { delete document.documentElement.dataset.textSize; });
+    await page.click('#cxNoticeClear');
+    await page.emulateMedia({ colorScheme: 'light' });
+    await page.setViewportSize({ width: 1366, height: 820 });
+    await auditUi(page, '32-notice-saved-desktop');
+    const isolated = await page.evaluate(async () => {
+      const uid = CX.getSession().uid;
+      const task = JSON.parse(localStorage.getItem('campus.tasks.v1')).find(t => t.cxKind === 'notice');
+      CX.saveSession({ uid: '90909090', cookie: 'UID=90909090; _uid=90909090' });
+      await CX.getNotices();
+      const other = CX.getCache();
+      const result = [other.notices[0].isRead, other.savedNoticeIds?.length || 0, !!CX.findNoticeForTask(task)];
+      CX.switchAccount(uid);
+      CX.removeAccount('90909090');
+      return [...result, CX.getCache().savedNoticeIds[0]];
+    });
+    assert.deepEqual(isolated, [false, 0, false, 'n003'], 'read state, saved notices and source links are isolated');
 
     // 课程页签
     await page.click('#cxMainSeg .seg-item[data-value="courses"]');
@@ -560,6 +742,110 @@ async function auditUi(page, label, opts = {}) {
     const visibleCancelIdle = await page.evaluate(() => [...document.querySelectorAll('[data-dl-cancel]')].filter(el => el.offsetParent !== null).length);
     assert.equal(visibleCancelIdle, 0, 'idle material rows must hide cancel buttons');
     await auditUi(page, '08-course-materials-desktop');
+
+    // 当前目录、未加载的下一页与子目录。文件系统使用浏览器的隔离存储，验证实际写入。
+    await page.evaluate(async () => {
+      const dir = await navigator.storage.getDirectory();
+      const file = await dir.getFileHandle('期中复习提纲.pdf', { create: true });
+      const out = await file.createWritable();
+      await out.write('existing');
+      await out.close();
+      window.__pickCount = 0;
+      window.showDirectoryPicker = async () => {
+        window.__pickCount++;
+        if (window.__pickCount === 1) throw new DOMException('cancelled', 'AbortError');
+        return dir;
+      };
+    });
+    failSubfolder = true;
+    await page.click('#cxBatchOpen');
+    await page.waitForSelector('#cxBatchReload');
+    assert.equal(await page.locator('[data-batch-file]').count(), 2);
+    failSubfolder = false;
+    await page.click('#cxBatchReload');
+    await page.waitForSelector('[data-batch-file="2"]');
+    assert.equal(await page.locator('[data-batch-file]').count(), 3, 'preview excluded');
+    assert.equal(await page.isDisabled('#cxBatchSave'), true);
+    await page.check('[data-batch-file="0"]');
+    await page.fill('#cxBatchQuery', '江慧');
+    await page.click('#cxBatchAll');
+    await page.fill('#cxBatchQuery', '');
+    assert.equal(await page.locator('[data-batch-file]:checked').count(), 2);
+    await page.click('#cxBatchAll');
+    await auditUi(page, '22-batch-materials-desktop');
+    await page.click('#cxBatchSave');
+    await page.waitForFunction(() => document.querySelector('.cx-batch-status')?.innerText.includes('已取消'));
+    assert.ok(!requests.includes('dl_ticket'), 'cancelling directory selection starts no download');
+    await page.setViewportSize({ width: 360, height: 740 });
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await auditUi(page, '23-batch-materials-dark');
+    failStream = 2;
+    await page.click('#cxBatchSave');
+    await page.waitForSelector('.cx-batch-error');
+    assert.equal(await page.locator('[data-batch-file]:checked').count(), 1, 'retry selects only failed item');
+    assert.match(await page.locator('.cx-batch-row:has(input:checked)').innerText(), /期中/);
+    await page.click('#cxBatchAll');
+    await page.click('#cxBatchNew');
+    assert.equal(await page.locator('[data-batch-file]:checked').count(), 1);
+    await auditUi(page, '24-batch-retry-mobile');
+    await page.click('#cxBatchSave');
+    await page.waitForSelector('#cxBatch', { state: 'detached' });
+    const saved = await page.evaluate(async () => {
+      const dir = await navigator.storage.getDirectory();
+      const entries = {};
+      for await (const [name, handle] of dir) entries[name] = await (await handle.getFile()).text();
+      return { entries, picks: window.__pickCount };
+    });
+    assert.equal(saved.picks, 3, 'one folder prompt per attempt');
+    assert.equal(Object.keys(saved.entries).length, 4);
+    assert.equal(saved.entries['期中复习提纲.pdf'], 'existing');
+    assert.equal(saved.entries['期中复习提纲 (1).pdf'], 'DEMO_PPTX_STREAM_CONTENT');
+    assert.equal(requests.filter(s => s === 'dl_ticket').length, 4);
+    await page.emulateMedia({ colorScheme: 'light' });
+    await auditUi(page, '25-course-materials-narrow');
+    await page.setViewportSize({ width: 320, height: 680 });
+    await page.evaluate(() => { document.documentElement.dataset.textSize = 'larger'; });
+    await auditUi(page, '27-materials-large-text');
+    await page.click('#cxBatchOpen');
+    await page.click('#cxBatchAll');
+    await auditUi(page, '28-batch-large-text');
+
+    // WebView2 桥只打开一次目录。在第一份保存过程中停止，后续文件不再发起。
+    await page.evaluate(() => {
+      window.HXDesktop = { port: 12345 };
+      const bridge = window.chrome.webview = new EventTarget();
+      window.__desktopOps = [];
+      bridge.postMessage = raw => {
+        if (!raw.startsWith('{')) return;
+        const p = JSON.parse(raw);
+        if (p.cmd !== 'cxDownload') return;
+        window.__desktopOps.push([p.op || 'file', p.batchId, p.ticket]);
+        const reply = state => bridge.dispatchEvent(new MessageEvent('message', {
+          data: { type: 'cxDownload', id: p.id, state, batchId: 'dir2', percent: 42 }
+        }));
+        if (p.op) reply('done');
+        else {
+          reply('progress');
+          window.__finishFile = () => reply('done');
+        }
+      };
+    });
+    await page.click('#cxBatchSave');
+    await page.waitForFunction(() => document.querySelector('.cx-batch-status')?.innerText.includes('42%'));
+    await auditUi(page, '29-batch-progress');
+    await page.click('#cxBatchClose');
+    await page.evaluate(() => window.__finishFile());
+    await page.waitForSelector('#cxBatchSave:enabled');
+    assert.equal(await page.locator('[data-batch-file]:checked').count(), 2);
+    assert.deepEqual(await page.evaluate(() => {
+      delete window.HXDesktop;
+      delete window.chrome.webview;
+      delete document.documentElement.dataset.textSize;
+      return window.__desktopOps;
+    }), [['begin', undefined, undefined], ['file', 'dir2', 'tk_demo_123'], ['end', 'dir2', undefined]]);
+    await page.click('#cxBatchClose');
+    await page.waitForSelector('#cxBatch', { state: 'detached' });
+    await page.setViewportSize({ width: 1366, height: 820 });
 
     // 测试资料分页追加
     await page.waitForSelector('#cxMatMore');
@@ -600,6 +886,31 @@ async function auditUi(page, label, opts = {}) {
     await page.click('[data-kid="1277801194"]');
     await page.waitForSelector('.cx-node-docs');
     assert.equal(cardReqCount, beforeCards + 1, 're-expanding cached chapter makes zero duplicate cards requests');
+
+    // 未展开章节也参与，两个小节内相同 objectId 只下载一次。
+    await page.click('#cxBatchOpen');
+    await page.waitForSelector('[data-batch-file]');
+    assert.equal(cardReqCount, beforeCards + 2);
+    assert.equal(await page.locator('[data-batch-file]').count(), 1);
+    await page.click('#cxBatchAll');
+    await auditUi(page, '26-batch-chapters-mobile');
+    await page.evaluate(() => {
+      window.__nativeOps = [];
+      window.HXNative = {
+        cxDownloadFile(raw, cb) {
+          const p = JSON.parse(raw);
+          window.__nativeOps.push([p.op || 'file', p.batchId, p.url]);
+          const id = cb.split("'")[1];
+          window.__cxDlCB(id, { state: 'done', batchId: 'dir1', name: p.fileName });
+        }
+      };
+    });
+    await page.click('#cxBatchSave');
+    await page.waitForSelector('#cxBatch', { state: 'detached' });
+    assert.deepEqual(await page.evaluate(() => { delete window.HXNative; return window.__nativeOps; }), [
+      ['begin', undefined, undefined], ['file', 'dir1', 'https://d0.cldisk.com/download/docobj001'], ['end', 'dir1', undefined]
+    ]);
+    assert.match(await page.innerText('.cx-doc-sub'), /已下载/);
 
     // === 一级平台集成与跨模块联动校验 ===
     // 1) 「我的 → 账号与服务」应显示学习通入口与 1 / 5 配置向导
@@ -676,6 +987,12 @@ async function auditUi(page, label, opts = {}) {
     await page.evaluate(() => HXOpenTab('search'));
     await page.fill('#srInput', '调课');
     await page.waitForSelector('[data-cx-notice-hit="0"]');
+    await page.fill('#srInput', '李老师 提纲');
+    await page.locator('[data-cx-notice-hit]').filter({ hasText: '期末复习资料' }).click();
+    assert.equal(await page.getAttribute('#cxNoticeSave', 'aria-pressed'), 'true');
+    assert.equal(await page.innerText('#cxNoticeToTask'), '编辑待办');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#sheetRoot .sheet', { state: 'detached' });
 
     // 7) 课程表课程详情自动匹配学习通课程并直达课件
     await page.evaluate(() => {
@@ -727,6 +1044,86 @@ async function auditUi(page, label, opts = {}) {
     await page.click('[data-ob-go="obcx"]');
     await page.waitForSelector('#page-obcx.active .ob-bound-card');
     await auditUi(page, '20-onboarding-cx-mobile');
+
+    // 10) 三页签在右侧有无滚动条切换时页面宽度与核心元素位置保持零偏移
+    const sbBrowser = await chromium.launch({
+      channel: process.env.HX_BROWSER || 'msedge',
+      ignoreDefaultArgs: ['--hide-scrollbars']
+    });
+    try {
+      const sbPage = await sbBrowser.newPage({ viewport: { width: 1366, height: 820 }, colorScheme: 'light' });
+      sbPage.on('pageerror', e => errors.push(e.stack || e.message));
+      await sbPage.route(/^https?:/, route => {
+        const url = new URL(route.request().url());
+        if (url.origin === origin && /^\/(index\.html|favicon\.png|(css|js)\/[\w.-]+)$/.test(url.pathname)) {
+          return route.fulfill({ path: path.join(root, url.pathname) });
+        }
+        return route.abort();
+      });
+      await sbPage.addInitScript(() => {
+        localStorage.setItem('hfutbox-v1', JSON.stringify({
+          version: 2, settings: { onboardingDone: true, autoCheckUpdate: false, theme: 'light' }
+        }));
+        const sess = { uid: '40280001', name: '林同学', school: '合肥工业大学', cookie: 'UID=40280001; _uid=40280001; vc3=tok', avatar: '', isExpired: false };
+        localStorage.setItem('cx.session.v1', JSON.stringify(sess));
+        localStorage.setItem('cx.accounts.v1', JSON.stringify([sess]));
+        const courses = Array.from({ length: 24 }, (_, i) => ({
+          key: `268800${i}:159900${i}`, courseId: `268800${i}`, classId: `159900${i}`, cpi: '48310001',
+          name: `示例课程 ${i + 1}`, teacher: `教师${i + 1}`, className: `计算机25-${(i % 4) + 1}班`, schools: '合肥工业大学', archived: false
+        }));
+        const notices = Array.from({ length: 20 }, (_, i) => ({
+          id: `n${i}`, title: `课程通知 ${i + 1}`, sender: `教师${i + 1}`, time: '2026-12-30 19:20', isRead: i > 0, content: '按时提交作业。'
+        }));
+        localStorage.setItem('cx.cache.v1', JSON.stringify({
+          '40280001': {
+            courses,
+            worksByCourse: { '2688000:1599000': [{ id: 'w1', courseKey: '2688000:1599000', courseId: '2688000', classId: '1599000', courseName: '示例课程 1', title: '第六章作业', state: 'todo', statusText: '未交', dueTs: Date.now() + 18e6, dueIso: '2026-12-31T23:59' }] },
+            examsByCourse: {},
+            notices,
+            updatedAt: Date.now()
+          }
+        }));
+      });
+      await sbPage.goto(origin + '/index.html#cx');
+      await sbPage.waitForSelector('#cxMainSeg');
+      for (const vp of [{ width: 1366, height: 820 }, { width: 1920, height: 900 }]) {
+        await sbPage.setViewportSize(vp);
+        const snap = {};
+        for (const tab of ['works', 'courses', 'notices']) {
+          await sbPage.click(`#cxMainSeg .seg-item[data-value="${tab}"]`);
+          await sbPage.waitForSelector('#cxMainBody .cx-toolbar');
+          snap[tab] = await sbPage.evaluate(() => {
+            const box = sel => {
+              const r = document.querySelector(sel).getBoundingClientRect();
+              return { left: +r.left.toFixed(2), width: +r.width.toFixed(2) };
+            };
+            const pages = document.getElementById('pages');
+            return {
+              clientWidth: pages.clientWidth,
+              scrolls: pages.scrollHeight > pages.clientHeight,
+              page: box('#page-cx'),
+              side: box('.cx-hub-side'),
+              main: box('.cx-hub-main'),
+              seg: box('#cxMainSeg'),
+              toolbar: box('#cxMainBody .cx-toolbar')
+            };
+          });
+        }
+        assert.equal(snap.works.scrolls, false, `${vp.width}px works tab fits without vertical scroll`);
+        assert.equal(snap.courses.scrolls, true, `${vp.width}px courses tab overflows vertically`);
+        assert.equal(snap.notices.scrolls, true, `${vp.width}px notices tab overflows vertically`);
+        for (const tab of ['courses', 'notices']) {
+          assert.equal(snap[tab].clientWidth, snap.works.clientWidth, `${vp.width}px ${tab} clientWidth matches works`);
+          assert.deepEqual(snap[tab].page, snap.works.page, `${vp.width}px ${tab} #page-cx rect matches works`);
+          assert.deepEqual(snap[tab].side, snap.works.side, `${vp.width}px ${tab} .cx-hub-side rect matches works`);
+          assert.deepEqual(snap[tab].main, snap.works.main, `${vp.width}px ${tab} .cx-hub-main rect matches works`);
+          assert.deepEqual(snap[tab].seg, snap.works.seg, `${vp.width}px ${tab} #cxMainSeg rect matches works`);
+          assert.deepEqual(snap[tab].toolbar, snap.works.toolbar, `${vp.width}px ${tab} .cx-toolbar rect matches works`);
+        }
+      }
+    } finally {
+      await sbBrowser.close();
+    }
 
     assert.deepEqual(errors, [], 'zero runtime page errors');
     console.log('cx-regression PASSED:', { totalRequests: requests.length, syncedTasks: tasksAfterSync.length, cardRequests: cardReqCount });

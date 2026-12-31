@@ -360,6 +360,7 @@ public class CxNet {
             }
           }
         }
+        if (loaded == 0 || (total >= 0 && loaded != total)) throw new IOException("文件下载不完整");
         listener.onEvent(new JSONObject().put("state", "done").put("name", fileName).put("loaded", loaded));
         return;
       }

@@ -202,11 +202,12 @@ window.XgUI = (() => {
   }
 
   function errorHtml(msg, retryId, officialApp, officialHash, ctx) {
+    const detail = /^(Failed to fetch|Load failed|NetworkError)$/i.test(msg) ? '网络连接失败' : msg;
     return `
-      <div class="card" style="padding:20px 16px;text-align:center">
-        <div class="empty-hint" style="padding:6px 0 12px">${ctx.I.warn}<br>${esc(msg || '数据获取失败')}</div>
+      <div class="campus-access">
+        <div class="empty-hint">${ctx.I.warn}<br>${esc(detail || '数据获取失败')}</div>
         <button class="btn primary" id="${retryId}">重试</button>
-        ${officialApp ? `<button class="btn ghost" style="margin-top:8px" data-xg-official="${esc(officialApp)}" data-xg-hash="${esc(officialHash || '')}">在官方网页中打开</button>` : ''}
+        ${officialApp ? `<button class="btn ghost" data-xg-official="${esc(officialApp)}" data-xg-hash="${esc(officialHash || '')}">在官方网页中打开</button>` : ''}
       </div>`;
   }
 
@@ -540,28 +541,26 @@ window.XgUI = (() => {
    * ========================================================= */
   function paintHubShell(p, ctx, user, photo, loadingCards) {
     p.innerHTML = `
-      <div class="card xg-hero">
+      <div class="card xg-hero campus-identity">
         <div class="xg-hero-top">
           ${photo
             ? `<img src="${photo}" alt="" style="width:50px;height:50px;border-radius:15px;object-fit:cover;flex:none">`
-            : `<div class="xg-hero-ico" style="width:50px;height:50px;background:linear-gradient(140deg,#0E9DB8,#2E6BE8)">${ctx.I.user}</div>`}
+            : `<div class="xg-hero-ico">${ctx.I.user}</div>`}
           <div class="xg-hero-meta">
             <div class="xg-hero-title">${esc((user && user.userName) || '—')}</div>
-            <div class="xg-hero-sub">学号 ${esc((user && user.userId) || '—')} · 学工内置桌面</div>
+            <div class="xg-hero-sub">学号 ${esc((user && user.userId) || '—')}</div>
           </div>
-          <button class="btn ghost" id="xgHubSearchBtn" style="width:auto;flex:none;min-height:36px;padding:6px 12px;font-size:0.8125rem">搜索</button>
         </div>
       </div>
       <div class="section-title">内置服务</div>
       <div class="svc-grid" id="xgBuiltinGrid">${BUILTIN_APPS.map(a => `
         <button class="svc-item" data-xgtab="${a.tab}" style="--ink:${a.color}">
-          <span class="svc-ico">${ctx.I[a.icon] || ctx.I.apps}</span>
+          <span class="svc-ico">${CampusUI.icon(a.tab)}</span>
           <span class="svc-name">${esc(a.name)}</span>
         </button>`).join('')}</div>
       <div id="xgCards">${loadingCards ? loadingHtml('正在加载桌面动态…', ctx) : ''}</div>
       ${officialFooter('xggzptapp', '', '在官方学工桌面中打开 ›')}`;
 
-    p.querySelector('#xgHubSearchBtn').onclick = () => openSearchSheet(ctx);
     p.querySelectorAll('[data-xgtab]').forEach(el => {
       el.onclick = () => ctx.switchTab(el.dataset.xgtab);
     });
@@ -601,7 +600,7 @@ window.XgUI = (() => {
         const time = String(pick(n, ['PUB_TIME', 'FBSJ'])).slice(0, 16);
         return `
         <button class="xg-row clickable" data-tz-idx="${i}">
-          <div class="row-icon" style="background:#FF9F0A;width:34px;height:34px;border-radius:10px;flex:none">${ctx.I.doc}</div>
+          <div class="row-icon">${ctx.I.doc}</div>
           <div class="xg-row-main">
             <div class="xg-row-title">${esc(title)}</div>
             ${time ? `<div class="xg-row-sub">${esc(time)}</div>` : ''}
@@ -620,7 +619,7 @@ window.XgUI = (() => {
         const sub = [String(pick(m, ['FSRQ', 'XXFSSJ'])).slice(0, 16), pick(m, ['FSRXM'])].filter(Boolean).join(' · ');
         return `
         <button class="xg-row clickable" data-msg-idx="${i}">
-          <div class="row-icon" style="background:#5856D6;width:34px;height:34px;border-radius:10px;flex:none">${ctx.I.message}</div>
+          <div class="row-icon">${ctx.I.message}</div>
           <div class="xg-row-main">
             <div class="xg-row-title">${esc(title)}</div>
             ${sub ? `<div class="xg-row-sub">${esc(sub)}</div>` : ''}
@@ -1010,7 +1009,7 @@ window.XgUI = (() => {
     p.innerHTML = `
       <div class="card xg-hero">
         <div class="xg-hero-top">
-          <div class="xg-hero-ico" style="background:linear-gradient(140deg,#FF9F0A,#FF6B22)">${ctx.I.calendar}</div>
+          <div class="xg-hero-ico">${ctx.I.calendar}</div>
           <div class="xg-hero-meta">
             <div class="xg-hero-title">${cur ? esc(cur.JJRMC || cur.JJRDM_DISPLAY || '节假日离返校') : '当前无启用的节假日登记'}</div>
             <div class="xg-hero-sub">${cur && cur.JJRKSRQ ? `假期 ${esc(cur.JJRKSRQ)} ~ ${esc(cur.JJRJSRQ)}` : '关注通知公告以获取下次登记窗口'}</div>
@@ -1040,7 +1039,7 @@ window.XgUI = (() => {
           const st = statusJj(x);
           return `
           <button class="xg-row clickable" data-wid="${esc(x.WID)}">
-            <div class="row-icon" style="background:#5856D6;width:34px;height:34px;border-radius:10px;flex:none">${ctx.I.calendar}</div>
+            <div class="row-icon">${ctx.I.calendar}</div>
             <div class="xg-row-main">
               <div class="xg-row-title">${esc(x.JJRDM_DISPLAY || '节假日')}</div>
               <div class="xg-row-sub">登记于 ${esc(x.DJRQ || '—')}${x.LXRQ ? ` · ${esc(x.LXRQ)}~${esc(x.YJFXRQ || '')}` : ''}</div>
@@ -2141,7 +2140,7 @@ window.XgUI = (() => {
           const preview = String(pick(m, ['XXNR', 'CONTENT']) || '').replace(/<[^>]+>/g, '').slice(0, 50);
           return `
           <button class="xg-row clickable" data-xx-i="${i}">
-            <div class="row-icon" style="background:${tab === 'unread' ? '#5856D6' : '#8E8E93'};width:34px;height:34px;border-radius:10px;flex:none">${ctx.I.message}</div>
+            <div class="row-icon${tab === 'unread' ? '' : ' muted'}">${ctx.I.message}</div>
             <div class="xg-row-main">
               <div class="xg-row-title">${esc(title)}</div>
               ${preview ? `<div class="xg-row-sub">${esc(preview)}</div>` : ''}
@@ -2309,7 +2308,7 @@ window.XgUI = (() => {
             const st = statusQj(r);
             return `
             <button class="xg-row clickable" data-qj-i="${i}">
-              <div class="row-icon" style="background:#078579;width:34px;height:34px;border-radius:10px;flex:none">${ctx.I.clock}</div>
+              <div class="row-icon">${ctx.I.clock}</div>
               <div class="xg-row-main">
                 <div class="xg-row-title">${esc(r.QJLX_DISPLAY || r.QJLX || '请假')} · ${esc(r.QJTS || r.SJQJTS || '—')} 天</div>
                 <div class="xg-row-sub">${esc(r.QJKSRQ || '—')}${r.QJJSRQ ? ' ~ ' + esc(r.QJJSRQ) : ''}</div>
@@ -2593,7 +2592,7 @@ window.XgUI = (() => {
     p.innerHTML = `
       <div class="card xg-hero">
         <div class="xg-hero-top">
-          <div class="xg-hero-ico" style="background:linear-gradient(140deg,#2479ae,#3866db)">${ctx.I.home}</div>
+          <div class="xg-hero-ico">${ctx.I.home}</div>
           <div class="xg-hero-meta">
             <div class="xg-hero-title">${esc(addr || (info.SSLDM_DISPLAY ? `${info.SSLDM_DISPLAY} ${info.FJH || ''}室` : '暂无住宿分配信息'))}</div>
             <div class="xg-hero-sub">${esc([info.SSLDM_DISPLAY, info.FJH ? info.FJH + '室' : '', info.CWH ? info.CWH + '号床' : ''].filter(Boolean).join(' · ') || '当前住宿概况')}</div>
@@ -2738,7 +2737,7 @@ window.XgUI = (() => {
       body.innerHTML = `
         <div class="card xg-hero">
           <div class="xg-hero-top">
-            <div class="xg-hero-ico" style="background:linear-gradient(140deg,#7754cd,#3866db)">${ctx.I.trend}</div>
+            <div class="xg-hero-ico">${ctx.I.trend}</div>
             <div class="xg-hero-meta">
               <div class="xg-hero-title">${esc(sz.ZBKMC || '当前无开放综测批次')}</div>
               <div class="xg-hero-sub">${esc([sz.CPXN_DISPLAY || sz.CPXN, sz.CPXQ_DISPLAY].filter(Boolean).join(' ') || '综合素质测评')}</div>
@@ -3089,7 +3088,7 @@ window.XgUI = (() => {
           body.innerHTML = `
             <div class="card xg-hero">
               <div class="xg-hero-top">
-                <div class="xg-hero-ico" style="background:linear-gradient(140deg,#078579,#0E9DB8)">${ctx.I.users}</div>
+                <div class="xg-hero-ico">${ctx.I.users}</div>
                 <div class="xg-hero-meta">
                   <div class="xg-hero-title">${set.XN ? `${esc(set.XN)} 学年困难生认定` : '困难生认定'}</div>
                   <div class="xg-hero-sub">${set.XQ ? `第 ${esc(set.XQ)} 学期` : ''}${pState.nextState ? ` · 流程状态 ${esc(pState.nextState)}` : ''}</div>
@@ -3200,7 +3199,7 @@ window.XgUI = (() => {
       const headHtml = `
         <div class="card xg-hero">
           <div class="xg-hero-top">
-            <div class="xg-hero-ico" style="background:linear-gradient(140deg,#3866db,#2479ae)">${ctx.I.shop}</div>
+            <div class="xg-hero-ico">${ctx.I.shop}</div>
             <div class="xg-hero-meta">
               <div class="xg-hero-title">${set.XN ? `${esc(set.XN)}-${esc(+set.XN + 1)} 学年勤工助学` : '我的勤工助学'}</div>
               <div class="xg-hero-sub">${esc([set.XQ ? '第 ' + set.XQ + ' 学期' : '', proc.XQMC, audit.AUDITSIZE != null ? '待审 ' + audit.AUDITSIZE : ''].filter(Boolean).join(' · '))}</div>
@@ -3438,7 +3437,7 @@ window.XgUI = (() => {
       head.innerHTML = `
         <div class="card xg-hero">
           <div class="xg-hero-top">
-            <div class="xg-hero-ico" style="background:linear-gradient(140deg,#7754cd,#ca456a)">${ctx.I.card}</div>
+            <div class="xg-hero-ico">${ctx.I.card}</div>
             <div class="xg-hero-meta">
               <div class="xg-hero-title">国家助学贷款</div>
               <div class="xg-hero-sub">校园地：${fl.SHOWXYDDK ? '开放' : '关闭'} · 贷款意向：${fl.SHOWDKYX ? '开放' : '关闭'} · 家庭信息：${fam.flag ? '已填' : '未填'}</div>

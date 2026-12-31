@@ -158,12 +158,18 @@ internal sealed partial class Desktop
                             var body = root.TryGetProperty("body", out var bEl) ? bEl.GetString() ?? "" : "";
                             ShowDesktopNotice(title, body);
                         }
+                        else if (action == "cxLogin")
+                        {
+                            await HandleCxLogin(root);
+                        }
                         else if (action == "cxDownload")
                         {
-                            var ticket = root.TryGetProperty("ticket", out var tkEl) ? tkEl.GetString() ?? "" : "";
-                            var fileName = root.TryGetProperty("fileName", out var fnEl) ? fnEl.GetString() ?? "download" : "download";
                             var dlId = root.TryGetProperty("id", out var idEl) ? idEl.GetString() ?? "" : "";
-                            await StreamCxDownload(ticket, fileName, dlId);
+                            try { await HandleCxDownload(root, dlId); }
+                            catch (Exception ex) when (!lifetime.IsCancellationRequested)
+                            {
+                                Reply(new { type = "cxDownload", id = dlId, state = "error", message = ex.Message });
+                            }
                         }
                     }
                     break;
@@ -186,15 +192,54 @@ internal sealed partial class Desktop
             else if (cmd=="download") Reply(new {type="download",state=ex is OperationCanceledException?"cancelled":"error",message=msg});
         }
     }
-    async Task StreamCxDownload(string ticket, string fileName, string dlId)
+    string? cxBatchId, cxDirectory;
+    async Task HandleCxDownload(JsonElement root, string dlId)
     {
+        var op = root.TryGetProperty("op", out var opEl) ? opEl.GetString() : null;
+        var batchId = root.TryGetProperty("batchId", out var batchEl) ? batchEl.GetString() : null;
+        if (op == "begin")
+        {
+            using var picker = new FolderBrowserDialog { Description = "选择课件保存目录", UseDescriptionForTitle = true };
+            if (picker.ShowDialog(this) != DialogResult.OK || string.IsNullOrWhiteSpace(picker.SelectedPath))
+            {
+                Reply(new { type = "cxDownload", id = dlId, state = "cancelled" });
+                return;
+            }
+            cxDirectory = picker.SelectedPath;
+            cxBatchId = Guid.NewGuid().ToString("N");
+            Reply(new { type = "cxDownload", id = dlId, state = "done", batchId = cxBatchId });
+            return;
+        }
+        if (batchId != null && (batchId != cxBatchId || cxDirectory == null))
+            throw new InvalidOperationException("请重新选择课件保存目录");
+        if (op == "end")
+        {
+            cxDirectory = cxBatchId = null;
+            Reply(new { type = "cxDownload", id = dlId, state = "done" });
+            return;
+        }
+        var ticket = root.GetProperty("ticket").GetString();
+        var fileName = root.GetProperty("fileName").GetString();
         if (string.IsNullOrWhiteSpace(ticket) || !ticket.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_'))
         {
             Reply(new { type = "cxDownload", id = dlId, state = "error", message = "下载票据无效" });
             return;
         }
-        var cleanName = string.Concat((fileName ?? "download.bin").Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c)).Trim();
+        var cleanName = string.Concat((fileName ?? "download.bin").Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c)).Trim().TrimEnd('.', ' ');
         if (string.IsNullOrEmpty(cleanName)) cleanName = "download.bin";
+        var inBatch = batchId != null;
+        var targetPath = inBatch ? Path.Combine(cxDirectory!, cleanName) : PickCxFile(cleanName);
+        if (targetPath == null)
+        {
+            Reply(new { type = "cxDownload", id = dlId, state = "cancelled" });
+            return;
+        }
+        var savedName = await StreamCxDownload(ticket, targetPath, dlId, inBatch);
+        Reply(new { type = "cxDownload", id = dlId, state = "done", name = savedName });
+    }
+
+    string? PickCxFile(string cleanName)
+    {
         using var dlg = new SaveFileDialog
         {
             FileName = cleanName,
@@ -207,25 +252,24 @@ internal sealed partial class Desktop
             dlg.DefaultExt = ext.TrimStart('.');
             dlg.Filter = $"{ext.TrimStart('.').ToUpperInvariant()} 文件 (*{ext})|*{ext}|所有文件 (*.*)|*.*";
         }
-        if (dlg.ShowDialog(this) != DialogResult.OK || string.IsNullOrWhiteSpace(dlg.FileName))
-        {
-            Reply(new { type = "cxDownload", id = dlId, state = "cancelled" });
-            return;
-        }
-        var targetPath = dlg.FileName;
-        var savedName = Path.GetFileName(targetPath);
+        return dlg.ShowDialog(this) == DialogResult.OK ? dlg.FileName : null;
+    }
+
+    // 先写同目录临时文件。批量保存永不覆盖已有文件，也不删除失败前已存在的文件。
+    async Task<string> StreamCxDownload(string ticket, string targetPath, string dlId, bool inBatch)
+    {
+        var dir = Path.GetDirectoryName(targetPath)!;
+        var tmp = Path.Combine(dir, Path.GetRandomFileName());
+        bool created = false;
         try
         {
             using var req = new HttpRequestMessage(HttpMethod.Get, $"/cx_download?ticket={Uri.EscapeDataString(ticket)}");
             using var resp = await backend.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, lifetime.Token);
-            if (!resp.IsSuccessStatusCode)
-            {
-                Reply(new { type = "cxDownload", id = dlId, state = "error", message = $"下载失败（{(int)resp.StatusCode}）" });
-                return;
-            }
+            if (!resp.IsSuccessStatusCode) throw new IOException($"下载失败（{(int)resp.StatusCode}）");
             var total = resp.Content.Headers.ContentLength ?? -1L;
             using var input = await resp.Content.ReadAsStreamAsync(lifetime.Token);
-            using var output = File.Create(targetPath);
+            using var output = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, true);
+            created = true;
             var buf = new byte[65536];
             long loaded = 0;
             long lastPct = -1;
@@ -250,13 +294,24 @@ internal sealed partial class Desktop
                     Reply(new { type = "cxDownload", id = dlId, state = "progress", loaded, total = -1, percent = -1 });
                 }
             }
-            Reply(new { type = "cxDownload", id = dlId, state = "done", name = savedName, loaded });
+            if (loaded == 0 || (total >= 0 && total != loaded)) throw new IOException("文件下载不完整");
+            output.Close();
+            var path = targetPath;
+            for (int i = 1; ; i++)
+            {
+                try
+                {
+                    File.Move(tmp, path, overwrite: !inBatch);
+                    created = false;
+                    return Path.GetFileName(path);
+                }
+                catch (IOException) when (inBatch && (File.Exists(path) || Directory.Exists(path)))
+                {
+                    path = Path.Combine(dir, $"{Path.GetFileNameWithoutExtension(targetPath)} ({i}){Path.GetExtension(targetPath)}");
+                }
+            }
         }
-        catch (Exception ex) when (!lifetime.IsCancellationRequested)
-        {
-            try { if (File.Exists(targetPath)) File.Delete(targetPath); } catch { }
-            Reply(new { type = "cxDownload", id = dlId, state = "error", message = ex.Message });
-        }
+        finally { if (created) { try { File.Delete(tmp); } catch { } } }
     }
     internal void ApplyUpdate()
     {

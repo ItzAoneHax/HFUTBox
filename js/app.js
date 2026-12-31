@@ -6,8 +6,8 @@
   'use strict';
 
   /* 版本号唯一出处：改这里，build_apk.py 会解析后注入 APK 的 versionCode/Name */
-  const APP_VERSION = '4.4.3';
-  const APP_VERSION_CODE = 85;
+  const APP_VERSION = '4.4.4';
+  const APP_VERSION_CODE = 86;
 
   const $ = s => document.querySelector(s);
   const $$ = s => Array.from(document.querySelectorAll(s));
@@ -1011,7 +1011,13 @@
   }
 
   function cxCtx() {
-    return { I, openSheet, closeSheet, setupSeg, switchTab, toast, skeletonHtml, ensureNativeNotifyPermission };
+    return { I, openSheet, closeSheet, setupSeg, switchTab, toast, skeletonHtml, ensureNativeNotifyPermission,
+      editNoticeTask(draft) {
+        const tasks = readTasks();
+        const index = tasks.findIndex(t => t.sourceId === draft.sourceId);
+        editTask(tasks, index, index < 0 ? draft : null);
+      }
+    };
   }
 
   function xgCtx() {
@@ -1048,8 +1054,8 @@
     /* 未绑定时显示引导，不展示任何编造数据 */
     if (isReal() && !hasRoom()) return roomGuide(p);
     if (!isReal() && s.settings.mode === 'demo') {
-      unboundGuide(p,'obBind');
-      p.querySelector('.card').insertAdjacentHTML('beforeend',
+      const guide = unboundGuide(p,'obBind');
+      guide.insertAdjacentHTML('beforeend',
         '<button class="btn ghost" id="obManual">手动抄表</button>');
       p.querySelector('#obManual').onclick = () => {
         Store.updateSettings({ mode:'manual' });
@@ -2504,16 +2510,18 @@
     const task = tasks[index];
     const link = task || source;
     const isCxTask = !!(task && task.source === 'cx' && window.CX && window.CxUI);
-    const cxWork = isCxTask ? CX.findWorkForTask(task) : null;
+    const isNotice = isCxTask && task.cxKind === 'notice';
+    const cxNotice = isNotice ? CX.findNoticeForTask(task) : null;
+    const cxWork = isCxTask && !isNotice ? CX.findWorkForTask(task) : null;
     const cxCourse = isCxTask ? CX.findCourseByKey(task.cxCourseKey || cxWork?.courseKey) : null;
     const sheet = openSheet(`<div class="sheet-title">${task?'编辑':'添加'}待办</div>
       ${link?.course ? `<div class="sheet-sub">${escHtml(link.course)}${isCxTask ? ' · 来自超星学习通' : ''}</div>` : (isCxTask ? '<div class="sheet-sub">来自超星学习通</div>' : '')}
       ${isCxTask ? `<div class="cx-task-links">
         ${cxWork ? '<button type="button" class="btn ghost" id="taskCxDetail">查看作业详情与附件</button>' : ''}
-        <button type="button" class="btn ghost" id="taskCxCourse">${cxCourse ? '打开课程资料' : '前往学习通'}</button>
+        <button type="button" class="btn ghost" id="taskCxCourse">${isNotice ? (cxNotice ? '查看原通知' : '前往课程通知') : cxCourse ? '打开课程资料' : '前往学习通'}</button>
       </div>` : ''}
-      <form class="task-form"><input class="ios-input" maxlength="120" required aria-label="待办内容" placeholder="待办内容" value="${escHtml(task?.text||'')}">
-      <label class="task-time">截止时间<input type="datetime-local" value="${escHtml(task?.due||'')}"></label>
+      <form class="task-form"><input class="ios-input" maxlength="120" required aria-label="待办内容" placeholder="待办内容" value="${escHtml(link?.text||'')}">
+      <label class="task-time">截止时间<input type="datetime-local" value="${escHtml(link?.due||'')}"></label>
       <div class="plan-choices"></div>
       <button class="btn primary" type="submit">${task?'保存':'添加'}</button></form>
       ${task?'<button class="btn ghost task-delete">删除</button>':''}`);
@@ -2537,7 +2545,9 @@
         CxUI.openWorkDetailSheet(cxWork, cxCtx());
       });
       sheet.querySelector('#taskCxCourse')?.addEventListener('click', () => {
+        if (cxNotice) return CxUI.openNoticeSheet(cxNotice, cxCtx());
         closeSheet();
+        if (isNotice) return CxUI.openHubTab('notices', cxCtx());
         if (cxCourse) CxUI.openCourse(cxCourse, cxCtx(), { tab: 'materials' });
         else CxUI.openHubTab('works', cxCtx());
       });
@@ -3398,7 +3408,8 @@
     const cache = cached && cached.phone === phone && cached.feeitemid === feeitemIdFor(kind) ? cached : null;
     const sel = opts?.selection || { amount:50,custom:'' };
     const hero = inner => `
-      <div class="svc-hero ${kind}">
+      <div class="svc-hero campus-balance ${kind}">
+        ${CampusUI.engraving()}
         <div class="sh-head">${iconSvg}<span>${cfg.name}</span></div>
         ${inner}
       </div>`;
@@ -3406,7 +3417,7 @@
     if (!isReal() || !phone) {
       const bind = !isReal();
       const id = bind ? 'fsBind' : 'fsPhone';
-      p.innerHTML = hero(`<div class="sh-balance">${cfg.provider}</div>`) + `
+      p.innerHTML = hero(`<div class="sh-provider">${cfg.provider}</div>`) + `
         <button class="btn primary" id="${id}">${bind ? '绑定校园账号' : '设置手机号'}</button>
         ${kind === 'washer' ? `<button class="btn ghost scan-wash" id="fsScanUse">${I.scan} 扫码使用</button><div id="washerExtras"></div>` : ''}`;
       p.querySelector('#' + id).onclick = () => bind ? UI.openAccountSheet(false,true) : UI.openPhoneSheet(kind);
@@ -3620,18 +3631,18 @@
     }
   }
   function roomGuide(p) {
-    p.innerHTML = `<div class="card bind-prompt"><span class="avatar">${I.zap}</span>
-      <h2>尚未设置宿舍</h2><button class="btn primary" id="setRoom">选择宿舍</button></div>`;
+    p.innerHTML = `<div class="campus-access">${CampusUI.accessHeader('overview','尚未设置宿舍')}
+      <button class="btn primary" id="setRoom">选择宿舍</button></div>`;
     p.querySelector('#setRoom').onclick = () => UI.openAccountSheet(true);
   }
   function unboundGuide(p, btnId) {
-    const icon = Campus.catalog.find(it => it.route === p.id.slice(5))?.icon || 'user';
-    p.innerHTML = `<div class="card bind-prompt">
-      <span class="avatar">${I[icon]}</span>
-      <h2>尚未绑定慧新易校</h2>
+    const service = Campus.catalog.find(it => it.route === p.id.slice(5));
+    p.innerHTML = `<div class="campus-access">
+      ${CampusUI.accessHeader(service?.act || 'cardbag','尚未绑定慧新易校')}
       <button class="btn primary" id="${btnId}">绑定校园账号</button>
     </div>`;
     p.querySelector('#' + btnId).onclick = () => UI.openAccountSheet(false,!['obBind','rcBind'].includes(btnId));
+    return p.querySelector('.campus-access');
   }
 
   /* ---------- 付款码 / 认证码（动态码 + 二维码，自动轮换；离线时展示本地缓存批次） ---------- */

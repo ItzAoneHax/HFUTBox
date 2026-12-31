@@ -133,6 +133,7 @@ button:active { transform:scale(.978); }
   position:absolute; inset:calc(62px + var(--safe-top)) 0 0 var(--rail);
   overflow:auto; overflow-x:hidden; overscroll-behavior:contain;
   scrollbar-width:thin; scrollbar-color:var(--ios-sep) transparent;
+  scrollbar-gutter:stable;
 }
 .page { display:none; margin:auto; padding:10px var(--gutter) calc(var(--safe-bottom) + var(--safe-inset-b) + 20px); max-width:760px; }
 .page.active { display:block; animation:pageEnter var(--state-time) var(--ease-out); }

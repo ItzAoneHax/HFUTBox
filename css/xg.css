@@ -22,6 +22,7 @@
 }
 .xg-hero-ico {
   width: 44px; height: 44px; border-radius: 14px; flex: none;
+  background: var(--solid);
   display: grid; place-items: center; color: #fff;
 }
 .xg-hero-ico svg { width: 23px; height: 23px; }

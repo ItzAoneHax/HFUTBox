@@ -23,7 +23,8 @@ window.CxUI = (() => {
     workQuery: '',
     courseArchive: false,
     courseQuery: '',
-    noticeUnread: false,
+    noticeFilter: 'all',
+    noticeUid: null,
     noticeQuery: '',
     syncing: false,
     syncText: '',
@@ -51,7 +52,6 @@ window.CxUI = (() => {
   // 模块级进行中下载表（跨页面切换保留，支持取消与局部原地进度更新）
   const activeDownloads = new Map(); // dlKey -> { percent, message, cancelToken }
   let courseViewSeq = 0;
-  let noticeMoreSeq = 0;
   let qrTimer = null;
   let qrGen = 0;
 
@@ -155,12 +155,12 @@ window.CxUI = (() => {
       + exams.filter(e => e.state === 'todo' || e.state === 'upcoming').length;
     const unreadNoticeCount = notices.filter(n => !n.isRead).length;
     const map = { works: todoCount, courses: activeCourses.length, notices: unreadNoticeCount };
-    p.querySelectorAll('.cx-summary-cell[data-jump]').forEach(cell => {
-      const k = cell.dataset.jump;
+    p.querySelectorAll('.cx-summary-cell').forEach(cell => {
+      const k = cell.dataset.value;
       const b = cell.querySelector('b');
       if (b && map[k] != null) b.textContent = String(map[k]);
       cell.classList.toggle('active', hubState.tab === k);
-      cell.setAttribute('aria-current', hubState.tab === k ? 'true' : 'false');
+      cell.setAttribute('aria-pressed', String(hubState.tab === k));
     });
   }
 
@@ -174,13 +174,10 @@ window.CxUI = (() => {
 
     if (!sess) {
       p.innerHTML = `
-        <div class="card cx-login-card">
-          <div class="cx-acc-avatar">${I.cx || I.book}</div>
-          <h2>学习通</h2>
-          <p class="cx-login-desc">同步在学课程课件、作业截止提醒与课程通知</p>
+        <div class="campus-access">
+          ${CampusUI.accessHeader('cx','学习通')}
           <button class="btn primary" id="cxGoLogin">登录学习通</button>
           ${accounts.length ? `<button class="btn ghost" id="cxPickSaved">已有账号（${accounts.length}）</button>` : ''}
-          <p class="cx-login-hint">支持学习通扫码（手机端可存图相册扫码）与手机号密码登录</p>
         </div>`;
       p.querySelector('#cxGoLogin').onclick = () => openAuthSheet(ctx, () => renderHub(p, ctx, { refresh: true }), { forceLogin: true });
       const savedBtn = p.querySelector('#cxPickSaved');
@@ -203,11 +200,11 @@ window.CxUI = (() => {
       <div class="cx-hub-grid">
         <div class="cx-hub-side">
           ${sess.isExpired ? `<div class="cx-banner danger" role="alert">
-            <span class="cx-banner-text">登录态已失效，当前展示离线缓存</span>
+            <span class="cx-banner-text">登录已过期，显示上次同步的内容</span>
             <button class="cx-banner-act" id="cxRelogin">重新登录</button>
           </div>` : ''}
           <section class="profile-block cx-account-card">
-            <button class="cx-acc-btn" id="cxAccBtn" aria-label="管理或切换学习通账号">
+            <button class="cx-acc-btn campus-identity" id="cxAccBtn" aria-label="管理或切换学习通账号">
               <span class="cx-acc-avatar" aria-hidden="true"></span>
               <span class="cx-acc-meta">
                 <span class="cx-acc-name">${esc(sess.name)}</span>
@@ -215,17 +212,6 @@ window.CxUI = (() => {
               </span>
               <i class="chev" aria-hidden="true"></i>
             </button>
-            <div class="cx-summary-bar" role="group" aria-label="学习通数据概览">
-              <button class="cx-summary-cell${hubState.tab === 'works' ? ' active' : ''}" data-jump="works" aria-current="${hubState.tab === 'works' ? 'true' : 'false'}">
-                <b>${todoCount}</b><span>待办任务</span>
-              </button>
-              <button class="cx-summary-cell${hubState.tab === 'courses' ? ' active' : ''}" data-jump="courses" aria-current="${hubState.tab === 'courses' ? 'true' : 'false'}">
-                <b>${activeCourses.length}</b><span>在学课程</span>
-              </button>
-              <button class="cx-summary-cell${hubState.tab === 'notices' ? ' active' : ''}" data-jump="notices" aria-current="${hubState.tab === 'notices' ? 'true' : 'false'}">
-                <b>${unreadNoticeCount}</b><span>未读通知</span>
-              </button>
-            </div>
           </section>
           ${hubState.syncing ? `<div class="cx-progress-bar">
             <div class="cx-progress-head" aria-live="polite"><span>${esc(hubState.syncText || '正在同步课程数据')}</span><span>${hubState.syncPct}%</span></div>
@@ -237,10 +223,12 @@ window.CxUI = (() => {
           </div>` : ''}
         </div>
         <div class="cx-hub-main">
-          <div class="seg cx-main-seg" id="cxMainSeg">
-            <button class="seg-item${hubState.tab === 'works' ? ' active' : ''}" data-value="works">作业与考试</button>
-            <button class="seg-item${hubState.tab === 'courses' ? ' active' : ''}" data-value="courses">课程课件</button>
-            <button class="seg-item${hubState.tab === 'notices' ? ' active' : ''}" data-value="notices">课程通知</button>
+          <div class="seg cx-main-seg" id="cxMainSeg" role="group" aria-label="学习通栏目">
+            ${[['works','作业与考试',todoCount,'待办'],['courses','课程课件',activeCourses.length,'在学'],['notices','课程通知',unreadNoticeCount,'未读']]
+              .map(([key,title,count,status]) => `
+                <button class="seg-item cx-summary-cell${hubState.tab === key ? ' active' : ''}" data-value="${key}">
+                  ${title}<span><b>${count}</b> ${status}</span>
+                </button>`).join('')}
           </div>
           <div id="cxMainBody"></div>
         </div>
@@ -252,16 +240,6 @@ window.CxUI = (() => {
     if (relogin) relogin.onclick = () => openAuthSheet(ctx, () => renderHub(p, ctx, { refresh: true }), { forceLogin: true });
     const retryBtn = p.querySelector('#cxRetrySync');
     if (retryBtn) retryBtn.onclick = () => triggerFullSync(p, ctx, true);
-
-    p.querySelectorAll('.cx-summary-cell[data-jump]').forEach(btn => {
-      btn.onclick = () => {
-        const target = btn.dataset.jump;
-        const segItem = p.querySelector(`#cxMainSeg .seg-item[data-value="${target}"]`);
-        if (segItem) segItem.click();
-        else { hubState.tab = target; mountHubBody(p, ctx); }
-        p.querySelector('#cxMainSeg')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      };
-    });
 
     if (ctx.setupSeg) {
       ctx.setupSeg(p.querySelector('.cx-hub-main'), val => {
@@ -418,7 +396,7 @@ window.CxUI = (() => {
               <i class="chev" aria-hidden="true"></i>
             </button>`;
           }).join('') : `<div class="cx-empty">
-            ${curWorks.length ? '当前筛选条件下暂无作业' : '暂未发现作业记录，点击右上角刷新按钮同步'}
+            ${curWorks.length ? '没有匹配的作业' : '暂无作业记录'}
             ${!curWorks.length && !hubState.syncing ? '<br><button class="btn ghost" id="cxEmptySync">立即同步</button>' : ''}
           </div>`}
         </div>
@@ -581,69 +559,164 @@ window.CxUI = (() => {
   }
 
   /* --- 子视图 3：课程通知聚合 --- */
+  function refreshNoticeList() {
+    document.getElementById('cxNoticeListWrap')?.dispatchEvent(new Event('cx-notice-change'));
+  }
+
+  // 通知列表和详情共享同一下载状态，文件名点击仍可返回原通知。
+  function noticeFileRow(n, att, idx, I, uid, inSheet = false) {
+    const key = `notice:${uid}:${att.objectId}`;
+    const saved = att.objectId && CX.isDownloaded(key);
+    const label = saved ? '重新下载' : '下载';
+    const meta = [att.sizeText, ...(!inSheet ? [n.sender, n.time] : [])].filter(Boolean);
+    const info = `<span class="cx-row-title">${esc(att.title)}</span>
+      ${!inSheet ? `<span class="cx-row-excerpt">${esc(n.title)}</span>` : ''}
+      <span class="cx-row-sub">${meta.map(s => `<span>${esc(s)}</span>`).join('')}</span>`;
+    return `<div class="${inSheet ? 'cx-sheet-row' : 'cx-row-split'}" data-dl-key="${esc(key)}">
+      ${inSheet ? `<div class="cx-row-main">${info}</div>`
+        : `<button class="cx-row-main" data-nidx="${idx}" aria-label="查看原通知 ${esc(n.title)}，${esc(att.title)}">${info}</button>`}
+      <div class="cx-row-side">
+        ${att.objectId ? `<button class="cx-act-btn${saved ? ' ghost' : ''}" data-natt="${idx}" data-dl-btn
+          data-idle-label="${label}" data-filename="${esc(att.title)}" aria-label="${label} ${esc(att.title)}">${I.download || I.export}<span>${label}</span></button>`
+          : '<span class="cx-sec-meta">文件不可用</span>'}
+      </div>
+    </div>`;
+  }
+
+  function bindNoticeFiles(root, getAttachment, ctx) {
+    const uid = CX.getSession()?.uid;
+    root.querySelectorAll('[data-natt]').forEach(b => {
+      const att = getAttachment(+b.dataset.natt);
+      const key = b.closest('[data-dl-key]').dataset.dlKey;
+      const item = { fileKey: key, objectId: att.objectId, name: att.title, allowDownload: true };
+      if (activeDownloads.has(key)) patchDownloadRow(key);
+      b.onclick = () => {
+        if (CX.getSession()?.uid !== uid) return;
+        runItemDownload(item, undefined, ctx, { onFinished: () => {
+          if (!CX.isDownloaded(key)) return;
+          document.querySelectorAll(`[data-dl-key="${CSS.escape(key)}"] [data-natt]`).forEach(btn => {
+            btn.classList.add('ghost');
+            btn.dataset.idleLabel = '重新下载';
+            btn.setAttribute('aria-label', '重新下载 ' + btn.dataset.filename);
+            btn.querySelector('span').textContent = '重新下载';
+          });
+        } });
+      };
+    });
+  }
+
   function mountHubNotices(body, pageEl, ctx) {
     const { I } = ctx;
-    const cache = CX.getCache() || { notices: [] };
-    const notices = Array.isArray(cache.notices) ? cache.notices : [];
-    const unreadCnt = notices.filter(n => !n.isRead).length;
+    const uid = CX.getSession()?.uid;
+    if (hubState.noticeUid !== uid) {
+      hubState.noticeUid = uid;
+      hubState.noticeFilter = 'all';
+      hubState.noticeQuery = '';
+    }
+    const filters = ['all', 'unread', 'saved', 'files'];
+    let loadingMore = false;
 
     body.innerHTML = `
       <div class="cx-toolbar">
-        <div class="cx-chips" role="group" aria-label="通知状态筛选">
-          <button class="cx-chip${!hubState.noticeUnread ? ' on' : ''}" data-nu="0" aria-pressed="${!hubState.noticeUnread}">全部 ${notices.length}</button>
-          <button class="cx-chip${hubState.noticeUnread ? ' on' : ''}" data-nu="1" aria-pressed="${hubState.noticeUnread}">未读 ${unreadCnt}</button>
+        <div class="cx-chips cx-notice-filters" role="group" aria-label="通知筛选">
+          <button class="cx-chip" data-nu="0">全部</button>
+          <button class="cx-chip" data-nu="1">未读</button>
+          <button class="cx-chip" data-nu="2">收藏</button>
+          <button class="cx-chip" data-nu="3">文件</button>
         </div>
         <div class="cx-search-wrap">
           ${I.search}
-          <input type="search" id="cxNoticeSearch" aria-label="搜索通知" placeholder="搜索标题、正文或发布人">
+          <input type="search" id="cxNoticeSearch" aria-label="搜索通知、发布人或附件" placeholder="搜索通知、发布人或附件">
           <button type="button" class="cx-search-clear" id="cxNoticeClear" aria-label="清空搜索" hidden>${I.close}</button>
         </div>
       </div>
       <div id="cxNoticeListWrap"></div>`;
 
+    const wrap = body.querySelector('#cxNoticeListWrap');
     const paintList = () => {
-      const wrap = body.querySelector('#cxNoticeListWrap');
-      if (!wrap) return;
-      const curCache = CX.getCache() || cache;
-      const curNotices = Array.isArray(curCache.notices) ? curCache.notices : [];
-      const curUnread = curNotices.filter(n => !n.isRead).length;
-      const chipAll = body.querySelector('[data-nu="0"]');
-      const chipUn = body.querySelector('[data-nu="1"]');
-      if (chipAll) chipAll.textContent = `全部 ${curNotices.length}`;
-      if (chipUn) chipUn.textContent = `未读 ${curUnread}`;
+      if (!wrap.isConnected || CX.getSession()?.uid !== uid) return;
+      const curCache = CX.getCache() || {};
+      const curNotices = curCache.notices || [];
+      const byId = new Map(curNotices.map(n => [n.id, n]));
+      const savedIds = new Set(curCache.savedNoticeIds || []);
+      const saved = [...savedIds].map(id => byId.get(id)).filter(Boolean);
+      const unread = curNotices.filter(n => !n.isRead);
+      const filter = hubState.noticeFilter;
+      const files = curNotices.flatMap(n => (n.attachments || [])
+        .filter(a => a.kind === 'file').map(att => ({ n, att })));
+      const labels = [`全部 ${curNotices.length}`, `未读 ${unread.length}`, `收藏 ${saved.length}`, `文件 ${files.length}`];
+      body.querySelectorAll('[data-nu]').forEach((b, i) => {
+        const on = filter === filters[i];
+        b.textContent = labels[i];
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-pressed', String(on));
+      });
       updateSummaryCounts(pageEl, curCache);
 
       if (hubState.syncing && !curNotices.length) {
         wrap.innerHTML = ctx.skeletonHtml(3);
         return;
       }
-      const list = curNotices.filter(n => (!hubState.noticeUnread || !n.isRead))
-        .filter(n => matches(hubState.noticeQuery, n.title, n.content, n.sender));
+      const query = hubState.noticeQuery.trim();
+      const source = filter === 'saved' ? saved : filter === 'unread' ? unread : curNotices;
+      const fileView = filter === 'files';
+      const hits = fileView ? files.filter(({ n, att }) => matches(query, n.title, n.content, n.sender, att.title)) : [];
+      const list = fileView ? hits.map(hit => hit.n) : source.filter(n => matches(query, ...CX.noticeFields(n)));
+      const empty = fileView ? (query ? '没有匹配的文件' : '暂无通知文件')
+        : query ? '没有匹配的通知' : filter === 'saved' ? '还没有收藏通知'
+        : filter === 'unread' ? '暂无未读通知' : '暂无课程通知';
+      const more = filter !== 'saved' && curCache.noticesLastId && !curCache.noticesLastPage;
+      const attachmentLine = n => {
+        const items = n.attachments || [];
+        if (!items.length) return '';
+        const att = (query && items.find(a => matches(query, n.title, n.content, n.sender, a.title, a.sub)))
+          || items.find(a => a.kind === 'file') || items[0];
+        const kind = { work: '作业', exam: '考试', link: '链接' }[att.kind] || '附件';
+        return `<span class="cx-notice-attachment"><span>${kind}</span><span>${esc(att.title)}</span>${items.length > 1 ? `<span>共 ${items.length} 项</span>` : ''}</span>`;
+      };
 
       wrap.innerHTML = `
+        ${filter === 'unread' && list.length ? `<div class="cx-sec-head">
+          <span class="cx-sec-meta">${query ? '匹配' : '已加载'} ${list.length} 条</span>
+          <button class="cx-text-link" id="cxMarkRead">${query ? '将结果标为已读' : '全部标为已读'}</button>
+        </div>` : ''}
         <div class="group">
-          ${list.length ? list.map((n, idx) => `
+          ${list.length ? list.map((n, idx) => fileView ? noticeFileRow(n, hits[idx].att, idx, I, uid) : `
             <button class="cx-row clickable" data-nidx="${idx}">
               <span class="cx-row-main">
                 <span class="cx-row-title-line">
                   ${!n.isRead ? '<span class="cx-unread-dot" aria-hidden="true"></span><span class="cx-sr">未读，</span>' : ''}
                   <span class="cx-row-title">${esc(n.title)}</span>
+                  ${savedIds.has(n.id) && filter !== 'saved' ? `<span class="cx-notice-star">${I.star}<span class="cx-sr">已收藏</span></span>` : ''}
                 </span>
                 <span class="cx-row-sub">
                   ${n.sender ? `<span>${esc(n.sender)}</span>` : ''}
                   ${n.time ? `<span>${esc(n.time)}</span>` : ''}
-                  ${n.attachments?.length ? `<span class="cx-tag accent">${n.attachments[0].kind === 'work' ? '含作业提醒' : n.attachments[0].kind === 'exam' ? '含考试通知' : '含附件'}</span>` : ''}
                 </span>
                 ${n.content ? `<span class="cx-row-excerpt">${esc(n.content)}</span>` : ''}
+                ${attachmentLine(n)}
               </span>
               <i class="chev" aria-hidden="true"></i>
             </button>`).join('') : `<div class="cx-empty">
-              ${curNotices.length ? '没有匹配的通知' : '暂无课程通知，点击右上角刷新按钮同步'}
+              ${empty}
             </div>`}
         </div>
-        ${curCache.noticesLastId && !curCache.noticesLastPage ? `
-          <button class="cx-more-btn" id="cxMoreNotices">加载更早通知</button>` : ''}`;
+        ${more ? `<button class="cx-more-btn" id="cxMoreNotices" ${loadingMore ? 'disabled' : ''}>${loadingMore ? '加载中…' : '加载更早通知'}</button>` : ''}`;
 
+      if (fileView) bindNoticeFiles(wrap, i => hits[i].att, ctx);
+      const mark = wrap.querySelector('#cxMarkRead');
+      if (mark) mark.onclick = () => {
+        const ids = CX.markNoticesReadLocal(list.map(n => n.id));
+        paintList();
+        if (ids.length) ctx.toast(`已将 ${ids.length} 条通知标为已读`, true, {
+          label: '撤销', fn: () => {
+            if (CX.getSession()?.uid !== uid) return;
+            CX.undoNoticeRead(ids);
+            updateSummaryCounts(pageEl, CX.getCache() || {});
+            refreshNoticeList();
+          }
+        });
+      };
       wrap.querySelectorAll('[data-nidx]').forEach(b => b.onclick = () => {
         const notice = list[+b.dataset.nidx];
         if (CX.markNoticeReadLocal(notice.id)) paintList();
@@ -651,26 +724,23 @@ window.CxUI = (() => {
       });
       const moreBtn = wrap.querySelector('#cxMoreNotices');
       if (moreBtn) moreBtn.onclick = async () => {
-        const seq = ++noticeMoreSeq;
+        loadingMore = true;
         moreBtn.disabled = true;
-        moreBtn.textContent = '加载中...';
+        moreBtn.textContent = '加载中…';
         try {
           await CX.getNotices({ lastValue: curCache.noticesLastId, append: true });
-          if (seq === noticeMoreSeq && wrap.isConnected && hubState.tab === 'notices') paintList();
         } catch (e) {
-          ctx.toast(e.message || '加载失败', false);
-          if (moreBtn.isConnected) { moreBtn.disabled = false; moreBtn.textContent = '加载更早通知'; }
+          if (wrap.isConnected) ctx.toast(e.message || '加载失败', false);
+        } finally {
+          loadingMore = false;
+          refreshNoticeList();
         }
       };
     };
 
+    wrap.addEventListener('cx-notice-change', paintList);
     body.querySelectorAll('[data-nu]').forEach(b => b.onclick = () => {
-      hubState.noticeUnread = b.dataset.nu === '1';
-      body.querySelectorAll('[data-nu]').forEach(x => {
-        const on = (x.dataset.nu === '1') === hubState.noticeUnread;
-        x.classList.toggle('on', on);
-        x.setAttribute('aria-pressed', String(on));
-      });
+      hubState.noticeFilter = filters[+b.dataset.nu];
       paintList();
     });
     wireSearchInput(body.querySelector('#cxNoticeSearch'), body.querySelector('#cxNoticeClear'), hubState.noticeQuery, val => {
@@ -795,15 +865,21 @@ window.CxUI = (() => {
     });
   }
 
-  async function runItemDownload(item, referer, ctx, onFinished) {
-    const dlKey = `${item.courseId || courseState.course?.courseId || ''}:${item.id}`;
-    if (activeDownloads.has(dlKey)) return;
+  const fileId = (item, course = item) => `${course.courseId}:${item.objectId || item.id}`;
+
+  async function runItemDownload(item, referer, ctx, { onFinished, batch, onProgress } = {}) {
+    const dlKey = item.fileKey || fileId(item);
+    if (activeDownloads.has(dlKey)) {
+      if (batch) throw new Error('正在单独下载');
+      return;
+    }
     const cancelToken = { cancelled: false };
     activeDownloads.set(dlKey, { percent: 0, message: '准备下载', cancelToken, cancellable: !item.allowDownload });
     patchDownloadRow(dlKey);
     try {
       const res = await CX.downloadCoursewareItem(item, {
         referer,
+        batch,
         cancelToken,
         onProgress: ev => {
           const cur = activeDownloads.get(dlKey);
@@ -811,10 +887,13 @@ window.CxUI = (() => {
           cur.percent = ev.percent != null ? ev.percent : 50;
           cur.message = ev.message || (cur.percent >= 0 ? `下载中 ${cur.percent}%` : '正在保存');
           patchDownloadRow(dlKey);
+          onProgress?.(cur.percent);
         }
       });
+      if (batch) return res;
       ctx.toast(`已保存 ${shortName(res?.name || item.name)}`);
     } catch (e) {
+      if (batch) throw e;
       if (e.cancelled) ctx.toast('已取消下载');
       else ctx.toast(e.message || '课件下载失败', false);
     } finally {
@@ -822,6 +901,268 @@ window.CxUI = (() => {
       patchDownloadRow(dlKey);
       onFinished?.();
     }
+  }
+
+  // 展开小节和批量选择共享同一请求，切换页签后仍缓存结果，手动刷新时失效。
+  async function chapterFiles(state, kid) {
+    const node = state.nodeDocs[kid] ||= { open: false };
+    if (node.docs) return node.docs;
+    if (node.loading) return node.loading;
+    node.error = '';
+    node.loading = CX.getChapterDocs(state.course, kid);
+    try {
+      node.docs = await node.loading;
+      return node.docs;
+    } catch (e) {
+      if (node.open) {
+        node.open = false;
+        node.error = e.message || '读取失败，点按重试';
+      } else if (state.nodeDocs[kid] === node) delete state.nodeDocs[kid];
+      throw e;
+    } finally {
+      node.loading = null;
+    }
+  }
+
+  // 仅主动打开批量面板时枚举。复用已读目录和章节，不改变原列表的分页、折叠及搜索状态。
+  async function collectCourseFiles(state, live, report) {
+    const course = state.course;
+    const files = new Map();
+    const failed = [];
+    const add = (item, path, referer) => {
+      const id = fileId(item, course);
+      if (!files.has(id) || files.get(id).item.allowDownload === false) {
+        files.set(id, { id, path, referer, item: { ...item, courseId: course.courseId } });
+      }
+    };
+    if (state.tab === 'chapters') {
+      const nodes = state.chapters.flatMap(unit => unit.nodes);
+      for (const [idx, node] of nodes.entries()) {
+        if (!live()) break;
+        report(`正在读取章节 ${idx + 1}/${nodes.length}`);
+        const kid = node.knowledgeId;
+        try {
+          const docs = await chapterFiles(state, kid);
+          if (!live()) break;
+          for (const doc of docs) add(doc, node.title, 'https://mooc1.chaoxing.com/');
+        } catch { failed.push(node.title); }
+      }
+    } else {
+      const root = state.crumbs[state.crumbs.length - 1];
+      const dirs = [{ ...root, path: '' }];
+      const visited = new Set(state.crumbs.map(cr => cr.dataId));
+      for (const dir of dirs) {
+        if (!live()) break;
+        let page = dir === dirs[0] ? state.matPage : 1;
+        let cached = dir === dirs[0];
+        try {
+          while (live()) {
+            report(`正在读取 ${dir.name} · 第 ${page} 页`);
+            const res = cached
+              ? { items: state.materials, referer: state.matReferer, totalPage: state.matTotalPage }
+              : await CX.getMaterials(course, { dataId: dir.dataId, folderEnc: dir.enc, page });
+            if (!live()) break;
+            if (res.currentPage && res.currentPage !== page) throw new Error('分页异常');
+            for (const it of res.items) {
+              if (it.kind !== 'folder') add(it, dir.path, res.referer);
+              else if (!visited.has(it.id)) {
+                visited.add(it.id);
+                dirs.push({ dataId: it.id, name: it.name, enc: it.folderEnc, path: [dir.path, it.name].filter(Boolean).join(' / ') });
+              }
+            }
+            if (page >= res.totalPage) break;
+            cached = false;
+            page++;
+          }
+        } catch { failed.push(`${dir.name} · 第 ${page} 页`); }
+      }
+    }
+    return { files: [...files.values()], failed };
+  }
+
+  let batchRunning = false;
+  async function openBatchSheet(ctx, refresh, retry) {
+    if (batchRunning) return ctx.toast('正在保存上一批课件');
+    const state = courseState;
+    const session = CX.getSession();
+    if (!session || session.isExpired) return ctx.toast('请重新登录学习通', false);
+    const chapters = state.tab === 'chapters';
+    const scope = chapters ? '全部章节' : state.crumbs[state.crumbs.length - 1].name;
+    const sheet = ctx.openSheet(`
+      <div class="sheet-title">批量下载</div>
+      <div class="sheet-sub">${esc(scope)}${chapters ? '' : ' · 包含子目录'}</div>
+      <div class="cx-batch" id="cxBatch">
+        <div class="cx-batch-status" role="status"></div>
+        <button class="btn ghost" id="cxBatchClose">取消</button>
+      </div>`);
+    const box = sheet.querySelector('#cxBatch');
+    const live = () => sheet.isConnected && !sheet.inert && state === courseState && CX.getSession()?.uid === session.uid;
+    let stop = false;
+    sheet.onDismiss = () => { stop = true; };
+    box.querySelector('#cxBatchClose').onclick = ctx.closeSheet;
+    const report = text => { box.querySelector('.cx-batch-status').textContent = text; };
+    const { files, failed } = await collectCourseFiles(state, live, report);
+    if (!live()) return;
+    const eligible = files.filter(f => f.item.allowDownload !== false);
+    const excluded = files.length - eligible.length;
+    const selected = new Set(eligible.filter(f => retry?.ids.has(f.id)));
+    let visible = [];
+    let busy = false;
+    box.innerHTML = `
+      ${failed.length ? `<div class="cx-banner warn" role="alert">
+        <span class="cx-banner-text">未能读取${esc(shortName(failed[0]))}${failed.length > 1 ? `等 ${failed.length} 处` : ''}</span>
+        <button class="cx-banner-act" id="cxBatchReload">重试</button></div>` : ''}
+      ${eligible.length ? `<div class="cx-search-wrap">${ctx.I.search}
+        <input type="search" aria-label="筛选课件" placeholder="${chapters ? '搜索课件或章节' : '搜索课件或文件夹'}" id="cxBatchQuery">
+        <button class="cx-search-clear" aria-label="清空搜索" hidden>${ctx.I.close}</button>
+      </div>
+      <div class="cx-batch-tools">
+        <button class="cx-text-link" id="cxBatchAll">全选</button>
+        <button class="cx-text-link" id="cxBatchNew">选未下载</button>
+        <span class="cx-sec-meta" id="cxBatchCount"></span>
+      </div>
+      <div class="cx-batch-list"></div>` : ''}
+      <div class="cx-batch-status" role="status"></div>
+      <div class="cx-batch-current" hidden></div>
+      <div class="cx-track" role="progressbar" aria-label="批量下载进度" hidden><div class="cx-fill"></div></div>
+      <div class="cx-batch-actions">
+        <button class="btn ghost" id="cxBatchClose">${eligible.length ? '取消' : '关闭'}</button>
+        ${eligible.length ? '<button class="btn primary" id="cxBatchSave" disabled>下载</button>' : ''}
+      </div>`;
+    const close = box.querySelector('#cxBatchClose');
+    const reload = box.querySelector('#cxBatchReload');
+    if (reload) reload.onclick = () => openBatchSheet(ctx, refresh, {
+      ids: new Set([...selected].map(f => f.id)), query: box.querySelector('#cxBatchQuery')?.value
+    });
+    close.onclick = () => {
+      if (!busy) return ctx.closeSheet();
+      stop = true;
+      close.disabled = true;
+      close.textContent = '正在停止';
+    };
+    if (!eligible.length) {
+      report(excluded ? '这些课件仅限预览' : '暂无可下载的课件');
+      return;
+    }
+    const save = box.querySelector('#cxBatchSave');
+    const all = box.querySelector('#cxBatchAll');
+    const fresh = box.querySelector('#cxBatchNew');
+    const query = box.querySelector('#cxBatchQuery');
+    const list = box.querySelector('.cx-batch-list');
+    const track = box.querySelector('.cx-track');
+    const current = box.querySelector('.cx-batch-current');
+    const count = box.querySelector('#cxBatchCount');
+    const sync = () => {
+      const checked = visible.length && visible.every(f => selected.has(f));
+      all.textContent = checked ? '取消全选' : '全选';
+      all.disabled = !visible.length;
+      fresh.hidden = !visible.some(f => f.saved) || !visible.some(f => !f.saved);
+      count.textContent = `已选 ${selected.size} 份`;
+      save.disabled = !selected.size || busy;
+      save.textContent = selected.size && [...selected].every(f => f.error) ? '重试失败项' : '下载';
+    };
+    const paint = () => {
+      visible = eligible.filter(f => matches(query.value, f.item.name, f.item.ext, f.path, f.item.creator));
+      list.innerHTML = visible.map((f, i) => {
+        const meta = [f.path, f.item.sizeText, f.saved ? '已下载' : ''].filter(Boolean).join(' · ');
+        return `<label class="cx-batch-row">
+          <input type="checkbox" aria-label="${esc(f.item.name)}" data-batch-file="${i}" ${selected.has(f) ? 'checked' : ''}>
+          <span class="cx-row-main"><span class="cx-row-title">${esc(f.item.name)}</span>
+            ${meta ? `<span class="cx-row-sub">${esc(meta)}</span>` : ''}
+            ${f.error ? `<span class="cx-row-sub cx-batch-error">${esc(f.error)}</span>` : ''}
+          </span></label>`;
+      }).join('') || '<div class="cx-empty">未找到匹配课件</div>';
+      sync();
+    };
+    list.onchange = e => {
+      const f = visible[+e.target.dataset.batchFile];
+      if (e.target.checked) selected.add(f); else selected.delete(f);
+      sync();
+    };
+    const selectVisible = test => {
+      list.querySelectorAll('input').forEach((el, i) => {
+        const f = visible[i];
+        el.checked = test(f);
+        if (el.checked) selected.add(f); else selected.delete(f);
+      });
+      sync();
+    };
+    all.onclick = () => {
+      const pick = visible.some(f => !selected.has(f));
+      selectVisible(() => pick);
+    };
+    fresh.onclick = () => selectVisible(f => !f.saved);
+    const updateSaved = () => {
+      const records = CX.getDownloadedMap();
+      for (const f of eligible) f.saved = !!records[f.id];
+    };
+    updateSaved();
+    report(excluded ? `已排除 ${excluded} 份仅预览课件` : '');
+    wireSearchInput(query, box.querySelector('.cx-search-clear'), retry?.query ?? (chapters ? '' : state.matQuery), paint);
+    paint();
+
+    save.onclick = async () => {
+      if (!selected.size || batchRunning || !live()) return;
+      const queue = eligible.filter(f => selected.has(f));
+      stop = false;
+      busy = batchRunning = true;
+      box.classList.add('busy');
+      save.disabled = true;
+      close.textContent = '停止后续下载';
+      report('选择保存目录');
+      let batch, done = 0, errors = 0;
+      try {
+        batch = await CX.beginDownloadBatch();
+        track.hidden = false;
+        for (const [i, f] of queue.entries()) {
+          if (stop || !live()) break;
+          current.hidden = false;
+          current.textContent = f.item.name;
+          const progress = pct => {
+            const fraction = (i + Math.max(0, pct) / 100) / queue.length;
+            report(`正在下载 ${i + 1}/${queue.length}${pct > 0 ? ` · ${pct}%` : ''}`);
+            track.setAttribute('aria-valuenow', String(Math.round(fraction * 100)));
+            track.firstElementChild.style.transform = `scaleX(${fraction})`;
+          };
+          progress(0);
+          try {
+            await runItemDownload(f.item, f.referer, ctx, { batch, onProgress: progress });
+            f.error = '';
+            selected.delete(f);
+            done++;
+          } catch (e) {
+            if (e.cancelled) break;
+            f.error = e.message || '下载失败';
+            errors++;
+          }
+        }
+        const summary = [`${batch.browser ? '已请求下载' : '已保存'} ${done} 份`, errors && `${errors} 份失败`,
+          selected.size > errors && `${selected.size - errors} 份未开始`].filter(Boolean).join('，');
+        if (!live() || !selected.size) {
+          if (live()) ctx.closeSheet();
+          ctx.toast(summary, !errors);
+        } else {
+          report(summary);
+          query.value = '';
+          box.querySelector('.cx-search-clear').hidden = true;
+          list.scrollTop = 0;
+        }
+      } catch (e) {
+        report(e.cancelled || e.name === 'AbortError' ? '已取消选择目录' : e.message || '打开保存目录失败');
+      } finally {
+        await batch?.close?.().catch(() => {});
+        busy = batchRunning = false;
+        if (done && state === courseState) refresh();
+        if (live()) {
+          box.classList.remove('busy');
+          current.hidden = track.hidden = true;
+          close.disabled = false;
+          close.textContent = '取消';
+          updateSaved();
+          paint();
+        }
+      }
+    };
   }
 
   /* --- 课程详情子视图 1：课程资料区（多层目录 + 分页 + 隔离搜索 + 原地下载） --- */
@@ -858,12 +1199,13 @@ window.CxUI = (() => {
               : `<button class="cx-crumb" data-crumb="${idx}">${esc(cr.name)}</button>`}`;
         }).join('')}
       </nav>` : ''}
-      <div class="cx-toolbar">
+      <div class="cx-toolbar cx-file-tools">
         <div class="cx-search-wrap">
           ${I.search}
-          <input type="search" id="cxMatSearch" aria-label="搜索课件或文件夹" placeholder="搜索当前目录文件">
+          <input type="search" id="cxMatSearch" aria-label="搜索课件或文件夹" placeholder="搜索当前目录">
           <button type="button" class="cx-search-clear" id="cxMatClear" aria-label="清空搜索" hidden>${I.close}</button>
         </div>
+        ${!courseState.matError && courseState.materials.length ? '<button class="cx-text-link" id="cxBatchOpen">批量下载</button>' : ''}
       </div>
       <div id="cxMatListWrap"></div>`;
 
@@ -905,9 +1247,8 @@ window.CxUI = (() => {
                 <i class="chev" aria-hidden="true"></i>
               </button>`;
             }
-            const fileKey = `${c.courseId}:${it.objectId || it.id}`;
-            const dlKey = `${c.courseId}:${it.id}`;
-            const saved = CX.isDownloaded(fileKey);
+            const dlKey = fileId(it);
+            const saved = CX.isDownloaded(dlKey);
             const prog = activeDownloads.get(dlKey);
             const extLabel = (it.ext || 'FILE').toUpperCase().slice(0, 4);
             const idleLabel = it.allowDownload ? '下载' : '导出 PDF';
@@ -939,7 +1280,7 @@ window.CxUI = (() => {
           }).join('') : `<div class="cx-empty">${courseState.materials?.length ? '未找到匹配文件' : '该目录下暂无资料'}</div>`}
         </div>
         ${courseState.matPage < courseState.matTotalPage && !courseState.matQuery ? `
-          <button class="cx-more-btn" id="cxMatMore">加载更多资料（第 ${courseState.matPage}/${courseState.matTotalPage} 页）</button>` : ''}`;
+          <button class="cx-more-btn" id="cxMatMore">加载更多 · ${courseState.matPage}/${courseState.matTotalPage} 页</button>` : ''}`;
 
       wrap.querySelectorAll('[data-dir]').forEach(b => b.onclick = () => {
         const dir = items[+b.dataset.dir];
@@ -950,9 +1291,9 @@ window.CxUI = (() => {
       });
       wrap.querySelectorAll('[data-dl]').forEach(b => b.onclick = () => {
         const it = items[+b.dataset.dl];
-        runItemDownload(it, courseState.matReferer, ctx, () => {
+        runItemDownload(it, courseState.matReferer, ctx, { onFinished() {
           if (wrap.isConnected && courseState.tab === 'materials') paintList();
-        });
+        } });
       });
       wrap.querySelectorAll('[data-dl-cancel]').forEach(b => b.onclick = () => {
         const rec = activeDownloads.get(b.dataset.dlCancel);
@@ -978,6 +1319,8 @@ window.CxUI = (() => {
       };
     };
 
+    const batch = box.querySelector('#cxBatchOpen');
+    if (batch) batch.onclick = () => openBatchSheet(ctx, paintList);
     wireSearchInput(box.querySelector('#cxMatSearch'), box.querySelector('#cxMatClear'), courseState.matQuery, val => {
       courseState.matQuery = val;
       paintList();
@@ -991,6 +1334,7 @@ window.CxUI = (() => {
     const c = courseState.course;
     if (force || !courseState.chapters) {
       const seq = ++courseViewSeq;
+      courseState.nodeDocs = {};
       courseState.chapError = '';
       box.innerHTML = ctx.skeletonHtml(4);
       try {
@@ -1014,7 +1358,10 @@ window.CxUI = (() => {
     }
 
     const units = courseState.chapters || [];
-    box.innerHTML = units.length ? units.map(u => `
+    box.innerHTML = units.length ? `<div class="cx-file-tools">
+      <span class="cx-sec-meta">${units.length} 章 · ${units.reduce((sum, u) => sum + u.nodes.length, 0)} 节</span>
+      <button class="cx-text-link" id="cxBatchOpen">批量下载</button>
+    </div>` + units.map(u => `
       <section class="group cx-unit">
         <div class="cx-unit-head">
           <span>${esc(u.title)}</span>
@@ -1027,11 +1374,8 @@ window.CxUI = (() => {
             <button class="cx-row clickable" data-kid="${esc(nd.knowledgeId)}" aria-expanded="${isOpen}">
               <span class="cx-row-main">
                 <span class="cx-row-title">${esc(nd.title)}</span>
-                <span class="cx-row-sub">
-                  ${st?.loading ? '正在查看本节课件...' : st?.error ? esc(st.error)
-                    : st?.docs ? (st.docs.length ? `包含 ${st.docs.length} 份课件` : '本节无文档课件')
-                    : '点按查看本节课件'}
-                </span>
+                ${st ? `<span class="cx-row-sub">${st.loading ? '正在加载…' : st.error ? esc(st.error)
+                  : st.docs?.length ? `${st.docs.length} 份课件` : '暂无文档课件'}</span>` : ''}
               </span>
               <span class="cx-row-side">
                 ${nd.pendingJobs ? `<span class="cx-tag accent">${nd.pendingJobs} 任务点</span>` : ''}
@@ -1040,7 +1384,7 @@ window.CxUI = (() => {
             </button>
             ${isOpen && st.docs.length ? `<div class="cx-node-docs">
               ${st.docs.map((doc, dIdx) => {
-                const dlKey = `${c.courseId}:${doc.id}`;
+                const dlKey = fileId(doc, c);
                 const prog = activeDownloads.get(dlKey);
                 const saved = CX.isDownloaded(`${c.courseId}:${doc.objectId}`);
                 const idleLabel = doc.allowDownload ? '下载' : '导出 PDF';
@@ -1068,6 +1412,10 @@ window.CxUI = (() => {
         }).join('')}
       </section>`).join('') : `<div class="cx-empty">该课程暂无章节目录</div>`;
 
+    const batch = box.querySelector('#cxBatchOpen');
+    if (batch) batch.onclick = () => openBatchSheet(ctx, () => {
+      if (box.isConnected && courseState.tab === 'chapters') renderCourseChapters(box, p, ctx, false);
+    });
     box.querySelectorAll('[data-kid]').forEach(b => b.onclick = async () => {
       const kid = b.dataset.kid;
       const cur = courseState.nodeDocs[kid];
@@ -1079,28 +1427,22 @@ window.CxUI = (() => {
         return;
       }
       const tabSeq = courseViewSeq;
-      const reqId = (cur?.reqId || 0) + 1;
-      courseState.nodeDocs[kid] = { open: true, loading: true, error: '', docs: null, reqId };
+      const node = courseState.nodeDocs[kid] = { open: true };
+      const pending = chapterFiles(courseState, kid);
       renderCourseChapters(box, p, ctx, false);
-      try {
-        const docs = await CX.getChapterDocs(c, kid);
-        if (tabSeq !== courseViewSeq || courseState.nodeDocs[kid]?.reqId !== reqId || courseState.course?.key !== c.key || courseState.tab !== 'chapters' || !box.isConnected) return;
-        courseState.nodeDocs[kid] = { open: true, loading: false, error: '', docs, reqId };
-      } catch (e) {
-        if (tabSeq !== courseViewSeq || courseState.nodeDocs[kid]?.reqId !== reqId || courseState.course?.key !== c.key || courseState.tab !== 'chapters' || !box.isConnected) return;
-        courseState.nodeDocs[kid] = { open: false, loading: false, error: e.message || '读取失败，点按重试', docs: null, reqId };
-      }
+      await pending.catch(() => {});
+      if (courseState.nodeDocs[kid] !== node || courseState.tab !== 'chapters' || !box.isConnected) return;
       renderCourseChapters(box, p, ctx, false);
-      box.querySelector(`[data-kid="${CSS.escape(kid)}"]`)?.focus({ preventScroll: true });
+      if (tabSeq === courseViewSeq && !p.inert) box.querySelector(`[data-kid="${CSS.escape(kid)}"]`)?.focus({ preventScroll: true });
     });
 
     box.querySelectorAll('[data-cdoc]').forEach(b => b.onclick = () => {
       const [kid, idxStr] = b.dataset.cdoc.split(':');
       const doc = courseState.nodeDocs[kid]?.docs?.[+idxStr];
       if (!doc) return;
-      runItemDownload({ ...doc, courseId: c.courseId }, 'https://mooc1.chaoxing.com/', ctx, () => {
+      runItemDownload({ ...doc, courseId: c.courseId }, 'https://mooc1.chaoxing.com/', ctx, { onFinished() {
         if (box.isConnected && courseState.tab === 'chapters') renderCourseChapters(box, p, ctx, false);
-      });
+      } });
     });
     box.querySelectorAll('[data-dl-cancel]').forEach(b => b.onclick = () => {
       const rec = activeDownloads.get(b.dataset.dlCancel);
@@ -1244,7 +1586,6 @@ window.CxUI = (() => {
     if (showAccounts) {
       const sheet = openSheet(`
         <div class="sheet-title">学习通账号</div>
-        <div class="sheet-sub">支持保存多个学习通账号并随时切换</div>
         <div class="cx-sheet-list">
           ${accounts.map((a, idx) => `
             <div class="cx-sheet-row">
@@ -1283,6 +1624,7 @@ window.CxUI = (() => {
 
     let mode = 'qr';
     let qrState = null;
+    let login;
     const isCoarse = (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches) || window.innerWidth <= 600;
     const sheet = openSheet(`
       <div class="sheet-title">登录学习通</div>
@@ -1293,6 +1635,7 @@ window.CxUI = (() => {
       <div id="cxAuthBody"></div>`);
 
     sheet.onDismiss = () => {
+      login?.abort();
       mode = 'closed';
       qrGen++;
       stopQrPoll();
@@ -1302,19 +1645,22 @@ window.CxUI = (() => {
 
     const startQr = async () => {
       stopQrPoll();
+      login?.abort();
+      login = new AbortController();
+      const { signal } = login;
       const myGen = ++qrGen;
       body.innerHTML = `<div class="cx-qr-box">
-        <div class="cx-qr-frame"><span class="cx-qr-status">加载二维码...</span></div>
-        <div class="cx-qr-status" id="cxQrStatus" aria-live="polite">正在获取学习通登录二维码</div>
+          <div class="cx-qr-frame"><span class="spin"></span></div>
+          <div class="cx-qr-status" id="cxQrStatus" aria-live="polite">正在获取登录二维码</div>
       </div>`;
       try {
-        const nextQr = await CX.initQrLogin();
+        const nextQr = await CX.initQrLogin(signal);
         if (!sheet.isConnected || sheet.inert || mode !== 'qr' || myGen !== qrGen) return;
         qrState = nextQr;
         body.innerHTML = `<div class="cx-qr-box">
           <div class="cx-qr-frame"><img id="cxQrImg" src="${qrState.qrDataUrl}" alt="学习通登录二维码"></div>
           <div class="cx-qr-status" id="cxQrStatus" aria-live="polite">请使用学习通 App 扫码确认</div>
-          <div class="cx-qr-tip">本机单设备登录可先保存图片，再打开学习通「扫一扫 → 相册」识别</div>
+          ${isCoarse ? '<div class="cx-qr-tip">在同一台手机上登录，可保存二维码后用学习通「扫一扫 → 相册」识别</div>' : ''}
           <div class="cx-qr-actions">
             <button class="btn ghost" id="cxQrRefresh">刷新二维码</button>
             <button class="btn ${isCoarse ? 'primary' : 'ghost'}" id="cxQrSave">保存图片</button>
@@ -1336,7 +1682,7 @@ window.CxUI = (() => {
         const poll = async () => {
           if (!sheet.isConnected || sheet.inert || mode !== 'qr' || myGen !== qrGen || !qrState) return;
           try {
-            const st = await CX.pollQrStatus(qrState);
+            const st = await CX.pollQrStatus(qrState, signal);
             if (!sheet.isConnected || sheet.inert || mode !== 'qr' || myGen !== qrGen) return;
             if (st.cookie) qrState.cookie = st.cookie;
             const stEl = body.querySelector('#cxQrStatus');
@@ -1352,7 +1698,10 @@ window.CxUI = (() => {
               return;
             }
             if (stEl && st.message) stEl.textContent = st.message;
-          } catch {}
+          } catch (e) {
+            if (signal.aborted || myGen !== qrGen) return;
+            body.querySelector('#cxQrStatus').textContent = e.message || '暂时无法获取扫码状态';
+          }
           if (sheet.isConnected && !sheet.inert && mode === 'qr' && myGen === qrGen) {
             qrTimer = setTimeout(poll, 2000);
           }
@@ -1368,27 +1717,36 @@ window.CxUI = (() => {
     const drawPwd = () => {
       qrGen++;
       stopQrPoll();
+      login?.abort();
       body.innerHTML = `<form class="cx-form-stack" id="cxPwdForm">
         <label class="cx-sr" for="cxPhone">学习通绑定手机号</label>
         <input class="ios-input" id="cxPhone" type="tel" autocomplete="username" aria-label="学习通绑定手机号" placeholder="学习通绑定手机号" required>
         <label class="cx-sr" for="cxPwd">学习通登录密码</label>
         <input class="ios-input" id="cxPwd" type="password" autocomplete="current-password" aria-label="学习通登录密码" placeholder="登录密码" required>
-        <p class="cx-form-hint">凭据仅用于向超星官方换取本地会话，如遇安全校验请改用扫码登录。</p>
+        <div class="cx-form-hint" id="cxPwdMsg" role="status" hidden></div>
         <button class="btn primary" id="cxPwdSub" type="submit">登录</button>
       </form>`;
       const form = body.querySelector('#cxPwdForm');
       form.onsubmit = async e => {
         e.preventDefault();
-        const btn = body.querySelector('#cxPwdSub');
+        const btn = form.querySelector('#cxPwdSub');
+        if (btn.disabled) return;
+        login = new AbortController();
+        const { signal } = login;
+        const msg = form.querySelector('#cxPwdMsg');
+        msg.hidden = true;
         btn.disabled = true;
-        btn.textContent = '登录中...';
+        btn.textContent = '登录中…';
         try {
-          const sess = await CX.loginWithPassword(body.querySelector('#cxPhone').value, body.querySelector('#cxPwd').value);
+          const sess = await CX.loginWithPassword(form.querySelector('#cxPhone').value, form.querySelector('#cxPwd').value, signal);
+          if (signal.aborted || !form.isConnected) return;
           closeSheet();
           toast(`已登录 ${sess.name}`);
           onDone?.();
         } catch (err) {
-          toast(err.message || '登录失败', false);
+          if (signal.aborted || !form.isConnected) return;
+          msg.textContent = err.message || '登录失败';
+          msg.hidden = false;
           if (btn.isConnected) { btn.disabled = false; btn.textContent = '登录'; }
         }
       };
@@ -1533,60 +1891,53 @@ window.CxUI = (() => {
   /* --- 通知全文 Sheet --- */
   function openNoticeSheet(notice, ctx) {
     const { I, openSheet, closeSheet, toast } = ctx;
+    const uid = CX.getSession()?.uid;
+    const saved = CX.getCache()?.savedNoticeIds?.includes(notice.id) || false;
+    const { task, existing } = CX.noticeTaskDraft(notice);
     const sheet = openSheet(`
-      <div class="sheet-title">${esc(notice.title)}</div>
-      <div class="sheet-sub">${esc([notice.sender, notice.time].filter(Boolean).join(' · '))}</div>
-      <div class="cx-notice-body">${esc(notice.content || '（无正文内容）')}</div>
+      <div class="cx-notice-head">
+        <div class="sheet-title">${esc(notice.title)}</div>
+        <div class="sheet-sub">${esc([notice.sender, notice.time].filter(Boolean).join(' · '))}</div>
+        <button class="cx-act-btn${saved ? '' : ' ghost'}" id="cxNoticeSave" aria-pressed="${saved}" aria-label="收藏通知">
+          ${I.star}<span>${saved ? '已收藏' : '收藏'}</span>
+        </button>
+      </div>
+      ${notice.content ? `<div class="cx-notice-body">${esc(notice.content)}</div>` : ''}
       ${notice.attachments?.length ? `
-        <div class="cx-sec-head"><h2>附带内容</h2></div>
-        <div class="cx-sheet-list">${notice.attachments.map((att, idx) => `
+        <div class="cx-sec-head"><h2>附件</h2></div>
+        <div class="cx-sheet-list">${notice.attachments.map((att, idx) => att.kind === 'file'
+          ? noticeFileRow(notice, att, idx, I, uid, true) : `
           <div class="cx-sheet-row">
             <div class="cx-row-main">
               <span class="cx-row-title">${esc(att.title)}</span>
               ${att.sub || att.sizeText ? `<span class="cx-row-sub">${esc(att.sub || att.sizeText)}</span>` : ''}
             </div>
-            ${att.kind === 'file'
-              ? `<button class="cx-act-btn" data-natt="${idx}" aria-label="下载附件 ${esc(att.title)}">${I.download || I.export}<span>下载</span></button>`
-              : att.url ? `<button class="cx-act-btn" data-nopen="${idx}" aria-label="打开 ${esc(att.title)}">打开</button>` : ''}
+            ${att.url ? `<button class="cx-act-btn" data-nopen="${idx}" aria-label="打开 ${esc(att.title)}">打开</button>` : ''}
           </div>`).join('')}</div>` : ''}
       <div class="cx-sheet-actions">
-        <button class="btn primary" id="cxNoticeToTask">转为待办提醒</button>
+        <button class="btn primary" id="cxNoticeToTask">${existing ? '编辑待办' : '加入待办'}</button>
       </div>`);
 
+    const save = sheet.querySelector('#cxNoticeSave');
+    save.onclick = () => {
+      if (CX.getSession()?.uid !== uid) return closeSheet();
+      const next = save.getAttribute('aria-pressed') !== 'true';
+      if (!CX.setNoticeSaved(notice, next)) return toast('保存失败，请检查本机存储空间', false);
+      save.setAttribute('aria-pressed', String(next));
+      save.classList.toggle('ghost', !next);
+      save.querySelector('span').textContent = next ? '已收藏' : '收藏';
+      refreshNoticeList();
+    };
+
     sheet.querySelector('#cxNoticeToTask').onclick = () => {
-      const att = (notice.attachments || []).find(a => a.sub);
-      const parsed = att ? CX.parseDeadlineText(att.sub) : CX.parseDeadlineText(notice.content);
-      CX.upsertTaskItem({
-        id: `notice:${notice.id}`,
-        title: notice.title,
-        courseName: notice.sender ? `${notice.sender} 通知` : '学习通通知',
-        dueIso: parsed.dueIso,
-        state: 'todo'
-      }, { kind: 'notice' });
-      closeSheet();
-      toast('已加入待办清单', true, { label: '查看待办', fn: () => ctx.switchTab('tasks') });
+      if (CX.getSession()?.uid !== uid) return closeSheet();
+      ctx.editNoticeTask(task);
     };
 
     sheet.querySelectorAll('[data-nopen]').forEach(b => b.onclick = () => {
       openExternal(notice.attachments[+b.dataset.nopen]?.url);
     });
-    sheet.querySelectorAll('[data-natt]').forEach(b => b.onclick = async () => {
-      const att = notice.attachments[+b.dataset.natt];
-      b.disabled = true;
-      const sp = b.querySelector('span');
-      if (sp) sp.textContent = '下载中...';
-      try {
-        await CX.downloadCoursewareItem({ id: att.objectId, objectId: att.objectId, name: att.title, allowDownload: true }, {});
-        toast(`已保存 ${shortName(att.title)}`);
-      } catch (e) {
-        if (!e.cancelled) toast(e.message || '附件下载失败', false);
-      } finally {
-        if (b.isConnected) {
-          b.disabled = false;
-          if (sp) sp.textContent = '下载';
-        }
-      }
-    });
+    bindNoticeFiles(sheet, i => notice.attachments[i], ctx);
   }
 
   /* --- 提醒与同步设置 Sheet --- */
@@ -1598,29 +1949,28 @@ window.CxUI = (() => {
     const granted = hasNativeNotify ? !!HXNative.hasNotificationPermission() : true;
 
     const sheet = openSheet(`
-      <div class="sheet-title">同步与提醒设置</div>
-      <div class="sheet-sub">待交作业与考试自动写入待办清单，并在截止前发送本地提醒</div>
+      <div class="sheet-title">同步与提醒</div>
       ${hasNativeNotify && !granted ? `<div class="cx-banner warn" id="cxPermTip" role="status">
-        <span class="cx-banner-text">尚未开启系统通知权限，后台作业提醒无法弹出</span>
+        <span class="cx-banner-text">开启系统通知后可接收作业提醒</span>
         <button class="cx-banner-act" id="cxGrantPerm">去开启</button>
       </div>` : ''}
       <div class="cx-sheet-list">
         <div class="cx-sheet-row">
           <div class="cx-row-main">
-            <span class="cx-row-title">自动同步待交作业到待办</span>
-            <span class="cx-row-sub">交完后自动勾选完成，不覆盖手写待办</span>
+            <span class="cx-row-title">待交作业自动加入待办</span>
+            <span class="cx-row-sub">提交后自动标为完成，保留手动添加的待办</span>
           </div>
           <button class="ios-switch${prefs.autoSyncTasks ? ' on' : ''}" id="cxSwTasks" role="switch" aria-checked="${prefs.autoSyncTasks}" aria-label="自动同步待交作业到待办"></button>
         </div>
         <div class="cx-sheet-row">
           <div class="cx-row-main">
-            <span class="cx-row-title">同步在线考试与测验倒计时</span>
-            <span class="cx-row-sub">在作业看板下方展示即将开始的测验</span>
+            <span class="cx-row-title">同步在线考试与测验</span>
+            <span class="cx-row-sub">在作业下方显示倒计时</span>
           </div>
           <button class="ios-switch${prefs.includeExams ? ' on' : ''}" id="cxSwExams" role="switch" aria-checked="${prefs.includeExams}" aria-label="同步在线考试与测验"></button>
         </div>
       </div>
-      <div class="cx-sec-head"><h2>默认提前提醒节点</h2></div>
+      <div class="cx-sec-head"><h2>提前提醒</h2></div>
       <div class="cx-chips-grid" id="cxPrefLeads" role="group" aria-label="默认提前提醒时间">
         ${[48, 24, 6, 2].map(h => `<button type="button" class="cx-chip${leads.includes(h) ? ' on' : ''}" data-pl="${h}" aria-pressed="${leads.includes(h)}">${h} 小时</button>`).join('')}
       </div>`);

@@ -8,6 +8,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
+import android.net.Uri;
+import android.provider.DocumentsContract;
+import org.json.JSONObject;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -330,7 +333,7 @@ public class MainActivity extends Activity {
       }).start();
       return;
     }
-    if (code == REQUEST_CX_DOWNLOAD) {
+    if (code == REQUEST_CX_DOWNLOAD || code == REQUEST_CX_DIRECTORY) {
       String payload = pendingCxDownload;
       String cb = pendingCxDownloadCb;
       pendingCxDownload = null;
@@ -340,20 +343,13 @@ public class MainActivity extends Activity {
         emitCxDownload(cb, "{\"state\":\"cancelled\"}");
         return;
       }
-      final android.net.Uri targetUri = data.getData();
-      new Thread(() -> {
-        try {
-          org.json.JSONObject p = new org.json.JSONObject(payload);
-          String url = p.optString("url", "");
-          String cookie = p.optString("cookie", "");
-          String referer = p.optString("referer", "");
-          String fileName = p.optString("fileName", "download.bin");
-          CxNet.downloadToUri(this, url, cookie, referer, targetUri, fileName,
-              ev -> emitCxDownload(cb, ev.toString()));
-        } catch (Exception e) {
-          emitCxDownload(cb, "{\"state\":\"error\",\"message\":\"下载参数无效\"}");
-        }
-      }).start();
+      if (code == REQUEST_CX_DIRECTORY) {
+        cxTree = data.getData();
+        cxBatchId = java.util.UUID.randomUUID().toString();
+        emitCxDownload(cb, "{\"state\":\"done\",\"batchId\":\"" + cxBatchId + "\"}");
+      } else {
+        saveCxFile(payload, cb, data.getData(), null);
+      }
       return;
     }
     if (code == ScanChromeClient.REQ_FILE && chrome != null) {
@@ -364,6 +360,9 @@ public class MainActivity extends Activity {
   private static final int REQUEST_CSV = 7124;
   private static final int REQUEST_BIN_FILE = 7125;
   private static final int REQUEST_CX_DOWNLOAD = 7126;
+  private static final int REQUEST_CX_DIRECTORY = 7127;
+  private Uri cxTree;
+  private String cxBatchId;
   private String pendingCsv;
   private String pendingBinB64;
   private String pendingCxDownload;
@@ -374,17 +373,62 @@ public class MainActivity extends Activity {
     runOnUiThread(() -> web.evaluateJavascript(cb + json + ")", null));
   }
 
+  private void saveCxFile(String payload, String cb, Uri file, Uri tree) {
+    new Thread(() -> {
+      try {
+        JSONObject p = new JSONObject(payload);
+        String name = p.optString("fileName", "download.bin");
+        Uri target = file;
+        if (tree != null) {
+          Uri parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
+          target = DocumentsContract.createDocument(getContentResolver(), parent,
+              p.optString("mime", "application/octet-stream"), name);
+          if (target == null) throw new java.io.IOException();
+        }
+        final Uri saved = target;
+        CxNet.downloadToUri(this, p.optString("url"), p.optString("cookie"), p.optString("referer"),
+            saved, name, ev -> {
+              if (tree != null && "error".equals(ev.optString("state"))) {
+                try { DocumentsContract.deleteDocument(getContentResolver(), saved); } catch (Exception ignored) {}
+              }
+              emitCxDownload(cb, ev.toString());
+            });
+      } catch (Exception e) {
+        emitCxDownload(cb, "{\"state\":\"error\",\"message\":\"无法创建课件文件\"}");
+      }
+    }).start();
+  }
+
   void chooseCxDownloadFile(String payloadJson, String jsCallback) {
     if (pendingCxDownload != null) {
       emitCxDownload(jsCallback, "{\"state\":\"error\",\"message\":\"已有课件正在保存\"}");
       return;
     }
     try {
-      org.json.JSONObject p = new org.json.JSONObject(payloadJson);
+      JSONObject p = new JSONObject(payloadJson);
+      String op = p.optString("op");
+      if (p.has("batchId")) {
+        if (cxTree == null || !p.optString("batchId").equals(cxBatchId)) {
+          emitCxDownload(jsCallback, "{\"state\":\"error\",\"message\":\"请重新选择保存目录\"}");
+        } else if ("end".equals(op)) {
+          cxTree = null;
+          cxBatchId = null;
+          emitCxDownload(jsCallback, "{\"state\":\"done\"}");
+        } else {
+          saveCxFile(payloadJson, jsCallback, null, cxTree);
+        }
+        return;
+      }
       String name = p.optString("fileName", "download.bin");
       String mime = p.optString("mime", "application/octet-stream");
       pendingCxDownload = payloadJson;
       pendingCxDownloadCb = jsCallback;
+      if ("begin".equals(op)) {
+        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION),
+            REQUEST_CX_DIRECTORY);
+        return;
+      }
       startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
           .addCategory(Intent.CATEGORY_OPENABLE)
           .setType(mime != null && !mime.isEmpty() ? mime : "application/octet-stream")

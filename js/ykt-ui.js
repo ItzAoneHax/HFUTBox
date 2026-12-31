@@ -133,7 +133,7 @@ window.YktUI = (() => {
     p.innerHTML = `
       <div class="ykt-hub-grid">
         <div class="ykt-hub-side">
-          ${lib ? `<section class="profile-block ykt-account">
+          ${lib ? `<section class="profile-block ykt-account campus-identity">
             <button class="ykt-acc-btn" id="yktAccBtn">
               <span class="ykt-acc-avatar" aria-hidden="true"></span>
               <span class="ykt-acc-meta">
@@ -146,9 +146,8 @@ window.YktUI = (() => {
               <span>自动签到</span>
               <button class="ios-switch${prefs.autoCheckin ? ' on' : ''}" id="yktAutoSwitch" role="switch" aria-checked="${prefs.autoCheckin}" aria-label="自动签到"></button>
             </div>
-          </section>` : `<div class="card bind-prompt">
-            <div class="ykt-acc-avatar" style="margin:auto">${I.rain}</div>
-            <h2>雨课堂</h2>
+          </section>` : `<div class="campus-access">
+            ${CampusUI.accessHeader('ykt','雨课堂')}
             <div class="ykt-node-chips" id="yktHubNodes">${YKT.SERVERS.map(n => `
               <button class="chip-btn small${n.id === srv.id ? ' on' : ''}" data-srv="${n.id}">${esc(n.short)}</button>
             `).join('')}</div>

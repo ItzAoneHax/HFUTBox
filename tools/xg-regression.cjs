@@ -345,6 +345,12 @@ const errors = [];
     assert.match(iconCheck.itemStyle, /--ink:/);
     assert.equal(iconCheck.icoStyle, null);
     assert.notEqual(iconCheck.icoColor, 'rgb(255, 255, 255)');
+    assert.ok(await p.locator('#xgBuiltinGrid .serviceArt').count() > 0, 'uses the home service illustrations');
+    if (process.env.HX_SHOTS) {
+      require('node:fs').mkdirSync(process.env.HX_SHOTS, { recursive: true });
+      await p.evaluate(() => document.fonts.ready);
+      await p.screenshot({ path: path.join(process.env.HX_SHOTS, 'xg-hub.png') });
+    }
 
     // 切换学工应用目录分组并记录桌面接口调用次数，验证返回桌面直接命中缓存
     await click('#xgAppGroups [data-fzdm="RCGL"]');
@@ -362,7 +368,7 @@ const errors = [];
     assert.equal(hubBeforeSub.tz, 1);
 
     // 学工平台搜索弹层
-    await click('#xgHubSearchBtn');
+    await click('#navXgSearch');
     await p.waitForSelector('#xgSrIn');
     await p.fill('#xgSrIn', '贷款');
     await click('#xgSrGo');

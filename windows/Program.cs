@@ -217,7 +217,7 @@ internal sealed partial class Desktop : Form
             core.AddWebResourceRequestedFilter(Origin+"/*",CoreWebView2WebResourceContext.All);
             core.WebResourceRequested+=Forward;
             core.WebMessageReceived+=Receive;
-            await core.AddScriptToExecuteOnDocumentCreatedAsync($"if(window===top && location.origin==='{Origin}') window.HXDesktop=Object.freeze({{port:{port}}});");
+            await core.AddScriptToExecuteOnDocumentCreatedAsync($"if(window===top && location.origin==='{Origin}') window.HXDesktop=Object.freeze({{port:{port},cxLogin:true}});");
             web.KeyDown+=(_,a)=>{if(a.Alt && a.KeyCode==Keys.Left){a.Handled=true;Back();}};
 #if SMOKE
             await core.AddScriptToExecuteOnDocumentCreatedAsync("window.errors=[];window.addEventListener('error', e=>errors.push(e.message));");

@@ -418,8 +418,7 @@ window.CX = (() => {
       updatedAt: 0
     }, all[String(uid)] || {}, patch);
     all[String(uid)] = cur;
-    writeJson(KEYS.cache, all);
-    return cur;
+    return writeJson(KEYS.cache, all) ? cur : null;
   }
 
   function getDownloadedMap() { return readJson(KEYS.downloaded, {}); }
@@ -442,6 +441,7 @@ window.CX = (() => {
   };
 
   async function rawRequest(opts) {
+    const timeout = opts.timeout || 25000;
     const payload = JSON.stringify({
       url: opts.url,
       method: opts.method || 'GET',
@@ -451,7 +451,7 @@ window.CX = (() => {
       binary: !!opts.binary,
       followRedirects: opts.followRedirects !== false,
       maxHops: opts.maxHops != null ? opts.maxHops : 8,
-      timeout: opts.timeout || 25000
+      timeout
     });
     if (window.HXNative && HXNative.cxRequestAsync) {
       return await new Promise((resolve, reject) => {
@@ -459,7 +459,7 @@ window.CX = (() => {
         const timer = setTimeout(() => {
           delete cbWait[id];
           reject(new Error('请求超时'));
-        }, (opts.timeout || 25000) + 5000);
+        }, timeout + 5000);
         cbWait[id] = out => {
           clearTimeout(timer);
           resolve(typeof out === 'string' ? JSON.parse(out) : out);
@@ -469,7 +469,9 @@ window.CX = (() => {
       });
     }
     const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
-    const timer = ctrl ? setTimeout(() => ctrl.abort(), (opts.timeout || 25000) + 10000) : null;
+    const abort = () => ctrl?.abort();
+    opts.signal?.addEventListener('abort', abort, { once: true });
+    const timer = ctrl ? setTimeout(abort, timeout + (opts.login ? 1000 : 10000)) : null;
     try {
       const res = await fetch('/cx_proxy', {
         method: 'POST',
@@ -482,6 +484,7 @@ window.CX = (() => {
     } catch (e) {
       return { status: 0, url: opts.url, error: e?.name === 'AbortError' ? '请求超时' : (e?.message || '网络连接失败'), headers: { 'set-cookie': [] } };
     } finally {
+      opts.signal?.removeEventListener('abort', abort);
       if (timer) clearTimeout(timer);
     }
   }
@@ -608,14 +611,87 @@ window.CX = (() => {
     return new DOMParser().parseFromString(String(htmlStr || ''), 'text/html');
   }
 
-  async function initQrLogin() {
-    const initRes = await rawRequest({
+  // Windows 登录页和二维码可改走宿主 HTTPS。一次登录沿用已选通道，绝不重放密码表单。
+  function desktopLogin(opts, signal) {
+    const bridge = window.chrome.webview;
+    const url = new URL(opts.url);
+    const id = 'cxauth_' + (++cbSeq);
+    return new Promise(resolve => {
+      const finish = result => {
+        clearTimeout(timer);
+        bridge.removeEventListener('message', receive);
+        signal?.removeEventListener('abort', abort);
+        resolve(result);
+      };
+      const receive = ({ data }) => {
+        if (data?.type === 'cxLogin' && data.id === id) finish(data);
+      };
+      const abort = () => finish({ status: 0, error: 'timeout' });
+      const timer = setTimeout(abort, (opts.timeout || 6000) + 1000);
+      bridge.addEventListener('message', receive);
+      signal?.addEventListener('abort', abort, { once: true });
+      try {
+        bridge.postMessage(JSON.stringify({
+          cmd: 'cxLogin', id, op: url.pathname.split('/').pop(),
+          uuid: url.searchParams.get('uuid'), cookie: opts.headers?.Cookie, form: opts.form
+        }));
+      } catch { finish({ status: 0, error: 'connection' }); }
+    });
+  }
+
+  function checkLoginActive(signal) {
+    if (signal?.aborted) throw new Error('已取消登录');
+  }
+
+  const isLoginPage = res => !!res.body && /["'](?:uuid|pwd)["']|transferKey/i.test(res.body);
+  const isQrImage = res => /^(iVBORw0KGgo|\/9j\/|R0lGOD)/.test(res.b64 || '');
+
+  async function requestLogin(opts, flow, validate) {
+    const { signal } = flow;
+    checkLoginActive(signal);
+    if (!window.HXDesktop) {
+      const res = await rawRequest({ ...opts, timeout: undefined });
+      checkLoginActive(signal);
+      if (res.status !== 200) throw new Error('无法连接学习通登录服务');
+      return res;
+    }
+    const canSwitch = opts.method === 'GET' && validate && !flow.native && HXDesktop.cxLogin && window.chrome?.webview;
+    let res = flow.native ? await desktopLogin(opts, signal)
+      : await rawRequest({ timeout: canSwitch ? 3000 : 6000, ...opts, signal, login: true });
+    checkLoginActive(signal);
+    const unavailable = [0, 502, 503, 504].includes(res.status) || (res.status === 200 && validate && !validate(res));
+    if (canSwitch && unavailable && !/certificate|CERT_VERIFY/i.test(res.error || '')) {
+      flow.native = true;
+      res = await desktopLogin(opts, signal);
+      checkLoginActive(signal);
+    }
+    if (res.status === 200) return res;
+    if (/certificate|CERT_VERIFY/i.test(res.error || '')) throw new Error('学习通证书验证失败，请检查系统时间和网络代理');
+    if (res.status) throw new Error(`学习通登录服务异常（HTTP ${res.status}）`);
+    if (/超时|timed? ?out|10060/i.test(res.error || '')) throw new Error('连接学习通超时，请检查网络或代理后重试');
+    throw new Error('无法连接学习通，请检查网络或代理后重试');
+  }
+
+  async function loginPage(flow) {
+    const res = await requestLogin({
       url: 'https://passport2.chaoxing.com/login?fid=&newversion=true&refer=https%3A%2F%2Fi.chaoxing.com',
       method: 'GET'
-    });
-    if (initRes.status !== 200 || !initRes.body) {
-      throw new Error('无法连接学习通登录服务');
-    }
+    }, flow, isLoginPage);
+    if (!res.body || (window.HXDesktop && !isLoginPage(res)))
+      throw new Error('未收到学习通登录页，请检查网络后重试');
+    return res;
+  }
+
+  function loginResult(res) {
+    let data;
+    try { data = JSON.parse(res.body); } catch {}
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('学习通登录响应异常，请稍后重试');
+    return data;
+  }
+
+  async function initQrLogin(signal) {
+    const flow = { signal };
+    const initRes = await loginPage(flow);
     const doc = parseDom(initRes.body);
     const uuid = doc.querySelector('#uuid, input[name="uuid"]')?.getAttribute('value')
       || (initRes.body.match(/id=["']uuid["'][^>]*value=["']([^"']+)["']/) || [])[1] || '';
@@ -623,24 +699,25 @@ window.CX = (() => {
       || (initRes.body.match(/id=["']enc["'][^>]*value=["']([^"']+)["']/) || [])[1] || '';
     if (!uuid || !enc) throw new Error('未能初始化扫码参数，请刷新重试');
     let cookie = mergeCookies('', extractSetCookies(initRes.headers));
-    const qrRes = await rawRequest({
+    const qrRes = await requestLogin({
       url: `https://passport2.chaoxing.com/createqr?uuid=${encodeURIComponent(uuid)}&fid=-1`,
       method: 'GET',
       binary: true,
       headers: { Cookie: cookie, Referer: 'https://passport2.chaoxing.com/login' }
-    });
-    if (qrRes.status !== 200 || !qrRes.b64) throw new Error('二维码生成失败');
+    }, flow, isQrImage);
+    if (!qrRes.b64 || (window.HXDesktop && !isQrImage(qrRes))) throw new Error('未收到有效二维码，请刷新重试');
     cookie = mergeCookies(cookie, extractSetCookies(qrRes.headers));
     return {
       uuid,
       enc,
+      native: flow.native,
       cookie,
       qrDataUrl: 'data:image/png;base64,' + qrRes.b64
     };
   }
 
-  async function pollQrStatus(qrState) {
-    const res = await rawRequest({
+  async function pollQrStatus(qrState, signal) {
+    const res = await requestLogin({
       url: 'https://passport2.chaoxing.com/getauthstatus',
       method: 'POST',
       form: { enc: qrState.enc, uuid: qrState.uuid },
@@ -651,12 +728,12 @@ window.CX = (() => {
         Origin: 'https://passport2.chaoxing.com',
         Referer: 'https://passport2.chaoxing.com/login'
       }
-    });
+    }, { signal, native: qrState.native });
     const nextCookie = mergeCookies(qrState.cookie, extractSetCookies(res.headers));
-    let obj = {};
-    try { obj = JSON.parse(res.body || '{}'); } catch {}
+    const obj = loginResult(res);
     if (obj.status === true) {
-      const profile = await fetchProfile(nextCookie).catch(() => ({}));
+      const profile = await fetchProfile(nextCookie, { signal, native: qrState.native }).catch(() => ({}));
+      checkLoginActive(signal);
       const sess = saveSession({ ...profile, cookie: nextCookie });
       if (!sess) throw new Error('扫码成功但未收到有效登录凭证');
       return { state: 'confirmed', session: sess };
@@ -668,20 +745,19 @@ window.CX = (() => {
     return { state: 'waiting', cookie: nextCookie, message: '等待扫码' };
   }
 
-  async function loginWithPassword(phone, password) {
+  async function loginWithPassword(phone, password, signal) {
     const uname = String(phone || '').trim();
     const pwd = String(password || '');
     if (!uname || !pwd) throw new Error('请输入手机号和密码');
-    const initRes = await rawRequest({
-      url: 'https://passport2.chaoxing.com/login?fid=&newversion=true&refer=https%3A%2F%2Fi.chaoxing.com',
-      method: 'GET'
-    });
+    const flow = { signal };
+    const initRes = await loginPage(flow);
     let cookie = mergeCookies('', extractSetCookies(initRes.headers));
     const keyMatch = String(initRes.body || '').match(/transferKey\s*=\s*["']([^"']+)["']/);
     const tkey = (keyMatch && keyMatch[1] && keyMatch[1].length === 16) ? keyMatch[1] : DEFAULT_AES_KEY;
-    const res = await rawRequest({
+    const res = await requestLogin({
       url: 'https://passport2.chaoxing.com/fanyalogin',
       method: 'POST',
+      timeout: 10000,
       followRedirects: false,
       form: {
         fid: '-1',
@@ -701,31 +777,32 @@ window.CX = (() => {
         Origin: 'https://passport2.chaoxing.com',
         Referer: 'https://passport2.chaoxing.com/login'
       }
-    });
+    }, flow);
     cookie = mergeCookies(cookie, extractSetCookies(res.headers));
-    let obj = {};
-    try { obj = JSON.parse(res.body || '{}'); } catch {}
+    const obj = loginResult(res);
     if (obj.status !== true) {
       const msg = String(obj.msg2 || obj.msg || obj.mes || '');
       if (/验证|滑块|短信|二次/.test(msg)) {
         throw new Error('当前账号触发安全验证，请切换「扫码登录」');
       }
-      throw new Error(msg || '账号或密码错误，请检查后重试');
+      throw new Error(msg || '学习通未确认登录，请稍后重试');
     }
-    const profile = await fetchProfile(cookie).catch(() => ({}));
+    const profile = await fetchProfile(cookie, flow).catch(() => ({}));
+    checkLoginActive(signal);
     const sess = saveSession({ ...profile, cookie });
     if (!sess) throw new Error('登录成功但未获取到会话凭证');
     return sess;
   }
 
-  async function fetchProfile(cookie) {
+  async function fetchProfile(cookie, flow = {}) {
     const cm = parseCookies(cookie);
     const uid = String(cm.UID || cm._uid || '');
-    const res = await rawRequest({
+    const res = await requestLogin({
       url: 'https://passport2.chaoxing.com/mooc/accountManage',
+      timeout: 3500,
       method: 'GET',
       headers: { Cookie: cookie }
-    });
+    }, flow);
     const doc = parseDom(res.body || '');
     const name = (doc.querySelector('#messageName')?.textContent
       || doc.querySelector('.personalName')?.textContent || '').trim();
@@ -953,12 +1030,12 @@ window.CX = (() => {
   /* =========================================================
    * 6. 课程资料区（含子文件夹与流式下载）
    * ========================================================= */
-  function parseMaterialsHtml(htmlStr, course) {
+  function parseMaterialsHtml(htmlStr, course, requestedPage) {
     const doc = parseDom(htmlStr);
     const items = [];
     const pageEnc = doc.querySelector('#enc')?.getAttribute('value') || '';
     const totalPage = Number(doc.querySelector('#totalPage, #totalPages')?.getAttribute('value') || 1) || 1;
-    const currentPage = Number(doc.querySelector('#currentPageNo')?.getAttribute('value') || 1) || 1;
+    const currentPage = Number(doc.querySelector('#currentPageNo')?.getAttribute('value')) || requestedPage;
     doc.querySelectorAll('ul.dataBody_td').forEach(ul => {
       const dataId = ul.getAttribute('id') || '';
       const rawType = (ul.getAttribute('type') || '').trim().toLowerCase();
@@ -1023,7 +1100,8 @@ window.CX = (() => {
         + (page > 1 ? `&pages=${page}` : '');
     }
     const res = await authedRequest({ url, method: 'GET', headers: { Referer: tok.referer } });
-    const parsed = parseMaterialsHtml(res.body || '', course);
+    if (res.status >= 400) throw new Error(`资料加载失败（${res.status}）`);
+    const parsed = parseMaterialsHtml(res.body || '', course, page);
     recordMaterialsIndex(course, parsed.items, 'materials');
     // 根目录记录基线，用于识别后续上新课件
     if (!dataId && page === 1) {
@@ -1115,6 +1193,7 @@ window.CX = (() => {
         method: 'GET',
         headers: { Referer: 'https://mooc1.chaoxing.com/' }
       });
+      if (res.status >= 400) throw new Error(`课件加载失败（${res.status}）`);
       const marg = extractMArg(res.body || '');
       const atts = marg && Array.isArray(marg.attachments) ? marg.attachments : [];
       if (!atts.length && num > 0) break;
@@ -1133,7 +1212,7 @@ window.CX = (() => {
           name,
           ext,
           sizeText: String(prop.hsize || formatBytes(prop.size || 0)),
-          allowDownload: prop.download !== 0
+          allowDownload: ![0, '0', false, 'false'].includes(prop.download)
         });
       });
       if (!marg || !marg.defaults || !marg.defaults.cardid) break;
@@ -1188,7 +1267,19 @@ window.CX = (() => {
     return MIME_BY_EXT[ext] || 'application/octet-stream';
   }
   function sanitizeFileName(name) {
-    return String(name || 'download.bin').replace(/[\\/:*?"<>|\r\n\t]+/g, '_').trim().slice(0, 100) || 'download.bin';
+    const clean = String(name || '').replace(/[\\/:*?"<>|\x00-\x1f]+/g, '_').trim().replace(/[. ]+$/, '');
+    if (!clean) return 'download.bin';
+    if (clean.length <= 100 && utf8Bytes(clean).length <= 220) return clean;
+    const ext = clean.match(/\.[a-z0-9]{1,12}$/i)?.[0] || '';
+    const stem = clean.slice(0, clean.length - ext.length);
+    // 按 UTF-8 字节保留空间给扩展名和重名序号，避免长中文文件名在文件系统中被截断。
+    let size = 0, out = '';
+    for (const ch of stem) {
+      size += utf8Bytes(ch).length;
+      if (size > 220 || out.length + ch.length + ext.length > 100) break;
+      out += ch;
+    }
+    return out + ext;
   }
   function formatBytes(n) {
     const v = Number(n || 0);
@@ -1206,16 +1297,7 @@ window.CX = (() => {
     window.chrome.webview.addEventListener('message', e => {
       const d = e.data;
       if (!d || d.type !== 'cxDownload' || !d.id) return;
-      const w = dlWaiters.get(d.id);
-      if (!w) return;
-      if (d.state === 'progress') {
-        w.onProgress?.(d);
-      } else {
-        dlWaiters.delete(d.id);
-        if (d.state === 'done') w.resolve(d);
-        else if (d.state === 'cancelled') w.reject(Object.assign(new Error('已取消保存'), { cancelled: true }));
-        else w.reject(new Error(d.message || '下载失败'));
-      }
+      window.__cxDlCB(d.id, d);
     });
   }
 
@@ -1233,7 +1315,72 @@ window.CX = (() => {
     }
   };
 
-  async function downloadFile({ url, fileName, mime, referer = 'https://mooc2-ans.chaoxing.com/', fileKey = '', onProgress }) {
+  function nativeDownload(payload, onProgress) {
+    const id = 'cxdl_' + (++cbSeq);
+    return new Promise((resolve, reject) => {
+      dlWaiters.set(id, { resolve, reject, onProgress });
+      try {
+        if (window.HXNative?.cxDownloadFile) {
+          HXNative.cxDownloadFile(JSON.stringify(payload), `window.__cxDlCB('${id}',`);
+        } else {
+          wireDesktopDownloads();
+          window.chrome.webview.postMessage(JSON.stringify({ cmd: 'cxDownload', id, ...payload }));
+        }
+      } catch (e) {
+        dlWaiters.delete(id);
+        reject(e);
+      }
+    });
+  }
+
+  // 目录只在本批次内有效。原生端持有实际路径，页面只传回临时标识。
+  async function beginDownloadBatch() {
+    if (window.HXNative?.cxDownloadFile || (window.HXDesktop && window.chrome?.webview)) {
+      const { batchId } = await nativeDownload({ op: 'begin' });
+      if (!batchId) throw new Error('无法打开保存目录');
+      return { batchId, close: () => nativeDownload({ op: 'end', batchId }) };
+    }
+    if (window.showDirectoryPicker) {
+      const directory = await window.showDirectoryPicker({ mode: 'readwrite' });
+      return { directory };
+    }
+    return { browser: true };
+  }
+
+  async function saveToDirectory(directory, ticket, name, onProgress) {
+    const response = await fetch(`/cx_download?ticket=${encodeURIComponent(ticket)}`);
+    if (!response.ok || !response.body) throw new Error(`下载失败（${response.status}）`);
+    const total = Number(response.headers.get('Content-Length'));
+    const ext = name.match(/\.[^.]+$/)?.[0] || '';
+    let candidate = name;
+    for (let i = 1; ; i++) {
+      try { await directory.getFileHandle(candidate); }
+      catch (e) { if (e.name === 'NotFoundError') break; throw e; }
+      candidate = `${name.slice(0, name.length - ext.length)} (${i})${ext}`;
+    }
+    const handle = await directory.getFileHandle(candidate, { create: true });
+    let loaded = 0;
+    try {
+      const meter = new TransformStream({
+        transform(chunk, controller) {
+          loaded += chunk.byteLength;
+          onProgress?.({ percent: total ? Math.floor(loaded * 100 / total) : -1 });
+          controller.enqueue(chunk);
+        },
+        flush() {
+          if (!loaded || (total && loaded !== total)) throw new Error('文件下载不完整');
+        }
+      });
+      const output = await handle.createWritable();
+      await response.body.pipeThrough(meter).pipeTo(output);
+    } catch (e) {
+      await directory.removeEntry(candidate).catch(() => {});
+      throw e;
+    }
+    return { state: 'done', name: candidate };
+  }
+
+  async function downloadFile({ url, fileName, mime, referer = 'https://mooc2-ans.chaoxing.com/', fileKey = '', onProgress, batch }) {
     const sess = getSession();
     if (!sess || !sess.cookie || sess.isExpired) throw new Error('请先登录学习通');
     const safeName = sanitizeFileName(fileName);
@@ -1241,18 +1388,9 @@ window.CX = (() => {
 
     // 1) Android 原生流式落盘（SAF + 64KB 缓冲）
     if (window.HXNative && HXNative.cxDownloadFile) {
-      const id = 'cxdl_' + (++cbSeq);
-      const res = await new Promise((resolve, reject) => {
-        dlWaiters.set(id, { resolve, reject, onProgress });
-        try {
-          HXNative.cxDownloadFile(JSON.stringify({
-            url, cookie: sess.cookie, referer, fileName: safeName, mime: finalMime
-          }), `window.__cxDlCB('${id}',`);
-        } catch (e) {
-          dlWaiters.delete(id);
-          reject(e);
-        }
-      });
+      const res = await nativeDownload({
+        url, cookie: sess.cookie, referer, fileName: safeName, mime: finalMime, batchId: batch?.batchId
+      }, onProgress);
       if (fileKey) markDownloaded(fileKey, res.name || safeName);
       return res;
     }
@@ -1268,15 +1406,10 @@ window.CX = (() => {
     if (!ticket) throw new Error('未能获取下载票据');
 
     // 2a) Windows WebView2：宿主原生 SaveFileDialog + 64KB 流式写盘
-    if (window.HXDesktop && window.chrome?.webview) {
-      wireDesktopDownloads();
-      const id = 'cxdl_' + (++cbSeq);
-      const res = await new Promise((resolve, reject) => {
-        dlWaiters.set(id, { resolve, reject, onProgress });
-        window.chrome.webview.postMessage(JSON.stringify({
-          cmd: 'cxDownload', ticket, fileName: safeName, id
-        }));
-      });
+    if (batch?.directory || (window.HXDesktop && window.chrome?.webview)) {
+      const res = batch?.directory
+        ? await saveToDirectory(batch.directory, ticket, safeName, onProgress)
+        : await nativeDownload({ ticket, fileName: safeName, batchId: batch?.batchId }, onProgress);
       if (fileKey) markDownloaded(fileKey, res.name || safeName);
       return res;
     }
@@ -1288,6 +1421,7 @@ window.CX = (() => {
     document.body.appendChild(a);
     a.click();
     a.remove();
+    if (batch?.browser) return { state: 'requested', name: safeName };
     onProgress?.({ percent: 100, state: 'done' });
     if (fileKey) markDownloaded(fileKey, safeName);
     return { state: 'done', name: safeName };
@@ -1358,8 +1492,9 @@ window.CX = (() => {
     return out;
   }
 
-  async function downloadCoursewareItem(item, { referer, onProgress, cancelToken = { cancelled: false } } = {}) {
-    const fileKey = `${item.courseId || ''}:${item.objectId || item.id}`;
+  async function downloadCoursewareItem(item, { referer, onProgress, cancelToken = { cancelled: false }, batch } = {}) {
+    if (batch && item.allowDownload === false) throw new Error('仅支持单份预览');
+    const fileKey = item.fileKey || `${item.courseId || ''}:${item.objectId || item.id}`;
     // 允许下载且有直接下载地址 -> 直接流式保存原文件
     if (item.allowDownload !== false && item.downloadUrl) {
       return await downloadFile({
@@ -1367,6 +1502,7 @@ window.CX = (() => {
         fileName: item.name,
         referer: referer || 'https://mooc2-ans.chaoxing.com/',
         fileKey,
+        batch,
         onProgress
       });
     }
@@ -1377,17 +1513,19 @@ window.CX = (() => {
     const directUrl = (item.allowDownload !== false && st.download) ? st.download : (st.pdf || st.download);
     if (directUrl) {
       const baseName = item.name || st.filename || `课件_${item.objectId.slice(0, 8)}`;
-      const finalName = (!item.allowDownload && st.pdf && !/\.pdf$/i.test(baseName))
+      const finalName = (directUrl === st.pdf && !/\.pdf$/i.test(baseName))
         ? baseName.replace(/\.[^.]+$/, '') + '.pdf' : baseName;
       return await downloadFile({
         url: directUrl,
         fileName: finalName,
         referer: 'https://pan-yz.chaoxing.com/',
         fileKey,
+        batch,
         onProgress
       });
     }
     // 兜底：仅有逐页预览图 -> 拉取预览图合并为 PDF
+    if (batch) throw new Error('未提供下载链接');
     if (!st.thumb || !st.pagenum) throw new Error('暂不支持导出此受限课件');
     const total = Math.min(300, st.pagenum);
     const pages = new Array(total).fill(null);
@@ -1798,7 +1936,50 @@ window.CX = (() => {
     return out;
   }
 
+  function noticeFields(n) {
+    return [n.title, n.content, n.sender, ...(n.attachments || []).flatMap(a => [a.title, a.sub])];
+  }
+
+  function setNoticeSaved(notice, saved) {
+    const cache = getCache();
+    if (!cache) return false;
+    const rest = (cache.savedNoticeIds || []).filter(id => id !== notice.id);
+    const notices = cache.notices || [];
+    // 弹层打开时可能刚好刷新了首页。
+    if (saved && !notices.some(n => n.id === notice.id)) notices.push({ ...notice, isRead: true });
+    return !!patchCache({ notices, savedNoticeIds: saved ? [notice.id, ...rest] : rest });
+  }
+
+  function noticeTaskDraft(notice) {
+    const uid = activeUid();
+    const sourceId = `cx:notice:${uid}:${notice.id}`;
+    const legacy = `cx:notice:notice:${notice.id}`;
+    const existing = readCampusTasks().find(t => t.sourceId === sourceId || t.sourceId === legacy);
+    if (existing) return { task: existing, existing: true };
+    const hints = [...(notice.attachments || []).map(a => a.sub), notice.content, notice.title];
+    const published = parseDateTimeMs(notice.time) || Date.now();
+    const deadline = hints.map(text => parseDeadlineText(text, published)).find(d => d.dueIso);
+    const task = {
+      source: 'cx', sourceId, cxKind: 'notice', cxNoticeId: notice.id, cxUid: uid,
+      text: notice.title, course: notice.sender || '学习通通知', due: deadline?.dueIso || ''
+    };
+    return { task, existing: false };
+  }
+
+  function noticeIdForTask(task, uid) {
+    if (task.cxKind !== 'notice' || (task.cxUid && task.cxUid !== uid)) return '';
+    return task.cxNoticeId || String(task.cxWorkId || '').replace(/^notice:/, '');
+  }
+
+  function findNoticeForTask(task) {
+    const uid = getSession()?.uid;
+    const id = noticeIdForTask(task, uid);
+    return uid && id ? getCache(uid)?.notices?.find(n => n.id === id) : null;
+  }
+
+  const noticeFlag = value => value === true || value === 1 || value === '1' || value === 'true';
   async function getNotices({ lastValue = '', append = false } = {}) {
+    const uid = getSession()?.uid;
     const res = await authedRequest({
       url: 'https://notice.chaoxing.com/pc/notice/getNoticeList',
       method: 'POST',
@@ -1816,22 +1997,41 @@ window.CX = (() => {
     }
     const wrap = json.notices;
     const rawList = wrap.list;
-    const mapped = rawList.map(n => ({
-      id: String(n.uuid || n.idCode || Math.random()),
-      title: String(n.title || '课程通知').trim(),
-      content: String(n.content || '').trim(),
-      sender: String(n.createrName || '').trim(),
-      time: String(n.completeTime || n.sendTime || '').trim(),
-      isRead: Boolean(n.isread),
-      attachments: parseNoticeAttachments(n.attachment)
-    }));
+    if (getSession()?.uid !== uid) throw new Error('学习通账号已切换');
     const cache = getCache() || {};
-    const prev = append && Array.isArray(cache.notices) ? cache.notices : [];
-    const seen = new Set(prev.map(x => x.id));
-    const list = [...prev, ...mapped.filter(x => !seen.has(x.id))];
+    const read = new Set(cache.readNoticeIds || []);
+    const savedIds = new Set(cache.savedNoticeIds || []);
+    const mapped = rawList.map(n => {
+      const id = String(n.uuid || n.idCode || n.id || JSON.stringify([n.createrName, n.completeTime || n.sendTime, n.title]));
+      const serverRead = noticeFlag(n.isread);
+      return {
+        id, serverRead,
+        title: String(n.title || '课程通知').trim(),
+        content: String(n.content || '').trim(),
+        sender: String(n.createrName || '').trim(),
+        time: String(n.completeTime || n.sendTime || '').trim(),
+        isRead: serverRead || read.has(id) || savedIds.has(id),
+        attachments: parseNoticeAttachments(n.attachment)
+      };
+    });
+    // 首页刷新时保留收藏和待办引用的旧通知。正文与附件信息只在账号缓存中存一份。
+    const rows = new Map();
+    const previous = cache.notices || [];
+    if (append) previous.forEach(n => rows.set(n.id, n));
+    mapped.forEach(n => rows.set(n.id, n));
+    if (!append) {
+      const linked = new Set(readCampusTasks().map(t => noticeIdForTask(t, uid)).filter(Boolean));
+      previous.forEach(n => {
+        if (!rows.has(n.id) && (savedIds.has(n.id) || linked.has(n.id))) rows.set(n.id, n);
+      });
+    }
+    const list = [...rows.values()];
     const lastGetId = String(wrap.lastGetId || '');
-    const lastPage = Boolean(wrap.lastPage) || !rawList.length;
-    patchCache({ notices: list, noticesLastId: lastGetId, noticesLastPage: lastPage, updatedAt: Date.now() });
+    const lastPage = noticeFlag(wrap.lastPage) || !rawList.length || !lastGetId || lastGetId === String(lastValue);
+    if (!patchCache({
+      notices: list,
+      noticesLastId: lastGetId, noticesLastPage: lastPage, updatedAt: Date.now()
+    })) throw new Error('通知缓存保存失败');
     return { list, lastGetId, lastPage };
   }
 
@@ -2093,19 +2293,28 @@ window.CX = (() => {
     scheduleReminders();
   }
 
-  function markNoticeReadLocal(noticeId) {
+  function markNoticesReadLocal(ids) {
     const cache = getCache();
-    if (!cache || !Array.isArray(cache.notices)) return false;
-    let changed = false;
-    const next = cache.notices.map(n => {
-      if (String(n.id) === String(noticeId) && !n.isRead) {
-        changed = true;
-        return { ...n, isRead: true };
-      }
-      return n;
-    });
-    if (changed) patchCache({ notices: next });
-    return changed;
+    if (!cache?.notices) return [];
+    const selected = new Set(ids);
+    const changed = cache.notices.filter(n => !n.isRead && selected.has(n.id)).map(n => n.id);
+    if (!changed.length) return [];
+    const read = new Set([...(cache.readNoticeIds || []), ...changed]);
+    const notices = cache.notices.map(n => selected.has(n.id) ? { ...n, isRead: true } : n);
+    return patchCache({ notices, readNoticeIds: [...read].slice(-2000) }) ? changed : [];
+  }
+
+  function markNoticeReadLocal(noticeId) {
+    return markNoticesReadLocal([String(noticeId)]).length > 0;
+  }
+
+  function undoNoticeRead(ids) {
+    const cache = getCache();
+    if (!cache?.notices) return;
+    const undo = new Set(ids);
+    for (const id of cache.savedNoticeIds || []) undo.delete(id);
+    const notices = cache.notices.map(n => undo.has(n.id) && !n.serverRead ? { ...n, isRead: false } : n);
+    patchCache({ notices, readNoticeIds: (cache.readNoticeIds || []).filter(id => !undo.has(id)) });
   }
 
   function restoreAccount(account) {
@@ -2274,9 +2483,9 @@ window.CX = (() => {
           triggerAt,
           dueTs,
           leadHours: h,
-          title: `${t.course ? t.course + ' · ' : ''}作业即将截止`,
+          title: `${t.course ? t.course + ' · ' : ''}${t.cxKind === 'notice' ? '待办' : '作业'}即将截止`,
           body: `${t.text} 将于 ${t.due.replace('T', ' ')} 截止（剩余约 ${h} 小时）`,
-          tab: t.source === 'cx'
+          tab: t.source === 'cx' && t.cxKind !== 'notice'
             ? (t.cxWorkId && t.cxKind === 'work' ? `cxwork:${t.cxWorkId}` : 'cx:works')
             : 'tasks'
         });
@@ -2496,7 +2705,7 @@ window.CX = (() => {
       if (files.length >= 6) break;
     }
     const notices = (cache.notices || [])
-      .filter(n => hit(n.title, n.content, n.sender))
+      .filter(n => hit(...noticeFields(n)))
       .slice(0, 4);
     return { courses, files, notices };
   }
@@ -2519,6 +2728,7 @@ window.CX = (() => {
     clearAllData,
     getCache,
     isDownloaded,
+    getDownloadedMap,
     markDownloaded,
     normalizeCourseName,
     bindTimetableCourse,
@@ -2526,6 +2736,8 @@ window.CX = (() => {
     findCourseByKey,
     findCourseForTimetable,
     findWorkForTask,
+    noticeTaskDraft,
+    findNoticeForTask,
     findWorkById,
     searchLocal,
     initQrLogin,
@@ -2539,6 +2751,7 @@ window.CX = (() => {
     getChapterDocs,
     getAnanasStatus,
     downloadFile,
+    beginDownloadBatch,
     downloadCoursewareItem,
     getCourseWorks,
     getWorkDetail,
@@ -2558,6 +2771,10 @@ window.CX = (() => {
     removeTaskItem,
     restoreTaskEntry,
     markNoticeReadLocal,
+    markNoticesReadLocal,
+    undoNoticeRead,
+    noticeFields,
+    setNoticeSaved,
     restoreAccount,
     isInCampusTasks,
     scheduleReminders

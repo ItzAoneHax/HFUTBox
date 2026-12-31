@@ -8,7 +8,8 @@ html[data-theme=dark][data-scene=lake] { --campus-cover:url(night-lake.webp) }
 html[data-theme=light] .campus-scene.dusk { --campus-cover:url(dusk.webp) }
 html[data-theme=light][data-scene=lake] .campus-scene.dusk { --campus-cover:url(dusk-lake.webp) }
 html[data-scene=plain] .campus-scene { --campus-cover:none!important; background-color:var(--soft) }
-:is([data-route=home],[data-route=me],[data-route=settings],[data-route=services],[data-route=appearance],[data-route=overview],[data-route=recharge],[data-route=agenda],[data-route=timetable]) { background:var(--ios-card) }
+/* 普通路由都沿用首页底色。引导流程单独绘制背景，桌面外框由 desktop.css 接管。 */
+.device-screen[data-route]:not([data-onboarding="1"]) { background:var(--ios-card) }
 .device-screen .navbar:not(.scrolled) { background:transparent }
 .device-screen .navbar.scrolled { background:color-mix(in srgb,var(--ios-card) 95%,transparent) }
 .nav-title { font-size:1.13rem; letter-spacing:0 }
@@ -318,3 +319,161 @@ html[data-theme=dark] .serviceArt { filter:saturate(.88) brightness(.96) }
   .guide-steps { display:none }
 }
 html[data-density=compact] :is(#page-me,#page-settings) .menu-row { min-height:46px }
+
+/* 与首页日程、待办相同，普通列表直接排在纸面上。弹层、课表和课堂播放器独立布局。 */
+.page:where(:not(#page-home,#page-timetable,#page-yktclass,[id^=page-ob],#page-onboarding))
+  :is(.group,.card,.info-rows,.stat-row,.svc-grid) {
+  box-shadow:none;
+  border:0;
+}
+.page :where(.group:not(button),.info-rows) { border-radius:0 }
+.page .group > .group-row,
+.page .group > .info-row,
+.page .info-rows > .info-row,
+.page .group > .exam-line {
+  padding-inline:var(--space-xs);
+  font-variant-numeric:tabular-nums;
+}
+.page .group > .group-row::after,
+.page :is(.group,.info-rows) > .info-row::after { left:var(--space-xs); right:var(--space-xs) }
+.page .group > .group-row:has(.menu-icon)::after { left:38px }
+.page .group > .group-row .menu-icon { background:none; padding:0; flex:none }
+.page .group > .group-row .chev { margin-right:4px }
+.page :is(.group-row,.exam-line,.xg-row,.cx-row,.cx-row-split,.ykt-lesson-card) {
+  border-radius:var(--radius-control);
+}
+.page .srch-bar { background:var(--ios-fill); box-shadow:none }
+.page .srch-bar input { min-width:0 }
+.page :is(.svc-grid,.info-rows) { background:none }
+.page :is(.section-title,.xg-sec-head .section-title,.cx-sec-head h2,.ykt-courses-head h2) {
+  margin-inline:0;
+  color:var(--ios-label);
+  font-size:1.04rem;
+  font-weight:700;
+  letter-spacing:.01em;
+}
+:is(#page-search,#page-portal) .svc-grid,#xgBuiltinGrid {
+  padding:var(--space-sm) 0 var(--campus-space);
+  gap:var(--campus-space) 4px;
+  border-radius:0;
+}
+:is(#page-search,#page-portal,#xgBuiltinGrid) .svc-ico { background:none; height:40px }
+#page-portal .svc-grid { border-top:1px solid var(--campus-line); padding-top:var(--campus-space) }
+
+/* 登录和账号沿用「我的」中的校园封面，跟随插画、图标及主题偏好。 */
+.campus-access {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:16px;
+  max-width:32rem;
+  margin-inline:auto;
+}
+.campus-access-head,.campus-identity {
+  position:relative;
+  isolation:isolate;
+  overflow:hidden;
+}
+.campus-access-head {
+  display:flex;
+  gap:12px;
+  align-items:center;
+  min-height:clamp(104px,28vw,144px);
+  padding:16px;
+  background:var(--ios-fill);
+  border-radius:var(--radius-panel);
+}
+.campus-access-head::before,.campus-identity::before {
+  content:"";
+  position:absolute;
+  inset:0 0 0 auto;
+  width:min(68%,290px);
+  background:var(--campus-cover) right center/cover no-repeat;
+  mask-image:linear-gradient(90deg,transparent,black 85%);
+  z-index:-1;
+}
+.campus-identity::before { opacity:.58; width:min(55%,205px) }
+.ykt-account.campus-identity::before {
+  mask-image:linear-gradient(90deg,transparent,black 55%,transparent);
+  opacity:.36;
+}
+[data-scene=plain] :is(.campus-access-head,.campus-identity)::before { display:none }
+.campus-access-head > span { flex:none; color:var(--ios-blue); display:flex }
+.campus-access-head svg { width:36px; height:36px }
+[data-icon-style=line] .campus-access-head svg { color:var(--ios-label) }
+.campus-access-head h2 {
+  color:var(--ios-label);
+  font-size:1.125rem;
+  line-height:1.4;
+  margin:0;
+  max-width:65%;
+  text-wrap:balance;
+}
+.campus-access-head h2,.campus-identity :is(.cx-acc-meta,.ykt-acc-meta,.xg-hero-meta) {
+  text-shadow:0 0 4px var(--ios-card),0 0 8px var(--ios-card);
+}
+.campus-access .btn + .btn { margin-top:0 }
+.page :is(.cx-account-card,.ykt-account,.xg-hero) {
+  background:var(--soft);
+  border:none;
+  border-radius:var(--radius-panel);
+  box-shadow:none;
+}
+.campus-identity .chev { border-color:var(--ios-label2) }
+.campus-identity :is(.cx-acc-avatar,.ykt-acc-avatar) { border-radius:var(--radius-panel) }
+.ykt-hub-side:has(.campus-access) { width:min(100%,32rem); margin-inline:auto }
+.ykt-hub-side:has(.campus-access) .ykt-shortcuts {
+  margin-top:var(--campus-space);
+  border-top:1px solid var(--campus-line);
+}
+.campus-access .ykt-node-chips { margin:0; gap:8px; flex-wrap:wrap }
+.campus-access .chip-btn { min-height:40px; border-radius:var(--radius-action) }
+.campus-access .chip-btn.on { color:var(--ios-blue); background:var(--soft) }
+.page .ykt-resume { background:var(--ios-fill) }
+.page .ykt-course-row .row-main { min-width:0 }
+
+/* 行首、行尾及分隔线与页内标题对齐，保留文件类型和展开层级。 */
+.page .group > :is(.cx-row,.xg-row,.ykt-lesson-card) { padding-inline:4px }
+.page .group > .cx-row-split > .cx-row-main { padding-left:4px }
+.page .group > .cx-row-split > .cx-row-side { padding-right:4px }
+.page .group > :is(.cx-row,.cx-row-split,.xg-row)::before { left:4px; right:4px }
+.page .group > .cx-row:has(> .cx-ico) + .cx-row:has(> .cx-ico)::before { left:52px }
+.page .group .cx-ico.accent { background:none; width:36px }
+.page .cx-unit-head { padding:8px 4px 16px; font-size:1rem }
+.page .cx-unit-node .cx-row { padding-inline:8px }
+.page .cx-node-docs { padding-inline:16px 8px; border-radius:0 0 var(--radius-control) var(--radius-control) }
+.page .cx-unit-node:has(.cx-node-docs) .cx-row { border-radius:var(--radius-control) var(--radius-control) 0 0 }
+.page .xg-chip { min-height:40px; background:var(--ios-fill); border:0; border-radius:var(--radius-action) }
+.page .xg-chip.on { background:var(--soft); color:var(--ios-blue) }
+.page .xg-sec-head { padding-inline:0 }
+.page .xg-row > .row-icon { color:var(--ios-blue); width:28px; height:28px }
+.page .xg-row > .row-icon.muted { color:var(--ios-label3) }
+.page .xg-row > .row-icon svg { width:20px; height:20px }
+
+/* 工具页的数字与操作区共用首页钱包和待办的层级。 */
+#page-tasks .home-widget { margin:0; padding:0; box-shadow:none; border:0; border-radius:0 }
+#page-tasks .section-head { padding-inline:0 }
+#page-gpa .gpa-form,#page-focus :is(.focus-stage,.focus-week-card) { padding-inline:0 }
+#page-focus .focus-week-card { border-top:1px solid var(--campus-line); border-radius:0 }
+#page-focus .focus-stage { padding-top:8px }
+.page .stat-row:not(.focus-stats) {
+  background:var(--ios-fill);
+  border-radius:var(--radius-panel);
+  font-variant-numeric:tabular-nums;
+}
+.campus-balance.svc-hero {
+  background:var(--ios-fill);
+  color:var(--ios-label);
+  border-radius:var(--radius-panel);
+  box-shadow:none;
+  padding:16px;
+  margin-bottom:var(--campus-space);
+  gap:16px;
+  min-height:0;
+}
+.campus-balance .fine { pointer-events:none }
+.campus-balance .sh-head,.campus-balance .sh-sub { color:var(--ios-label2); opacity:1 }
+.campus-balance .sh-head svg,.campus-balance .sh-refresh { color:var(--ios-blue) }
+.campus-balance .sh-refresh { background:none }
+.campus-balance .sh-provider { font-size:1.25rem; font-weight:700 }
+.campus-balance .sh-balance { font-size:1.875rem; font-weight:700 }
+.campus-balance .sh-sub { font-variant-numeric:tabular-nums }
