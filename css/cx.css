@@ -23,6 +23,9 @@
 .cx-hub-main {
   min-width: 0;
 }
+.cx-hub-main {
+  container: cx-main / inline-size;
+}
 
 /* ---------- 导航栏刷新图标旋转 ---------- */
 #navCxRefresh:disabled svg,
@@ -262,9 +265,9 @@ html:not([data-theme="dark"]) .cx-banner.warn .cx-banner-act {
 }
 .cx-toolbar {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
   margin-bottom: 12px;
 }
 .cx-chips {
@@ -294,7 +297,7 @@ html:not([data-theme="dark"]) .cx-banner.warn .cx-banner-act {
   font-weight: 650;
 }
 .cx-search-wrap {
-  flex: 1 1 180px;
+  width: 100%;
   min-width: 0;
   height: 40px;
   padding: 0 8px 0 12px;
@@ -899,6 +902,9 @@ html[data-theme="dark"] .cx-tag.ok {
   .cx-text-link {
     min-height: 44px;
   }
+  .cx-search-wrap {
+    height: 44px;
+  }
   .cx-search-clear {
     width: 44px;
     height: 44px;
@@ -906,6 +912,22 @@ html[data-theme="dark"] .cx-tag.ok {
 }
 
 /* ---------- 容器断点：兼顾桌面侧栏存在时的实际可用宽度 ---------- */
+@container cx-main (min-width: 560px) {
+  .cx-toolbar {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+  }
+  .cx-chips {
+    flex: none;
+  }
+  .cx-search-wrap {
+    width: auto;
+    flex: 1 1 200px;
+  }
+}
+
 @container content (min-width: 760px) {
   .cx-hub-grid:has(.cx-hub-main) {
     grid-template-columns: minmax(260px, 320px) minmax(0, 1fr);
@@ -1007,35 +1029,6 @@ html[data-theme="dark"] .cx-tag.ok {
   color: var(--ios-label3);
   padding: 4px 0 6px;
 }
-.cx-hm-courses {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 8px;
-}
-.cx-hm-course {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 36px;
-  max-width: min(100%, 11.5rem);
-  padding: 0 10px;
-  border-radius: var(--radius-control);
-  background: var(--soft);
-  color: var(--ios-blue);
-  font-size: 0.8125rem;
-  font-weight: 600;
-}
-.cx-hm-course svg {
-  width: 15px;
-  height: 15px;
-  flex: none;
-}
-.cx-hm-course span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .cx-pick-row {
   width: 100%;
   text-align: left;
@@ -1069,13 +1062,5 @@ html[data-theme="dark"] .cx-tag.ok {
   .cx-hm-row:hover,
   .cx-pick-row:hover {
     background: var(--soft);
-  }
-  .cx-hm-course:hover {
-    background: color-mix(in srgb, var(--ios-blue) 18%, var(--ios-card));
-  }
-}
-@media (pointer: coarse) {
-  .cx-hm-course {
-    min-height: 44px;
   }
 }

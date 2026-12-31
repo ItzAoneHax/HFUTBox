@@ -2351,15 +2351,6 @@ window.CX = (() => {
   /* =========================================================
    * 11. 跨模块索引、课程映射与本地搜索（零额外网络请求）
    * ========================================================= */
-  function touchRecentCourse(courseKey) {
-    if (!courseKey) return;
-    const cache = getCache();
-    if (!cache) return;
-    const prev = Array.isArray(cache.recentCourses) ? cache.recentCourses : [];
-    const next = [String(courseKey), ...prev.filter(k => String(k) !== String(courseKey))].slice(0, 6);
-    patchCache({ recentCourses: next });
-  }
-
   function recordMaterialsIndex(course, items, sourceKind = 'materials') {
     if (!course || !course.key || !Array.isArray(items) || !items.length) return;
     const files = items.filter(it => it && it.kind !== 'folder' && it.name);
@@ -2529,7 +2520,6 @@ window.CX = (() => {
     getCache,
     isDownloaded,
     markDownloaded,
-    touchRecentCourse,
     normalizeCourseName,
     bindTimetableCourse,
     unbindTimetableCourse,

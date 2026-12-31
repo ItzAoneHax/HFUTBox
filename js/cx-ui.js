@@ -685,7 +685,6 @@ window.CxUI = (() => {
    * ========================================================= */
   function openCourse(course, ctx, opts = {}) {
     if (!course) return;
-    if (window.CX && CX.touchRecentCourse) CX.touchRecentCourse(course.key);
     courseViewSeq++;
     courseState = {
       course,
@@ -1669,8 +1668,8 @@ window.CxUI = (() => {
   function renderHomeCard(box, ctx) {
     const sess = window.CX ? CX.getSession() : null;
     if (!sess) { box.remove(); return false; }
-    const { I, chevr = '' } = ctx;
-    const cache = CX.getCache() || { courses: [], worksByCourse: {}, examsByCourse: {}, notices: [], recentCourses: [] };
+    const { chevr = '' } = ctx;
+    const cache = CX.getCache() || { courses: [], worksByCourse: {}, examsByCourse: {}, notices: [] };
     const courses = Array.isArray(cache.courses) ? cache.courses : [];
     const activeCourses = courses.filter(c => !c.archived);
     const works = CX.flattenWorks(cache).filter(w => w.state === 'todo');
@@ -1682,19 +1681,6 @@ window.CxUI = (() => {
       ...works.map(w => ({ kind: 'work', item: w, dueTs: w.dueTs || Number.MAX_SAFE_INTEGER })),
       ...exams.map(e => ({ kind: 'exam', item: e, dueTs: e.dueTs || Number.MAX_SAFE_INTEGER }))
     ].sort((a, b) => a.dueTs - b.dueTs).slice(0, 2);
-
-    const recentKeys = Array.isArray(cache.recentCourses) ? cache.recentCourses : [];
-    const quickCourses = [];
-    const seenCourse = new Set();
-    for (const k of recentKeys) {
-      const c = courses.find(x => String(x.key) === String(k));
-      if (c && !seenCourse.has(c.key)) { seenCourse.add(c.key); quickCourses.push(c); }
-    }
-    for (const c of activeCourses) {
-      if (quickCourses.length >= 3) break;
-      if (!seenCourse.has(c.key)) { seenCourse.add(c.key); quickCourses.push(c); }
-    }
-    const topCourses = quickCourses.slice(0, 3);
 
     const statusBits = [];
     const totalPending = works.length + exams.length;
@@ -1730,12 +1716,7 @@ window.CxUI = (() => {
               <span class="cx-tag ${badge.cls}">${esc(badge.text)}</span>
             </button>`;
           }).join('')}
-        </div>` : `<div class="cx-hm-idle">${unreadNotices ? `暂无待交作业，有 ${unreadNotices} 条未读课程通知` : '暂无待交作业，可直接进入课程查阅课件'}</div>`}
-        ${topCourses.length ? `<div class="cx-hm-courses" aria-label="快捷课件入口">
-          ${topCourses.map((c, idx) => `<button class="cx-hm-course" data-cx-hm-course="${idx}" title="${esc(c.name)}">
-            ${I.folder || I.book}<span>${esc(c.name)}</span>
-          </button>`).join('')}
-        </div>` : ''}`}`;
+        </div>` : `<div class="cx-hm-idle">${unreadNotices ? `暂无待交作业，有 ${unreadNotices} 条未读课程通知` : '暂无待交作业，可直接进入课程查阅课件'}</div>`}`}`;
 
     box.querySelectorAll('[data-cx-hm-tab]').forEach(b => b.onclick = () => openHubTab(b.dataset.cxHmTab, ctx));
     const relogin = box.querySelector('#cxHmRelogin');
@@ -1747,10 +1728,6 @@ window.CxUI = (() => {
       if (!entry) return;
       if (entry.kind === 'work') openWorkDetailSheet(entry.item, ctx, () => ctx.onHomeRefresh?.());
       else openHubTab('works', ctx);
-    });
-    box.querySelectorAll('[data-cx-hm-course]').forEach(b => b.onclick = () => {
-      const c = topCourses[+b.dataset.cxHmCourse];
-      if (c) openCourse(c, ctx, { tab: 'materials' });
     });
     return true;
   }

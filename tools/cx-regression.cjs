@@ -217,7 +217,7 @@ async function auditUi(page, label, opts = {}) {
     const rootEl = sheet || active;
     if (!rootEl) return { overflow: ['missing-root'], emojis: [], bangs: [], nonTabular: [], nestedInteractive: [], badTablist: [], unlabeledInputs: [] };
 
-    const overflow = [...rootEl.querySelectorAll('.group,.seg,.seg-item,.cx-row,.cx-row-split,.cx-toolbar,.cx-summary-bar,.cx-account-card,.cx-crumbs,.cx-banner,.cx-detail-kv,.cx-doc-item,.cx-sheet-list,.cx-chips-grid,.cx-hm-list,.cx-hm-row,.cx-hm-courses,[data-widget="cx"]')]
+    const overflow = [...rootEl.querySelectorAll('.group,.seg,.seg-item,.cx-row,.cx-row-split,.cx-toolbar,.cx-summary-bar,.cx-account-card,.cx-crumbs,.cx-banner,.cx-detail-kv,.cx-doc-item,.cx-sheet-list,.cx-chips-grid,.cx-hm-list,.cx-hm-row,[data-widget="cx"]')]
       .filter(el => el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 2)
       .map(el => `${el.tagName}.${el.className}(${el.scrollWidth}>${el.clientWidth})`);
     const pageOverflow = rootEl.scrollWidth > rootEl.clientWidth + 2
@@ -471,10 +471,46 @@ async function auditUi(page, label, opts = {}) {
     await page.emulateMedia({ colorScheme: 'dark' });
     await auditUi(page, '04-hub-mobile-dark');
 
-    // 360px 极窄屏
+    // 360px 极窄屏：校验三个页签（作业与考试 / 课程课件 / 课程通知）搜索栏位置完全统一
     await page.setViewportSize({ width: 360, height: 740 });
     await page.emulateMedia({ colorScheme: 'light' });
     await auditUi(page, '05-hub-narrow-360');
+
+    const measureToolbar = () => page.evaluate(() => {
+      const tb = document.querySelector('#cxMainBody .cx-toolbar').getBoundingClientRect();
+      const ch = document.querySelector('#cxMainBody .cx-chips').getBoundingClientRect();
+      const sw = document.querySelector('#cxMainBody .cx-search-wrap').getBoundingClientRect();
+      return {
+        tbWidth: Math.round(tb.width),
+        swLeft: Math.round(sw.left - tb.left),
+        swTop: Math.round(sw.top - tb.top),
+        swWidth: Math.round(sw.width),
+        belowChips: sw.top >= ch.bottom - 1,
+        inlineWithChips: Math.abs(sw.top - ch.top) <= 2
+      };
+    });
+
+    for (const vp of [{ width: 360, height: 740 }, { width: 390, height: 844 }]) {
+      await page.setViewportSize(vp);
+      const metrics = {};
+      for (const tab of ['works', 'courses', 'notices']) {
+        await page.click(`#cxMainSeg .seg-item[data-value="${tab}"]`);
+        await page.waitForSelector('#cxMainBody .cx-search-wrap');
+        metrics[tab] = await measureToolbar();
+        assert.equal(metrics[tab].belowChips, true, `${vp.width}px ${tab} search bar must stack below chips`);
+        assert.equal(metrics[tab].swLeft, 0, `${vp.width}px ${tab} search bar aligned flush left`);
+        assert.ok(Math.abs(metrics[tab].swWidth - metrics[tab].tbWidth) <= 1, `${vp.width}px ${tab} search bar full width`);
+      }
+      assert.equal(metrics.notices.swTop, metrics.works.swTop, `${vp.width}px notices search top matches works`);
+      assert.equal(metrics.courses.swTop, metrics.works.swTop, `${vp.width}px courses search top matches works`);
+      if (vp.width === 360) {
+        await auditUi(page, '05b-hub-notices-narrow-360');
+        await page.click('#cxMainSeg .seg-item[data-value="courses"]');
+        await auditUi(page, '05c-hub-courses-narrow-360');
+      }
+    }
+    await page.click('#cxMainSeg .seg-item[data-value="works"]');
+    await page.waitForSelector('#cxWorkList .cx-row-split');
 
     // 点击作业打开作业详情与提醒 Sheet
     await page.setViewportSize({ width: 390, height: 844 });
@@ -494,6 +530,7 @@ async function auditUi(page, label, opts = {}) {
     // 切换到宽屏桌面 1366x820 浅色 & 深色
     await page.setViewportSize({ width: 1366, height: 820 });
     await auditUi(page, '01-hub-desktop-light');
+    assert.equal((await measureToolbar()).inlineWithChips, true, '1366px works search bar inline with chips');
     await page.emulateMedia({ colorScheme: 'dark' });
     await auditUi(page, '02-hub-desktop-dark');
     await page.emulateMedia({ colorScheme: 'light' });
@@ -502,6 +539,7 @@ async function auditUi(page, label, opts = {}) {
     await page.click('#cxMainSeg .seg-item[data-value="notices"]');
     await page.waitForSelector('[data-nidx="0"]');
     await auditUi(page, '07-hub-notices-desktop');
+    assert.equal((await measureToolbar()).inlineWithChips, true, '1366px notices search bar inline with chips');
     assert.ok((await page.textContent('[data-nu="1"]')).includes('1'), 'initial unread notice count is 1');
     await page.click('[data-nidx="0"]');
     await page.waitForSelector('#cxNoticeToTask');
@@ -514,6 +552,7 @@ async function auditUi(page, label, opts = {}) {
     await page.click('#cxMainSeg .seg-item[data-value="courses"]');
     await page.waitForSelector('[data-cidx="0"]');
     await auditUi(page, '06-hub-courses-desktop');
+    assert.equal((await measureToolbar()).inlineWithChips, true, '1366px courses search bar inline with chips');
 
     // 进入第一门课「资料」页
     await page.click('[data-cidx="0"]');
@@ -590,12 +629,12 @@ async function auditUi(page, label, opts = {}) {
     await page.waitForSelector('#page-home.active [data-widget="cx"]');
     assert.ok(await page.$('#page-home .campus-links [data-act="cx"]'), 'home default pinned includes cx');
     assert.match(await page.innerText('#page-home [data-widget="cx"]'), /参数估计/, 'home cx card displays urgent homework');
-    assert.ok(await page.$('#page-home [data-cx-hm-course="0"]'), 'home cx card shows quick courseware chip');
+    assert.equal(await page.$('#page-home .cx-hm-courses'), null, 'home cx card does not render folder course chips');
     await auditUi(page, '16-home-cx-mobile-light');
 
-    // 点击首页学习通课程胶囊直达课程资料页
-    await page.click('#page-home [data-cx-hm-course="0"]');
-    await page.waitForSelector('#page-cxcourse.active');
+    // 点击首页学习通卡片右上角「课件」入口直达课程课件页签
+    await page.click('#page-home [data-cx-hm-tab="courses"]');
+    await page.waitForSelector('#page-cx.active [data-cidx="0"]');
 
     // 桌面端深色首页 + 左侧常用栏含学习通 + 全部服务「教学平台」独立分组
     await page.setViewportSize({ width: 1366, height: 820 });

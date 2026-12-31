@@ -6,8 +6,8 @@
   'use strict';
 
   /* 版本号唯一出处：改这里，build_apk.py 会解析后注入 APK 的 versionCode/Name */
-  const APP_VERSION = '4.4.2';
-  const APP_VERSION_CODE = 84;
+  const APP_VERSION = '4.4.3';
+  const APP_VERSION_CODE = 85;
 
   const $ = s => document.querySelector(s);
   const $$ = s => Array.from(document.querySelectorAll(s));
