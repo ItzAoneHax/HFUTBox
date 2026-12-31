@@ -16,7 +16,7 @@
 
 面向合肥工业大学（合肥校区 / 宣城校区）学生的综合校园服务工具，基于原生 HTML、CSS 与 JavaScript 构建，支持浏览器、Android 和 Windows x64。
 
-当前版本：`v4.4.1`（`versionCode: 83`，Android 和 Windows x64）
+当前版本：`v4.4.2`（`versionCode: 84`，Android 和 Windows x64）
 开源仓库：[ItzAoneHax/HFUTBox](https://github.com/ItzAoneHax/HFUTBox)
 
 ## 界面预览

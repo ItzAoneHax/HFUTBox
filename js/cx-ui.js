@@ -70,6 +70,8 @@ window.CxUI = (() => {
   }
 
   function formatDueBadge(item) {
+    if (window.CX && CX.isWorkIgnored && CX.isWorkIgnored(item)) return { text: '已忽略', cls: '' };
+    if (item.zeroScore || item.state === 'info') return { text: '不计分', cls: '' };
     if (item.state === 'done') return { text: '已完成', cls: 'ok' };
     if (item.state === 'pending') return { text: '待批阅', cls: '' };
     if (item.state === 'expired') return { text: '已过期', cls: 'danger' };
@@ -283,7 +285,13 @@ window.CxUI = (() => {
   }
 
   async function triggerFullSync(p, ctx, loud = false) {
-    if (!CX.getSession() || hubState.syncing) return;
+    const sess = CX.getSession();
+    if (!sess || hubState.syncing) return;
+    if (sess.isExpired) {
+      if (loud) ctx.toast('登录态已失效，请重新登录', false);
+      openAuthSheet(ctx, () => renderHub(p, ctx, { refresh: true }), { forceLogin: true });
+      return;
+    }
     hubState.syncing = true;
     hubState.syncPct = 5;
     hubState.syncText = '正在读取课程列表';
@@ -1122,19 +1130,21 @@ window.CxUI = (() => {
     const list = courseState.works || [];
     box.innerHTML = `<div class="group">
       ${list.length ? list.map((w, idx) => {
-        const badge = formatDueBadge(w);
-        const inTask = CX.isInCampusTasks(w, 'work');
-        if (w.state === 'todo') {
+        const eff = (w.state === 'todo' && w.dueTs > 0 && w.dueTs <= Date.now()) ? { ...w, state: 'expired' } : w;
+        const badge = formatDueBadge(eff);
+        const inTask = CX.isInCampusTasks(eff, 'work');
+        const isIgnored = (window.CX && CX.isWorkIgnored && CX.isWorkIgnored(eff)) || eff.zeroScore || eff.state === 'info';
+        if (eff.state === 'todo' && !isIgnored) {
           return `<div class="cx-row-split">
             <button class="cx-row-main" data-cw="${idx}">
-              <span class="cx-row-title">${esc(w.title)}</span>
+              <span class="cx-row-title">${esc(eff.title)}</span>
               <span class="cx-row-sub">
                 <span class="cx-tag ${badge.cls}">${esc(badge.text)}</span>
-                ${w.dueIso ? `<span>${esc(w.dueIso.replace('T', ' ').slice(5))} 截止</span>` : ''}
+                ${eff.dueIso ? `<span>${esc(eff.dueIso.replace('T', ' ').slice(5))} 截止</span>` : ''}
               </span>
             </button>
             <div class="cx-row-side">
-              <button class="cx-act-btn${inTask ? ' done' : ''}" data-cwadd="${idx}" aria-pressed="${inTask}" aria-label="${inTask ? `移出待办：${esc(w.title)}` : `加入待办：${esc(w.title)}`}">
+              <button class="cx-act-btn${inTask ? ' done' : ''}" data-cwadd="${idx}" aria-pressed="${inTask}" aria-label="${inTask ? `移出待办：${esc(eff.title)}` : `加入待办：${esc(eff.title)}`}">
                 ${inTask ? `${I.tick}<span>已加入</span>` : `${I.plus}<span>待办</span>`}
               </button>
             </div>
@@ -1142,7 +1152,7 @@ window.CxUI = (() => {
         }
         return `<button class="cx-row clickable" data-cw="${idx}">
           <span class="cx-row-main">
-            <span class="cx-row-title">${esc(w.title)}</span>
+            <span class="cx-row-title">${esc(eff.title)}</span>
             <span class="cx-row-sub"><span class="cx-tag ${badge.cls}">${esc(badge.text)}</span></span>
           </span>
           <i class="chev" aria-hidden="true"></i>
@@ -1400,6 +1410,7 @@ window.CxUI = (() => {
   async function openWorkDetailSheet(work, ctx, onUpdate) {
     const { I, openSheet, closeSheet, toast } = ctx;
     const inTask = CX.isInCampusTasks(work, 'work');
+    const isIgnored = !!(window.CX && CX.isWorkIgnored && CX.isWorkIgnored(work));
     const prefs = CX.getPrefs();
     let selectedLeads = [...(prefs.remindLeads || [24, 2])];
     let detail = null;
@@ -1414,6 +1425,7 @@ window.CxUI = (() => {
       </div>
       <div class="cx-sheet-actions">
         <button class="btn primary" id="cxWdTask">${inTask ? '更新待办与提醒' : '加入待办并提醒'}</button>
+        <button class="btn ghost" id="cxWdIgnore">${isIgnored ? '恢复显示此作业' : '忽略此作业（移出待办）'}</button>
         ${work.detailUrl ? '<button class="btn ghost" id="cxWdOpen">在浏览器打开原页面</button>' : ''}
       </div>`);
 
@@ -1429,6 +1441,23 @@ window.CxUI = (() => {
 
     const openBtn = sheet.querySelector('#cxWdOpen');
     if (openBtn) openBtn.onclick = () => openExternal(work.detailUrl);
+
+    const ignoreBtn = sheet.querySelector('#cxWdIgnore');
+    if (ignoreBtn) ignoreBtn.onclick = () => {
+      if (CX.isWorkIgnored(work)) {
+        CX.unignoreWork(work);
+        closeSheet();
+        toast('已恢复显示此作业');
+      } else {
+        CX.ignoreWork(work);
+        closeSheet();
+        toast('已忽略并移出待办清单', true, {
+          label: '撤销',
+          fn: () => { CX.unignoreWork(work); onUpdate?.(); }
+        });
+      }
+      onUpdate?.();
+    };
 
     sheet.querySelector('#cxWdTask').onclick = async () => {
       const dueIso = detail?.dueIso || work.dueIso || '';
@@ -1451,7 +1480,7 @@ window.CxUI = (() => {
         body.innerHTML = `
           <div class="cx-detail-kv">
             <div class="cx-kv-cell"><span>截止时间</span><b>${esc(detail.endTime || (detail.dueIso ? detail.dueIso.replace('T', ' ') : work.timeText || '未标注'))}</b></div>
-            <div class="cx-kv-cell"><span>题量与分值</span><b>${detail.questionCount ? `${detail.questionCount} 题` : '—'}${detail.fullScore ? ` / 满分 ${detail.fullScore}` : ''}${detail.myScore ? ` · 得 ${detail.myScore}` : ''}</b></div>
+            <div class="cx-kv-cell"><span>题量与分值</span><b>${detail.questionCount ? `${detail.questionCount} 题` : '—'}${detail.zeroScore ? ' / 不计分' : (detail.fullScore ? ` / 满分 ${detail.fullScore}` : '')}${detail.myScore ? ` · 得 ${detail.myScore}` : ''}</b></div>
           </div>
           ${detail.attachments.length ? `
             <div class="cx-sec-head"><h2>作业附件</h2><span class="cx-sec-meta">${detail.attachments.length} 个</span></div>

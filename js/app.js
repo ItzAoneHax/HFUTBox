@@ -6,8 +6,8 @@
   'use strict';
 
   /* 版本号唯一出处：改这里，build_apk.py 会解析后注入 APK 的 versionCode/Name */
-  const APP_VERSION = '4.4.1';
-  const APP_VERSION_CODE = 83;
+  const APP_VERSION = '4.4.2';
+  const APP_VERSION_CODE = 84;
 
   const $ = s => document.querySelector(s);
   const $$ = s => Array.from(document.querySelectorAll(s));
@@ -2559,8 +2559,19 @@
     if (task) sheet.querySelector('.task-delete').onclick = ()=>{
       const prev = tasks.slice();
       if (saveTasks(tasks.filter(t=>t!==task))) {
+        if (task.source === 'cx' && task.sourceId && window.CX?.dismissTaskSource) {
+          CX.dismissTaskSource(task.sourceId);
+        }
         closeSheet();
-        toast('已删除', true, { label: '撤销', fn: () => saveTasks(prev) });
+        toast('已删除', true, {
+          label: '撤销',
+          fn: () => {
+            if (task.source === 'cx' && task.sourceId && window.CX?.undismissTaskSource) {
+              CX.undismissTaskSource(task.sourceId);
+            }
+            saveTasks(prev);
+          }
+        });
       }
     };
   }
@@ -6254,7 +6265,25 @@
     };
     try {
       const result = await WebVpn.check();
-      if (!loginStarted) status.textContent = result.ok ? '已登录' : result.error ? '暂不可用' : '未登录';
+      if (loginStarted) return;
+      if (result.ok) {
+        status.textContent = '已登录';
+      } else if (result.error) {
+        status.textContent = '暂不可用';
+      } else if (st().settings.webvpnUser && st().settings.webvpnPwd) {
+        status.textContent = '自动登录中…';
+        try {
+          await WebVpn.ensureLogin({ quiet: true });
+          if (!loginStarted && status.isConnected) {
+            status.textContent = '已登录';
+            prefetchSchedule();
+          }
+        } catch {
+          if (!loginStarted && status.isConnected) status.textContent = '未登录';
+        }
+      } else {
+        status.textContent = '未登录';
+      }
     } catch { if (!loginStarted) status.textContent = '暂不可用'; }
   }
 
@@ -6828,15 +6857,21 @@
   }
   async function prefetchSchedule() {
     const today = fmtDate(new Date());
+    let synced = false;
     try {
       const meta = await WebVpn.E5.meta(true,true);
       const sem = meta.semesters.find(x=>x.startDate<=today && x.endDate>=today);
-      if (sem) await fetchTable(sem.id,true);
+      if (sem) {
+        await fetchTable(sem.id,true);
+        synced = true;
+      }
     } catch { /* 登录独立于教务服务，缓存状态由首页显示 */ }
     try { await WebVpn.E5.exams({quiet:true}); } catch {}
     ttWidgetPush();
     if (currentTab==='home') renderHome($('#page-home'),{auto:false});
     if (currentTab==='agenda') renderAgenda($('#page-agenda'));
+    if (synced && currentTab==='timetable' && !$('#sheetRoot .sheet:not([inert])')
+        && (!$('#page-timetable .tt-grid') || $('#page-timetable #ttRetry'))) renderTimetable($('#page-timetable'));
   }
   async function fetchTable(semId,quiet) {
     try {
@@ -8762,33 +8797,62 @@
     if (currentTab === 'settings') renderSettings($('#page-settings'));
     if (currentTab === 'home') renderHome($('#page-home'), { auto: false });
   });
+  window.addEventListener('webvpn-login', () => {
+    const vs = $('#page-portal #vpnStatus');
+    if (vs && currentTab === 'portal') vs.textContent = '已登录';
+  });
+  /* 每次启动自动静默恢复统一认证会话并刷新课表与考试缓存（免弹窗，需手动验证码时不打扰） */
+  if (window.WebVpn && st().settings.webvpnUser && st().settings.webvpnPwd && !isOnboardingRoute(currentTab)
+      && (window.HXNative?.wvRequestAsync || location.protocol !== 'file:')) {
+    WebVpn.ensureLogin({ quiet: true }).then(() => prefetchSchedule()).catch(() => {});
+  }
+  if (window.CX && CX.reconcileLocalTasks) {
+    CX.reconcileLocalTasks();
+  }
   if (window.CX && CX.scheduleReminders) {
     CX.scheduleReminders();
     if (window.HXDesktop) setInterval(() => { if (!document.hidden) CX.scheduleReminders(); }, 15 * 60 * 1000);
   }
-  /* 启动后静默检查新版本（24 小时最多一次，可通过设置关闭） */
+  /* 启动时自动检查新版本（每次冷启动主动向线上核验；已忽略版本仍静默抑制） */
   if (window.AppUpdater && st().settings.autoCheckUpdate !== false) {
     setTimeout(() => {
-      AppUpdater.check(APP_VERSION, { silent: true }).then(res => {
+      AppUpdater.check(APP_VERSION, { silent: true, force: true }).then(res => {
         if (!res?.ok || !res.hasUpdate || res.suppressed) return;
         if (currentTab === 'me') renderMe($('#page-me'));
         if (currentTab === 'settings') renderSettings($('#page-settings'));
+        const canPresentSheet = () => !isOnboardingRoute(currentTab) && !$('#sheetRoot .sheet:not([inert])');
         if (window.HXDesktop) {
           if (st().settings.autoCheckUpdate===false || AppUpdater.state.downloading || AppUpdater.state.ready) return;
+          if (!isOnboardingRoute(currentTab)) {
+            toast(`发现新版本 v${res.version}，正在后台下载`, true, {
+              label: '查看', fn: () => UI.openUpdateSheet(res)
+            });
+          }
           AppUpdater.download(res,ev=>{
             const sheet = $('#sheetRoot .sheet');
             if (sheet?.dataset.upd==='1' && !sheet.inert) UI.openUpdateSheet(res,ev);
-            else if (ev.state==='ready') toast(`退出时更新至 v${res.version}`,true,{
-              label:'查看',fn:()=>UI.openUpdateSheet(res)
-            });
+            else if (ev.state==='ready') {
+              if (canPresentSheet()) UI.openUpdateSheet(res, ev);
+              else toast(`退出时更新至 v${res.version}`,true,{
+                label:'查看',fn:()=>UI.openUpdateSheet(res)
+              });
+            } else if (ev.state==='error' && !isOnboardingRoute(currentTab)) {
+              toast(`发现新版本 v${res.version}（下载失败）`,false,{
+                label:'查看',fn:()=>UI.openUpdateSheet(res)
+              });
+            }
           });
           return;
         }
-        toast(`发现新版本 v${res.version}`, true, {
-          label: '查看',
-          fn: () => UI.openUpdateSheet(res)
-        });
+        if (canPresentSheet()) {
+          UI.openUpdateSheet(res);
+        } else {
+          toast(`发现新版本 v${res.version}`, true, {
+            label: '查看',
+            fn: () => UI.openUpdateSheet(res)
+          });
+        }
       }).catch(() => {});
-    }, 2500);
+    }, 1200);
   }
 })();

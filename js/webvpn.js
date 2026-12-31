@@ -56,6 +56,8 @@
 
   /* ---------- 会话管理 ---------- */
   let loginPromise = null;
+  let loginIsQuiet = false;
+  let silentFailedKey = '';
 
   async function check() {
     /* 未登录时 webvpn 将 /user/info 302 到 /login（代理手动逐跳后 url 可见） */
@@ -65,6 +67,7 @@
       const info = safeJson(r.body);
       const ok = r.status === 200 && !/\/login(\?|$)/.test(r.url || '') &&
         (info?.success === true || (info?.success == null && !!info?.username));
+      if (ok) silentFailedKey = '';
       return { ok, body: ok ? info : null };
     } catch (e) {
       return { ok: false, error: e.message };
@@ -85,20 +88,39 @@
    * WebVpn.hooks.captchaPrompt(b64, refreshFn) -> Promise<code>
    *   refreshFn(): 就地换一张验证码（不关弹层），返回新 b64
    * WebVpn.hooks.passwordPrompt() -> Promise<{user,pwd}|null>
-   * quiet=true（后台刷新用）：需要交互时不弹窗直接抛错，由调用方在页内提示 */
+   * quiet=true（启动/后台刷新用）：已保存凭据且可免交互完成（无验证码或端侧 OCR 识别成功）
+   * 时自动登录；仅在缺少凭据、需手动输验证码或同一凭据静默失败过时才抛错不弹窗 */
   async function ensureLogin(opts = {}) {
+    const quiet = !!opts.quiet;
+    if (!quiet) silentFailedKey = '';
     const st0 = opts.credentials ? {} : await check();
     if (st0.ok) return true;
     if (st0.error) throw new Error(st0.error);
-    if (opts.quiet) throw new Error('门户会话已失效，需要重新登录');
-    if (loginPromise) return loginPromise;
+    if (loginPromise) {
+      if (quiet || !loginIsQuiet) return loginPromise;
+      try {
+        await loginPromise;
+        return true;
+      } catch {
+        // 静默自动登录未完成（如需要手动输入验证码），当前为交互式请求，继续走人工流程
+      }
+    }
+    const s0 = Store.state.settings;
+    const savedUser = opts.credentials?.user || s0.webvpnUser || '';
+    const savedPwd = opts.credentials?.pwd || s0.webvpnPwd || '';
+    const credKey = `${savedUser}\0${savedPwd}`;
+    if (quiet) {
+      if (!savedUser || !savedPwd) throw new Error('门户会话已失效，需要重新登录');
+      if (silentFailedKey === credKey) throw new Error('门户会话已失效，需要重新登录');
+    }
+    loginIsQuiet = quiet;
     loginPromise = (async () => {
       try {
         const s = Store.state.settings;
         let user = opts.credentials?.user || s.webvpnUser || (Store.state.real.studentId || '');
         let pwd = opts.credentials?.pwd || s.webvpnPwd || '';
         if (!user || !pwd) {
-          if (!WebVpn.hooks.passwordPrompt) throw new Error('未设置统一认证账号密码');
+          if (quiet || !WebVpn.hooks.passwordPrompt) throw new Error('未设置统一认证账号密码');
           const p = await WebVpn.hooks.passwordPrompt();
           if (!p || !p.user || !p.pwd) throw new Error('未设置统一认证账号密码');
           user = p.user; pwd = p.pwd;
@@ -112,6 +134,10 @@
         let cap = await getCaptcha();
         let code = cap.ocr || '';
         if (!code && cap.requiresCaptcha !== false) {
+          if (quiet) {
+            silentFailedKey = credKey;
+            throw new Error('门户会话已失效，需要重新登录');
+          }
           if (!WebVpn.hooks.captchaPrompt) throw new Error('验证码组件未就绪');
           code = await WebVpn.hooks.captchaPrompt(cap.captcha, async () => {
             const next = await getCaptcha();
@@ -125,7 +151,11 @@
           action: 'login', username: user, password: pwd,
           execution: cap.execution, challenge: cap.challenge, capcha: code
         });
-        if (!r.ok) throw new Error(r.error || '统一认证未通过，请核对学号、密码和验证码');
+        if (!r.ok) {
+          if (quiet) silentFailedKey = credKey;
+          throw new Error(r.error || '统一认证未通过，请核对学号、密码和验证码');
+        }
+        silentFailedKey = '';
         if (s.webvpnUser && s.webvpnUser!==user) {
           // 学期编号全校通用，账号变更后旧课表不能作为新账号的离线结果。
           e5Cache.meta = null;
@@ -136,9 +166,11 @@
           }
         }
         Store.updateSettings({ webvpnUser: user, webvpnPwd: pwd });
+        try { window.dispatchEvent(new CustomEvent('webvpn-login', { detail: { user, quiet } })); } catch {}
         return true;
       } finally {
         loginPromise = null;
+        loginIsQuiet = false;
       }
     })();
     return loginPromise;
@@ -243,11 +275,21 @@
         try { e5Cache.meta = JSON.parse(saved); return e5Cache.meta; } catch (e) { /* 重新拉取 */ }
       }
       const generation = e5Cache.generation;
-      const r = await req(E5_BASE + '/for-std/course-table', { maxHops: 10, quiet });
-      const html = r.body || '';
-      const dataId = pageVar(html, 'dataId');
-      const studentId = pageVar(html, 'studentId');
-      const semesters = pageJson(html, 'semesters');
+      const options = { maxHops: 10, quiet };
+      let r = await req(E5_BASE + '/for-std/course-table', options);
+      let html = r.body || '';
+      let dataId = pageVar(html, 'dataId');
+      let studentId = pageVar(html, 'studentId');
+      let semesters = pageJson(html, 'semesters');
+      if (looksE5Login(r) || !dataId || !Array.isArray(semesters)) {
+        /* 首次登录统一认证或教务票据失效时，先经 neusoft-sso 建立教务会话再重试 */
+        await req(E5_BASE + '/neusoft-sso/login', options);
+        r = await req(E5_BASE + '/for-std/course-table', options);
+        html = r.body || '';
+        dataId = pageVar(html, 'dataId');
+        studentId = pageVar(html, 'studentId');
+        semesters = pageJson(html, 'semesters');
+      }
       if (!dataId || !Array.isArray(semesters)) throw new Error('课表页解析失败（会话可能已失效）');
       if (generation!==e5Cache.generation) throw new Error('账号已切换，请刷新课表');
       e5Cache.meta = { dataId, studentId, semesters };
@@ -272,14 +314,16 @@
         if (c) return c;
       }
       const generation = e5Cache.generation;
-      const meta = await this.meta();
+      const meta = await this.meta(false, !!opts.quiet);
       await ensureLogin({ quiet: !!opts.quiet });
       const raw = (path, opt = {}) => call(Object.assign({ action: 'req', path }, opt));
       const getData = () => raw(E5_BASE + '/for-std/course-table/get-data?bizTypeId=2&semesterId=' +
         semesterId + '&dataId=' + meta.dataId, { maxHops: 10 });
+      let ssoRetried = false;
       let data = safeJson((await getData()).body);
       if (!data || !Array.isArray(data.lessonIds)) {
         /* 教务侧票据失效：走一次 SSO 后重试 */
+        ssoRetried = true;
         await raw(E5_BASE + '/neusoft-sso/login', { maxHops: 10 });
         data = safeJson((await getData()).body);
       }
@@ -296,12 +340,18 @@
           units = (lj && lj.result && lj.result.courseUnitList) || [];
         } catch (e) { /* 布局失败回退空表，由数据推导行 */ }
       }
-      const dt = await raw(E5_BASE + '/ws/schedule-table/datum', {
+      const fetchDatum = () => raw(E5_BASE + '/ws/schedule-table/datum', {
         method: 'POST',
         body: JSON.stringify({ lessonIds: data.lessonIds, studentId: meta.studentId, weekIndex: '' }),
         maxHops: 4
       });
-      const dj = safeJson(dt.body);
+      let dt = await fetchDatum();
+      let dj = safeJson(dt.body);
+      if ((!dj?.result || !Array.isArray(dj.result.scheduleList)) && !ssoRetried) {
+        await raw(E5_BASE + '/neusoft-sso/login', { maxHops: 10 });
+        dt = await fetchDatum();
+        dj = safeJson(dt.body);
+      }
       const result = dj?.result;
       if (!result || !Array.isArray(result.scheduleList)) throw new Error('课表数据不完整，请稍后重试');
       /* lessonList 为数组：转 id->lesson 映射（courseName 是真实课程名） */
@@ -565,6 +615,7 @@
   };
 
   async function clearSession() {
+    silentFailedKey = '';
     if (window.HXNative && HXNative.clearPortal) {
       try { HXNative.clearPortal(); } catch (e) {}
     } else {

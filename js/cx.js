@@ -24,10 +24,13 @@ window.CX = (() => {
     autoSyncTasks: true,
     remindLeads: [24, 2],   // 截止前提醒（小时）
     includeExams: true,
-    showArchived: false
+    showArchived: false,
+    ignoredWorks: [],       // 用户手动忽略的作业 ID（如不计分进度标记）
+    dismissedTasks: []      // 用户从待办中移除的 sourceId，后续同步不再自动加回
   };
 
   const listeners = new Set();
+  const tokenMem = new Map();
   function emit(ev, detail) {
     listeners.forEach(fn => { try { fn(ev, detail); } catch {} });
     try { window.dispatchEvent(new CustomEvent('cx-' + ev, { detail })); } catch {}
@@ -172,39 +175,113 @@ window.CX = (() => {
   /* =========================================================
    * 2. Cookie、会话、多账号与偏好
    * ========================================================= */
+  // 主机/节点私有会话 Cookie（严禁跨子域写入全局登录态，否则会污染 mooc1/mooc2/notice 路由与会话）
+  const HOST_ONLY_COOKIES = new Set([
+    'jsessionid', 'route', 'k8s', 'serverid', 'session', 'acw_tc', 'awsalb', 'awsalbcors'
+  ]);
+  // 超星 .chaoxing.com 跨子域核心认证 Cookie
+  const CORE_AUTH_COOKIES = new Set([
+    'uid', '_uid', 'vc3', 'uf', '_d', 'fid', 'xxtenc', 'cx_p_token', 'p_auth_token', 'dsstash_log'
+  ]);
+
   function parseCookies(str) {
     const map = {};
     String(str || '').split(';').forEach(seg => {
       const s = seg.trim();
       const idx = s.indexOf('=');
-      if (idx > 0) map[s.slice(0, idx).trim()] = s.slice(idx + 1).trim();
-    });
-    return map;
-  }
-  function extractSetCookies(headers) {
-    const map = {};
-    const skip = new Set(['path', 'domain', 'expires', 'max-age', 'samesite', 'secure', 'httponly']);
-    const list = headers && Array.isArray(headers['set-cookie']) ? headers['set-cookie'] : [];
-    list.forEach(line => {
-      const first = String(line || '').split(';')[0].trim();
-      const idx = first.indexOf('=');
       if (idx > 0) {
-        const k = first.slice(0, idx).trim();
-        if (!skip.has(k.toLowerCase())) map[k] = first.slice(idx + 1).trim();
+        const k = s.slice(0, idx).trim();
+        const v = s.slice(idx + 1).trim();
+        if (k) map[k] = v;
       }
     });
     return map;
   }
-  function mergeCookies(baseStr, extra) {
+  function isDeletedCookieValue(v) {
+    const s = String(v == null ? '' : v).trim().replace(/^["']|["']$/g, '');
+    return !s || s.toLowerCase() === 'deleted' || s.toLowerCase() === 'null' || s.toLowerCase() === 'undefined';
+  }
+  function parseSetCookieLine(line) {
+    const parts = String(line || '').split(';').map(x => x.trim()).filter(Boolean);
+    if (!parts.length) return null;
+    const eq = parts[0].indexOf('=');
+    if (eq <= 0) return null;
+    const name = parts[0].slice(0, eq).trim();
+    const value = parts[0].slice(eq + 1).trim();
+    const skip = new Set(['path', 'domain', 'expires', 'max-age', 'samesite', 'secure', 'httponly']);
+    if (!name || skip.has(name.toLowerCase())) return null;
+    let domain = '';
+    let expired = false;
+    for (let i = 1; i < parts.length; i++) {
+      const seg = parts[i];
+      const si = seg.indexOf('=');
+      if (si <= 0) continue;
+      const ak = seg.slice(0, si).trim().toLowerCase();
+      const av = seg.slice(si + 1).trim();
+      if (ak === 'domain') domain = av.toLowerCase();
+      else if (ak === 'max-age') {
+        const n = Number(av);
+        if (Number.isFinite(n) && n <= 0) expired = true;
+      } else if (ak === 'expires') {
+        const ts = Date.parse(av);
+        if (Number.isFinite(ts) && ts <= Date.now()) expired = true;
+      }
+    }
+    return { name, value, domain, expired };
+  }
+  function extractSetCookies(headers, opts = {}) {
+    const { forAuthUpdate = false } = opts;
+    const map = {};
+    const list = headers && Array.isArray(headers['set-cookie']) ? headers['set-cookie'] : [];
+    list.forEach(line => {
+      const parsed = parseSetCookieLine(line);
+      if (!parsed) return;
+      const lk = parsed.name.toLowerCase();
+      if (parsed.expired || isDeletedCookieValue(parsed.value)) return;
+      if (forAuthUpdate) {
+        if (HOST_ONLY_COOKIES.has(lk)) return;
+        const isRootDomain = !parsed.domain
+          || parsed.domain === '.chaoxing.com' || parsed.domain === 'chaoxing.com'
+          || parsed.domain === '.xuexitong.com' || parsed.domain === 'xuexitong.com';
+        if (!isRootDomain) return;
+        if (!parsed.domain && !CORE_AUTH_COOKIES.has(lk)) return;
+      }
+      map[parsed.name] = parsed.value;
+    });
+    return map;
+  }
+  function sanitizeSessionCookie(cookieStr) {
+    const map = parseCookies(cookieStr);
+    const out = [];
+    for (const [k, v] of Object.entries(map)) {
+      const lk = k.toLowerCase();
+      if (HOST_ONLY_COOKIES.has(lk)) continue;
+      if (isDeletedCookieValue(v)) continue;
+      out.push(`${k}=${v}`);
+    }
+    return out.join('; ');
+  }
+  function mergeCookies(baseStr, extra, opts = {}) {
+    const { protectAuth = false } = opts;
     const cur = parseCookies(baseStr);
     const add = typeof extra === 'string' ? parseCookies(extra) : (extra || {});
-    Object.assign(cur, add);
-    return Object.entries(cur).map(([k, v]) => `${k}=${v}`).join('; ');
+    for (const [k, v] of Object.entries(add)) {
+      const lk = k.toLowerCase();
+      if (protectAuth) {
+        if (HOST_ONLY_COOKIES.has(lk) || isDeletedCookieValue(v)) continue;
+        if (lk === 'fid' && (v === '-1' || v === '0') && cur[k] && cur[k] !== '-1' && cur[k] !== '0') continue;
+        if ((lk === 'uid' || lk === '_uid') && cur[k] && String(cur[k]) !== String(v)) continue;
+      }
+      cur[k] = v;
+    }
+    return Object.entries(cur).filter(([, v]) => !isDeletedCookieValue(v)).map(([k, v]) => `${k}=${v}`).join('; ');
   }
 
   function getPrefs() {
     const p = Object.assign({}, DEFAULT_PREFS, readJson(KEYS.prefs, {}));
     if (!Array.isArray(p.remindLeads)) p.remindLeads = [24, 2];
+    if (!Array.isArray(p.ignoredWorks)) p.ignoredWorks = [];
+    if (!Array.isArray(p.dismissedTasks)) p.dismissedTasks = [];
     return p;
   }
   function updatePrefs(patch) {
@@ -216,7 +293,35 @@ window.CX = (() => {
 
   function getSession() {
     const s = readJson(KEYS.session, null);
-    return s && s.cookie && s.uid ? s : null;
+    if (!s || !s.cookie || !s.uid) return null;
+    // 自愈：清理旧版写入的主机级污染 Cookie（route/JSESSIONID 等），并从已保存账号补回缺失的核心凭证
+    const cleaned = sanitizeSessionCookie(s.cookie);
+    const curMap = parseCookies(cleaned);
+    let healed = cleaned;
+    const acc = getAccounts().find(a => String(a.uid) === String(s.uid) && a.cookie);
+    if (acc) {
+      const accClean = sanitizeSessionCookie(acc.cookie);
+      const accMap = parseCookies(accClean);
+      let needRestore = false;
+      for (const [k, v] of Object.entries(accMap)) {
+        const lk = k.toLowerCase();
+        if (!CORE_AUTH_COOKIES.has(lk)) continue;
+        const curV = curMap[k];
+        if (!curV || (lk === 'fid' && (curV === '-1' || curV === '0') && v !== '-1' && v !== '0')) {
+          curMap[k] = v;
+          needRestore = true;
+        }
+      }
+      if (needRestore) {
+        healed = Object.entries(curMap).map(([k, v]) => `${k}=${v}`).join('; ');
+      }
+    }
+    if (healed && healed !== s.cookie) {
+      const next = { ...s, cookie: healed };
+      writeJson(KEYS.session, next);
+      return next;
+    }
+    return s;
   }
   function getAccounts() {
     const arr = readJson(KEYS.accounts, []);
@@ -224,17 +329,19 @@ window.CX = (() => {
   }
   function saveSession(data) {
     if (!data || !data.cookie) return null;
-    const cm = parseCookies(data.cookie);
+    const cleanCookie = sanitizeSessionCookie(data.cookie) || data.cookie;
+    const cm = parseCookies(cleanCookie);
     const uid = String(data.uid || cm.UID || cm._uid || '').trim();
     if (!uid) return null;
     const prev = getSession();
     const same = prev && String(prev.uid) === uid;
+    tokenMem.clear();
     const sess = Object.assign(same ? { ...prev } : {}, data, {
       uid,
       name: (data.name || (same ? prev.name : '') || '学习通用户').trim(),
       school: (data.school || (same ? prev.school : '') || '').trim(),
       avatar: String(data.avatar || (same ? prev.avatar : '') || `https://photo.chaoxing.com/p/${uid}_80`).replace(/^http:\/\//i, 'https://'),
-      cookie: data.cookie,
+      cookie: cleanCookie,
       isExpired: false,
       updatedAt: Date.now()
     });
@@ -249,9 +356,11 @@ window.CX = (() => {
   function switchAccount(uid) {
     const hit = getAccounts().find(a => String(a.uid) === String(uid));
     if (!hit || hit.isExpired || !hit.cookie) return null;
+    tokenMem.clear();
     return saveSession(hit);
   }
   function logoutCurrent() {
+    tokenMem.clear();
     writeJson(KEYS.session, null);
     emit('session', null);
   }
@@ -359,13 +468,22 @@ window.CX = (() => {
         catch (e) { clearTimeout(timer); delete cbWait[id]; reject(e); }
       });
     }
-    const res = await fetch('/cx_proxy', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: payload
-    });
-    if (!res.ok) return { status: res.status, url: opts.url, body: '', headers: { 'set-cookie': [] } };
-    return await res.json();
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), (opts.timeout || 25000) + 10000) : null;
+    try {
+      const res = await fetch('/cx_proxy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: payload,
+        signal: ctrl?.signal
+      });
+      if (!res.ok) return { status: res.status, url: opts.url, body: '', headers: { 'set-cookie': [] } };
+      return await res.json();
+    } catch (e) {
+      return { status: 0, url: opts.url, error: e?.name === 'AbortError' ? '请求超时' : (e?.message || '网络连接失败'), headers: { 'set-cookie': [] } };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   /* 节流队列：最大并发 2，派发间隔 ≥ 160ms，防超星 WAF 频限 */
@@ -414,22 +532,71 @@ window.CX = (() => {
     }
     const headers = Object.assign({ Cookie: sess.cookie }, opts.headers || {});
     const res = await runQueued(() => rawRequest({ ...opts, headers }));
-    if (res && res.headers && Array.isArray(res.headers['set-cookie']) && res.headers['set-cookie'].length) {
-      const merged = mergeCookies(sess.cookie, extractSetCookies(res.headers));
-      if (merged !== sess.cookie) {
-        const latest = getSession();
-        if (latest && latest.uid === sess.uid) {
-          latest.cookie = merged;
-          writeJson(KEYS.session, latest);
+    if (opts.checkAuth !== false && isLoginRedirect(res)) {
+      // 若账号列表中仍有未污染的原始会话凭证，先尝试用其重试一次再判定失效
+      if (!opts._retriedAccount) {
+        const acc = getAccounts().find(a => String(a.uid) === String(sess.uid) && !a.isExpired && a.cookie);
+        const accClean = acc ? sanitizeSessionCookie(acc.cookie) : '';
+        if (accClean && accClean !== sess.cookie) {
+          const retryHeaders = Object.assign({ Cookie: accClean }, opts.headers || {});
+          const retryRes = await runQueued(() => rawRequest({ ...opts, headers: retryHeaders }));
+          if (retryRes && retryRes.status > 0 && !isLoginRedirect(retryRes)) {
+            const latest = getSession();
+            if (latest && latest.uid === sess.uid) {
+              latest.cookie = accClean;
+              latest.isExpired = false;
+              writeJson(KEYS.session, latest);
+            }
+            return retryRes;
+          }
         }
       }
-    }
-    if (opts.checkAuth !== false && isLoginRedirect(res)) {
-      markSessionExpired('登录态已失效，请重新登录');
-      throw Object.assign(new Error('登录态已失效，请重新登录'), { code: 'EXPIRED' });
+      // 仅当主接口鉴权失败（或复核 backclazzdata 也失效）时才标记整账号过期，避免个别第三方课程误杀登录态
+      const isCoreUrl = /backclazzdata|accountManage/i.test(String(opts.url || ''));
+      let confirmedExpired = isCoreUrl;
+      if (!confirmedExpired) {
+        try {
+          const probe = await rawRequest({
+            url: 'https://mooc1-api.chaoxing.com/mycourse/backclazzdata?view=json&rss=1',
+            method: 'GET',
+            headers: { Cookie: sess.cookie },
+            timeout: 12000
+          });
+          if (isLoginRedirect(probe)) confirmedExpired = true;
+          else if (probe && probe.status === 200) {
+            try {
+              const pj = JSON.parse(probe.body || '{}');
+              if (pj && pj.result != null && Number(pj.result) !== 1 && !Array.isArray(pj.channelList)) {
+                confirmedExpired = true;
+              }
+            } catch { confirmedExpired = true; }
+          }
+        } catch {}
+      }
+      if (confirmedExpired) {
+        markSessionExpired('登录态已失效，请重新登录');
+        throw Object.assign(new Error('登录态已失效，请重新登录'), { code: 'EXPIRED' });
+      }
+      throw new Error('该课程或子页面暂时无法访问');
     }
     if (!res || res.status === 0) {
       throw new Error(res?.error || '网络连接失败，请稍后重试');
+    }
+    // 仅在 2xx/3xx 非登录跳转响应中提取安全的 .chaoxing.com 核心认证 Cookie，并同步更新 session 与 accounts
+    if (res.status >= 200 && res.status < 400 && res.headers && Array.isArray(res.headers['set-cookie']) && res.headers['set-cookie'].length) {
+      const safeAdd = extractSetCookies(res.headers, { forAuthUpdate: true });
+      if (Object.keys(safeAdd).length) {
+        const latest = getSession();
+        if (latest && latest.uid === sess.uid && !latest.isExpired) {
+          const merged = mergeCookies(latest.cookie, safeAdd, { protectAuth: true });
+          if (merged && merged !== latest.cookie) {
+            latest.cookie = merged;
+            writeJson(KEYS.session, latest);
+            const accList = getAccounts().map(a => String(a.uid) === String(latest.uid) ? { ...a, cookie: merged } : a);
+            writeJson(KEYS.accounts, accList);
+          }
+        }
+      }
     }
     return res;
   }
@@ -576,12 +743,117 @@ window.CX = (() => {
   /* =========================================================
    * 5. 课程列表与课程令牌（enc / workEnc / examEnc / openc）
    * ========================================================= */
-  const tokenMem = new Map();
+
+  function parseDateTimeMs(raw) {
+    if (raw == null || raw === '') return 0;
+    if (typeof raw === 'number' && Number.isFinite(raw)) {
+      return raw > 1e12 ? raw : (raw > 1e9 ? raw * 1000 : 0);
+    }
+    const s = String(raw).trim();
+    if (/^\d{10,13}$/.test(s)) {
+      const n = Number(s);
+      return n > 1e12 ? n : n * 1000;
+    }
+    const m = s.match(/(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})(?:[T\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
+    if (!m) return 0;
+    const d = new Date(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0));
+    return Number.isNaN(d.getTime()) ? 0 : d.getTime();
+  }
+
+  function readActiveTimetableContext(nowMs = Date.now()) {
+    try {
+      const meta = JSON.parse(localStorage.getItem('portal.e5.meta') || 'null');
+      const sems = Array.isArray(meta?.semesters) ? meta.semesters : [];
+      if (!sems.length) return { semStartMs: 0, courseNorms: new Set() };
+      const d = new Date(nowMs);
+      const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      const cur = sems.find(s => s && s.startDate <= today && s.endDate >= today);
+      if (!cur) return { semStartMs: 0, courseNorms: new Set() };
+      const semStartMs = parseDateTimeMs(cur.startDate);
+      const courseNorms = new Set();
+      try {
+        const tbl = JSON.parse(localStorage.getItem('portal.e5.table.' + cur.id) || 'null');
+        Object.values(tbl?.lessonMap || {}).forEach(l => {
+          const n = normalizeCourseName(l?.courseName || l?.nameZh || '');
+          if (n) courseNorms.add(n);
+        });
+      } catch {}
+      return { semStartMs, courseNorms };
+    } catch {
+      return { semStartMs: 0, courseNorms: new Set() };
+    }
+  }
+
+  function classifyCourses(list, nowMs = Date.now()) {
+    if (!Array.isArray(list) || !list.length) return list || [];
+    const DAY = 86400 * 1000;
+    const { semStartMs, courseNorms } = readActiveTimetableContext(nowMs);
+    const inTimetable = name => {
+      if (!courseNorms.size || !name) return false;
+      const cn = normalizeCourseName(name);
+      if (!cn) return false;
+      if (courseNorms.has(cn)) return true;
+      for (const tn of courseNorms) {
+        if (cn.length >= 2 && tn.length >= 2 && (cn.includes(tn) || tn.includes(cn))) return true;
+      }
+      return false;
+    };
+
+    // 找出当前非显式结课课程中最新且已开课的学期 sectionId 及其时间锚点
+    const secBounds = new Map(); // sectionId -> { minTs, maxTs }
+    let latestSectionId = 0;
+    for (const c of list) {
+      const explicit = Boolean(c.archivedExplicit != null ? c.archivedExplicit : c.archived)
+        || (c.endTs > 0 && c.endTs < nowMs);
+      if (explicit) continue;
+      const sec = Number(c.sectionId || 0) || 0;
+      const ts = c.beginTs || c.createTs || 0;
+      if (sec > 0) {
+        if (!ts || ts <= nowMs + 45 * DAY) {
+          if (sec > latestSectionId) latestSectionId = sec;
+        }
+        if (ts > 0 && ts <= nowMs + 45 * DAY) {
+          const b = secBounds.get(sec) || { minTs: ts, maxTs: ts };
+          if (ts < b.minTs) b.minTs = ts;
+          if (ts > b.maxTs) b.maxTs = ts;
+          secBounds.set(sec, b);
+        }
+      }
+    }
+    const latestAnchor = latestSectionId ? (secBounds.get(latestSectionId)?.minTs || 0) : 0;
+
+    return list.map(c => {
+      const explicit = Boolean(c.archivedExplicit != null ? c.archivedExplicit : c.archived)
+        || (c.endTs > 0 && c.endTs < nowMs);
+      if (explicit) {
+        return { ...c, archivedExplicit: true, pastTerm: false, archived: true };
+      }
+      const sec = Number(c.sectionId || 0) || 0;
+      const ts = c.beginTs || c.createTs || 0;
+      let pastTerm = false;
+      if (!inTimetable(c.name)) {
+        if (sec > 0 && latestSectionId > 0 && sec < latestSectionId) {
+          if (!ts
+            || (latestAnchor > 0 && latestAnchor - ts >= 55 * DAY)
+            || (semStartMs > 0 && ts < semStartMs - 45 * DAY)) {
+            pastTerm = true;
+          }
+        } else if (sec === 0 && ts > 0) {
+          if ((semStartMs > 0 && ts < semStartMs - 60 * DAY) || (nowMs - ts > 190 * DAY)) {
+            pastTerm = true;
+          }
+        } else if (latestSectionId === 0 && semStartMs > 0 && ts > 0 && ts < semStartMs - 60 * DAY) {
+          pastTerm = true;
+        }
+      }
+      return { ...c, archivedExplicit: false, pastTerm, archived: pastTerm };
+    });
+  }
 
   async function getCourses({ force = false } = {}) {
     const cached = getCache();
     if (!force && cached && Array.isArray(cached.courses) && cached.courses.length) {
-      return cached.courses;
+      return classifyCourses(cached.courses);
     }
     const res = await authedRequest({
       url: 'https://mooc1-api.chaoxing.com/mycourse/backclazzdata?view=json&rss=1',
@@ -589,9 +861,18 @@ window.CX = (() => {
     });
     let json;
     try { json = JSON.parse(res.body || '{}'); } catch { throw new Error('课程列表解析失败'); }
-    const channels = Array.isArray(json.channelList) ? json.channelList : [];
-    const list = [];
+    if (!json || (json.result != null && Number(json.result) !== 1 && !Array.isArray(json.channelList)) || !Array.isArray(json.channelList)) {
+      const msg = String(json?.msg || '');
+      if (/登录|失效|过期|未登录|无效/.test(msg)) {
+        markSessionExpired('登录态已失效，请重新登录');
+        throw Object.assign(new Error('登录态已失效，请重新登录'), { code: 'EXPIRED' });
+      }
+      throw new Error(msg || '课程列表获取失败，请稍后重试');
+    }
+    const channels = json.channelList;
+    const rawList = [];
     const seen = new Set();
+    const nowMs = Date.now();
     for (const ch of channels) {
       const content = ch && ch.content;
       const cArr = content && content.course && Array.isArray(content.course.data) ? content.course.data : [];
@@ -602,13 +883,18 @@ window.CX = (() => {
       const key = `${courseId}:${clazzId}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      const archived = Boolean(
+      const beginTs = parseDateTimeMs(content.beginDate);
+      const endTs = parseDateTimeMs(content.endDate);
+      const createTs = parseDateTimeMs(c0.createtime);
+      const sectionId = Number(c0.sectionId || 0) || 0;
+      const archivedExplicit = Boolean(
         Number(content.state) === 1 ||
         Number(content.isFiled) === 1 ||
         Number(content.isretire) === 1 ||
-        Number(c0.coursestate) === 1
+        Number(c0.coursestate) === 1 ||
+        (endTs > 0 && endTs < nowMs)
       );
-      list.push({
+      rawList.push({
         key,
         courseId,
         clazzId,
@@ -618,10 +904,16 @@ window.CX = (() => {
         className: String(content.name || '').trim(),
         schools: String(c0.schools || '').trim(),
         imageUrl: String(c0.imageurl || '').replace(/^http:\/\//i, 'https://'),
-        archived,
+        sectionId,
+        beginTs,
+        endTs,
+        createTs,
+        archivedExplicit,
+        archived: archivedExplicit,
         roletype: Number(content.roletype || 0)
       });
     }
+    const list = classifyCourses(rawList, nowMs);
     patchCache({ courses: list, updatedAt: Date.now() });
     return list;
   }
@@ -1162,18 +1454,21 @@ window.CX = (() => {
       const dueTs = Math.round((nowMs + ms) / 60000) * 60000;
       return { dueTs, dueIso: toLocalIso(dueTs), label: s };
     }
-    // 2) 绝对时间：2026-12-31 23:59 或 12-31 23:59
-    const full = s.match(/(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})\s+(\d{1,2}):(\d{2})/);
+    // 2) 绝对时间：2026-12-31 23:59 / 2026.12.28 23:59:59 / 2026年12月28日23:59
+    const full = s.match(/(20\d{2})[-/.年](\d{1,2})[-/.月](\d{1,2})日?\s*(\d{1,2}):(\d{2})/);
     if (full) {
       const d = new Date(+full[1], +full[2] - 1, +full[3], +full[4], +full[5]);
       return { dueTs: d.getTime(), dueIso: toLocalIso(d.getTime()), label: s };
     }
-    const md = s.match(/(?:至|截止[^0-9]*)?(\d{1,2})[-/.](\d{1,2})\s+(\d{1,2}):(\d{2})/);
+    // 3) 无年份月日：12-31 23:59 或 12月3日23:59（仅在跨年邻近月做 ±1 年校正，不把上学期 3 月误算到明年）
+    const md = s.match(/(?:至|截止[^0-9]*)?(\d{1,2})(?:[-/.]|月)(\d{1,2})日?\s*(\d{1,2}):(\d{2})/);
     if (md) {
       const now = new Date(nowMs);
       let yr = now.getFullYear();
-      let d = new Date(yr, +md[1] - 1, +md[2], +md[3], +md[4]);
-      if (d.getTime() < nowMs - 150 * 86400 * 1000) d = new Date(yr + 1, +md[1] - 1, +md[2], +md[3], +md[4]);
+      const mon = +md[1];
+      if (now.getMonth() >= 10 && mon <= 2) yr += 1;
+      else if (now.getMonth() <= 1 && mon >= 11) yr -= 1;
+      const d = new Date(yr, mon - 1, +md[2], +md[3], +md[4]);
       return { dueTs: d.getTime(), dueIso: toLocalIso(d.getTime()), label: s };
     }
     return { dueTs: 0, dueIso: '', label: s };
@@ -1184,7 +1479,7 @@ window.CX = (() => {
     if (/未交|待做|未提交|退回|重做|未完成/.test(s)) return 'todo';
     if (/待批阅|批阅中/.test(s)) return 'pending';
     if (/已完成|已交|已提交/.test(s)) return 'done';
-    if (/已过期|已截止|错过/.test(s)) return 'expired';
+    if (/已过期|已截止|已结束|错过/.test(s)) return 'expired';
     return 'other';
   }
 
@@ -1195,11 +1490,29 @@ window.CX = (() => {
       const title = (li.querySelector('.overHidden2, .right-content p:first-child')?.textContent || '').replace(/\s+/g, ' ').trim();
       if (!title) return;
       const statusText = (li.querySelector('.status')?.textContent || '').trim();
-      const timeText = (li.querySelector('.time')?.textContent || '').replace(/\s+/g, ' ').trim();
+      const timeEl = li.querySelector('.time');
+      const timeText = (timeEl?.textContent || '').replace(/\s+/g, ' ').trim();
+      const ariaLabel = (li.getAttribute('aria-label') || '').trim();
       const dataUrl = (li.getAttribute('data') || '').trim();
       const workIdMatch = dataUrl.match(/workId=(\d+)/i);
       const workId = (workIdMatch && workIdMatch[1]) || `w_${idx}_${title.slice(0, 12)}`;
-      const parsedDue = parseDeadlineText(timeText, nowMs);
+      const hasNotOver = !!(timeEl && timeEl.classList.contains('notOver'));
+      const isGrayIcon = !!li.querySelector('.icon-zy-g');
+      const isTimeOver = !!(timeEl && ((timeEl.classList.contains('over') && !hasNotOver) || /已过期|已截止|已结束|超时/.test(timeText)));
+
+      let parsedDue = parseDeadlineText(timeText, nowMs);
+      if (!parsedDue.dueTs) {
+        const hint = (ariaLabel + ' ' + title).match(/截止[^\n;；]{0,28}/);
+        if (hint) parsedDue = parseDeadlineText(hint[0], nowMs);
+      }
+
+      let state = normalizeWorkState(statusText);
+      if (state === 'todo') {
+        if (isTimeOver) state = 'expired';
+        else if (parsedDue.dueTs > 0 && parsedDue.dueTs <= nowMs && !hasNotOver) state = 'expired';
+        else if (isGrayIcon && !hasNotOver) state = 'expired';
+      }
+
       items.push({
         id: `${course.courseId}:${workId}`,
         workId,
@@ -1210,8 +1523,9 @@ window.CX = (() => {
         teacher: course.teacher,
         title,
         statusText: statusText || '未知',
-        state: normalizeWorkState(statusText),
+        state,
         timeText,
+        hasNotOver,
         dueTs: parsedDue.dueTs,
         dueIso: parsedDue.dueIso,
         detailUrl: dataUrl ? dataUrl.replace(/^http:\/\//i, 'https://') : ''
@@ -1228,9 +1542,55 @@ window.CX = (() => {
       + `&cpi=${encodeURIComponent(course.cpi || '')}&ut=s&t=${encodeURIComponent(tok.t)}`
       + `&stuenc=${encodeURIComponent(tok.enc)}&enc=${encodeURIComponent(tok.workEnc)}`;
     const res = await authedRequest({ url, method: 'GET', headers: { Referer: tok.referer } });
-    const items = parseWorksHtml(res.body || '', course);
+    const htmlStr = res.body || '';
+    const items = parseWorksHtml(htmlStr, course);
+    if (!items.length && !/bottomList|has-content|no-content|task-list|暂无|没有|作业/.test(htmlStr)) {
+      throw new Error('作业列表解析异常');
+    }
     const cache = getCache() || {};
-    const worksByCourse = { ...(cache.worksByCourse || {}), [course.key]: items };
+    const prevList = (cache.worksByCourse && cache.worksByCourse[course.key]) || [];
+    const prevById = new Map(prevList.map(x => [String(x.id), x]));
+    const nowMs = Date.now();
+
+    // 复用历史详情探测结果（满分/不计分/真实截止时间），避免重复请求
+    items.forEach(w => {
+      const old = prevById.get(String(w.id));
+      if (!old || !old.inspected) return;
+      w.inspected = true;
+      if (old.fullScore != null) w.fullScore = old.fullScore;
+      if (old.zeroScore) w.zeroScore = true;
+      if (!w.dueTs && old.dueTs) { w.dueTs = old.dueTs; w.dueIso = old.dueIso || ''; }
+      if (w.state === 'todo') {
+        if (w.zeroScore) w.state = 'info';
+        else if (w.dueTs > 0 && w.dueTs <= nowMs && !w.hasNotOver) w.state = 'expired';
+        else if (old.detailEnded && !w.hasNotOver) w.state = 'expired';
+      }
+    });
+
+    // 对无倒计时、无截止时间且标记为「未交」的模糊作业，补查一次详情核验是否已过期或 0 分不计分（如纸质作业进度标记）
+    if (!course.archived) {
+      const ambiguous = items.filter(w => w.state === 'todo' && !w.hasNotOver && !w.dueTs && w.detailUrl && !w.inspected).slice(0, 6);
+      for (const w of ambiguous) {
+        try {
+          const detail = await getWorkDetail(w, { persist: false });
+          w.inspected = true;
+          w.fullScore = detail.fullScore || '';
+          w.zeroScore = !!detail.zeroScore;
+          if (detail.dueTs > 0) {
+            w.dueTs = detail.dueTs;
+            w.dueIso = detail.dueIso || '';
+            if (detail.dueTs <= Date.now()) { w.state = 'expired'; w.detailEnded = true; }
+          } else if (detail.startTs > 0 && Date.now() - detail.startTs > 120 * 86400 * 1000) {
+            w.state = 'expired';
+            w.detailEnded = true;
+          }
+          if (w.zeroScore && w.state === 'todo') w.state = 'info';
+        } catch {}
+      }
+    }
+
+    const latestCache = getCache() || {};
+    const worksByCourse = { ...(latestCache.worksByCourse || {}), [course.key]: items };
     patchCache({ worksByCourse, updatedAt: Date.now() });
     return items;
   }
@@ -1243,9 +1603,11 @@ window.CX = (() => {
     const ems = infoEl ? [...infoEl.querySelectorAll('em')].map(e => e.textContent.trim()).filter(Boolean) : [];
     const startTime = ems[0] || '';
     const endTime = ems[1] || '';
+    const parsedStart = startTime ? parseDeadlineText(startTime) : { dueTs: 0 };
     const parsedEnd = endTime ? parseDeadlineText(endTime) : { dueTs: work.dueTs || 0, dueIso: work.dueIso || '' };
     const qCount = (infoText.match(/题量[：:]\s*(\d+)/) || [])[1] || '';
     const fullScore = (infoText.match(/满分[：:]\s*([0-9.]+)/) || [])[1] || '';
+    const zeroScore = (fullScore !== '' && Number(fullScore) === 0) || /不计分/.test(infoText);
     const myScore = (doc.querySelector('.resultNum')?.textContent || '').replace(/\s+/g, '').trim();
 
     const questions = [];
@@ -1276,11 +1638,13 @@ window.CX = (() => {
     return {
       title,
       startTime,
+      startTs: parsedStart.dueTs || 0,
       endTime,
       dueTs: parsedEnd.dueTs || work.dueTs || 0,
       dueIso: parsedEnd.dueIso || work.dueIso || '',
       questionCount: qCount ? Number(qCount) : questions.length,
       fullScore,
+      zeroScore,
       myScore,
       questions: questions.slice(0, 30),
       attachments,
@@ -1288,14 +1652,50 @@ window.CX = (() => {
     };
   }
 
-  async function getWorkDetail(work) {
+  async function getWorkDetail(work, { persist = true } = {}) {
     if (!work || !work.detailUrl) throw new Error('该作业暂不支持查看详情');
     const res = await authedRequest({
       url: work.detailUrl,
       method: 'GET',
       headers: { Referer: 'https://mooc1.chaoxing.com/' }
     });
-    return parseWorkDetailHtml(res.body || '', work);
+    const detail = parseWorkDetailHtml(res.body || '', work);
+    if (persist && work.courseKey && work.id) {
+      const cache = getCache();
+      const arr = cache?.worksByCourse?.[work.courseKey];
+      if (Array.isArray(arr)) {
+        let dirty = false;
+        const next = arr.map(w => {
+          if (String(w.id) !== String(work.id)) return w;
+          dirty = true;
+          const updated = {
+            ...w,
+            inspected: true,
+            fullScore: detail.fullScore || w.fullScore || '',
+            zeroScore: Boolean(detail.zeroScore || w.zeroScore)
+          };
+          if (detail.dueTs > 0 && !w.dueTs) {
+            updated.dueTs = detail.dueTs;
+            updated.dueIso = detail.dueIso || '';
+          }
+          if (updated.state === 'todo') {
+            if (updated.zeroScore) updated.state = 'info';
+            else if (updated.dueTs > 0 && updated.dueTs <= Date.now() && !updated.hasNotOver) {
+              updated.state = 'expired';
+              updated.detailEnded = true;
+            }
+          }
+          return updated;
+        });
+        if (dirty) {
+          patchCache({ worksByCourse: { ...(cache.worksByCourse || {}), [work.courseKey]: next } });
+          if (detail.zeroScore || (detail.dueTs > 0 && detail.dueTs <= Date.now())) {
+            reconcileLocalTasks();
+          }
+        }
+      }
+    }
+    return detail;
   }
 
   function normalizeExamState(statusText) {
@@ -1351,7 +1751,11 @@ window.CX = (() => {
       + `&enc2=${encodeURIComponent(tok.enc2)}&stuenc=${encodeURIComponent(tok.enc)}`
       + `&enc=${encodeURIComponent(tok.examEnc)}&openc=${encodeURIComponent(tok.openc)}`;
     const res = await authedRequest({ url, method: 'GET', headers: { Referer: tok.referer } });
-    const items = parseExamsHtml(res.body || '', course);
+    const htmlStr = res.body || '';
+    const items = parseExamsHtml(htmlStr, course);
+    if (!items.length && !/bottomList|has-content|no-content|exam|暂无|没有|考试|测验/.test(htmlStr)) {
+      throw new Error('考试列表解析异常');
+    }
     const cache = getCache() || {};
     const examsByCourse = { ...(cache.examsByCourse || {}), [course.key]: items };
     patchCache({ examsByCourse, updatedAt: Date.now() });
@@ -1407,8 +1811,11 @@ window.CX = (() => {
     });
     let json = {};
     try { json = JSON.parse(res.body || '{}'); } catch { throw new Error('通知列表解析失败'); }
-    const wrap = json.notices || {};
-    const rawList = Array.isArray(wrap.list) ? wrap.list : [];
+    if (json.status === false || !json.notices || !Array.isArray(json.notices.list)) {
+      throw new Error(json.msg || '通知列表获取失败');
+    }
+    const wrap = json.notices;
+    const rawList = wrap.list;
     const mapped = rawList.map(n => ({
       id: String(n.uuid || n.idCode || Math.random()),
       title: String(n.title || '课程通知').trim(),
@@ -1431,49 +1838,154 @@ window.CX = (() => {
   /* =========================================================
    * 11. 聚合同步 + 待办清单 (campus.tasks.v1) + 原生提醒
    * ========================================================= */
-  async function syncAll({ force = true, onProgress } = {}) {
-    const courses = await getCourses({ force });
-    const active = courses.filter(c => !c.archived);
-    const failed = [];
-    let done = 0;
-    const total = active.length + 1;
-    const report = msg => onProgress?.({ done, total, percent: Math.round(done / Math.max(1, total) * 100), message: msg });
-    report(`正在同步 0/${active.length} 门在学课程`);
+  let activeSyncPromise = null;
 
-    // 通知中心与在学课程作业/考试并行节流拉取
-    const noticePromise = getNotices({ lastValue: '', append: false })
-      .catch(e => { failed.push({ name: '通知中心', error: e.message }); return null; })
-      .finally(() => { done++; report(`已同步 ${Math.min(done, active.length)}/${active.length} 门课程`); });
-
-    const prefs = getPrefs();
-    const courseTasks = active.map(async c => {
-      try {
-        await getCourseWorks(c);
-        if (prefs.includeExams) await getCourseExams(c);
-      } catch (e) {
-        if (e.code === 'EXPIRED' || e.code === 'NO_SESSION') throw e;
-        failed.push({ courseKey: c.key, name: c.name, error: e.message });
-      } finally {
-        done++;
-        report(`已同步 ${Math.min(done, active.length)}/${active.length} 门课程`);
-      }
-    });
-
-    await Promise.all([noticePromise, ...courseTasks]);
-    const cache = getCache() || {};
-    const allWorks = flattenWorks(cache);
-    const allExams = flattenExams(cache);
-    if (prefs.autoSyncTasks) {
-      syncToCampusTasks(allWorks, allExams);
+  function isWorkIgnored(workOrId) {
+    const id = typeof workOrId === 'string' ? workOrId : String(workOrId?.id || '');
+    if (!id) return false;
+    return getPrefs().ignoredWorks.includes(id);
+  }
+  function ignoreWork(work) {
+    const id = typeof work === 'string' ? work : String(work?.id || '');
+    if (!id) return false;
+    const p = getPrefs();
+    if (!p.ignoredWorks.includes(id)) {
+      updatePrefs({ ignoredWorks: [...p.ignoredWorks, id].slice(-300) });
     }
-    scheduleReminders(allWorks, allExams);
-    emit('synced', { courses, works: allWorks, exams: allExams, failed });
-    return { courses, works: allWorks, exams: allExams, notices: cache.notices || [], failed };
+    if (typeof work === 'object' && work) removeTaskItem(work, 'work');
+    else {
+      const sid = `cx:work:${id}`;
+      const tasks = readCampusTasks();
+      const next = tasks.filter(t => t.sourceId !== sid);
+      if (next.length !== tasks.length) writeCampusTasks(next);
+      dismissTaskSource(sid);
+    }
+    scheduleReminders();
+    return true;
+  }
+  function unignoreWork(workOrId) {
+    const id = typeof workOrId === 'string' ? workOrId : String(workOrId?.id || '');
+    if (!id) return false;
+    const p = getPrefs();
+    if (p.ignoredWorks.includes(id)) {
+      updatePrefs({ ignoredWorks: p.ignoredWorks.filter(x => x !== id) });
+    }
+    undismissTaskSource(`cx:work:${id}`);
+    scheduleReminders();
+    return true;
+  }
+  function isTaskDismissed(sid) {
+    if (!sid) return false;
+    return getPrefs().dismissedTasks.includes(String(sid));
+  }
+  function dismissTaskSource(sid) {
+    if (!sid) return;
+    const s = String(sid);
+    const p = getPrefs();
+    if (!p.dismissedTasks.includes(s)) {
+      updatePrefs({ dismissedTasks: [...p.dismissedTasks, s].slice(-400) });
+    }
+  }
+  function undismissTaskSource(sid) {
+    if (!sid) return;
+    const s = String(sid);
+    const p = getPrefs();
+    if (p.dismissedTasks.includes(s)) {
+      updatePrefs({ dismissedTasks: p.dismissedTasks.filter(x => x !== s) });
+    }
   }
 
-  function flattenWorks(cache) {
+  async function syncAll({ force = true, onProgress } = {}) {
+    if (activeSyncPromise && !force) return activeSyncPromise;
+    if (activeSyncPromise && force) {
+      try { await activeSyncPromise; } catch {}
+    }
+    const run = (async () => {
+      const courses = await getCourses({ force });
+      const active = courses.filter(c => !c.archived);
+      const failed = [];
+      let done = 0;
+      const total = active.length + 1;
+      const report = msg => onProgress?.({ done, total, percent: Math.round(done / Math.max(1, total) * 100), message: msg });
+      report(`正在同步 0/${active.length} 门在学课程`);
+
+      // 通知中心与在学课程作业/考试并行节流拉取
+      const noticePromise = getNotices({ lastValue: '', append: false })
+        .catch(e => { failed.push({ name: '通知中心', error: e.message }); return null; })
+        .finally(() => { done++; report(`已同步 ${Math.min(done, active.length)}/${active.length} 门课程`); });
+
+      const prefs = getPrefs();
+      const courseTasks = active.map(async c => {
+        try {
+          await getCourseWorks(c);
+          if (prefs.includeExams) await getCourseExams(c);
+        } catch (e) {
+          if (e.code === 'EXPIRED' || e.code === 'NO_SESSION') throw e;
+          failed.push({ courseKey: c.key, name: c.name, error: e.message });
+        } finally {
+          done++;
+          report(`已同步 ${Math.min(done, active.length)}/${active.length} 门课程`);
+        }
+      });
+
+      await Promise.all([noticePromise, ...courseTasks]);
+      const cache = getCache() || {};
+      const allWorks = flattenWorks(cache);
+      const allExams = flattenExams(cache);
+      if (prefs.autoSyncTasks) {
+        syncToCampusTasks(allWorks, allExams);
+      } else {
+        pruneStaleCampusTasks(allWorks, allExams);
+      }
+      scheduleReminders(allWorks, allExams);
+      emit('synced', { courses, works: allWorks, exams: allExams, failed });
+      return { courses, works: allWorks, exams: allExams, notices: cache.notices || [], failed };
+    })();
+    activeSyncPromise = run;
+    try { return await run; }
+    finally { if (activeSyncPromise === run) activeSyncPromise = null; }
+  }
+
+  function effectiveWork(w, nowMs = Date.now()) {
+    if (!w) return w;
+    let state = w.state;
+    if (w.zeroScore && state === 'todo') state = 'info';
+    else if (state === 'todo' && w.dueTs > 0 && w.dueTs <= nowMs) state = 'expired';
+    return state === w.state ? w : { ...w, state };
+  }
+  function effectiveExam(e, nowMs = Date.now()) {
+    if (!e) return e;
+    let state = e.state;
+    if ((state === 'todo' || state === 'upcoming') && e.dueTs > 0 && e.dueTs <= nowMs) state = 'expired';
+    return state === e.state ? e : { ...e, state };
+  }
+
+  function activeCourseKeySet(cache) {
+    const raw = Array.isArray(cache?.courses) ? cache.courses : [];
+    if (!raw.length) return null;
+    const classified = classifyCourses(raw);
+    return new Set(classified.filter(c => !c.archived).map(c => String(c.key)));
+  }
+
+  function flattenWorks(cache, opts = {}) {
+    const { includeArchived = false, includeIgnored = false } = opts;
     const map = (cache && cache.worksByCourse) || {};
-    return Object.values(map).flat().sort((a, b) => {
+    const activeKeys = includeArchived ? null : activeCourseKeySet(cache);
+    const ignoredSet = includeIgnored ? null : new Set(getPrefs().ignoredWorks);
+    const nowMs = Date.now();
+    const out = [];
+    for (const [ck, arr] of Object.entries(map)) {
+      if (activeKeys && !activeKeys.has(String(ck))) continue;
+      if (!Array.isArray(arr)) continue;
+      for (const raw of arr) {
+        if (!raw) continue;
+        if (ignoredSet && ignoredSet.has(String(raw.id))) continue;
+        const w = effectiveWork(raw, nowMs);
+        if (!includeIgnored && (w.zeroScore || w.state === 'info')) continue;
+        out.push(w);
+      }
+    }
+    return out.sort((a, b) => {
       const rank = s => s === 'todo' ? 0 : s === 'pending' ? 1 : s === 'expired' ? 2 : 3;
       const r = rank(a.state) - rank(b.state);
       if (r !== 0) return r;
@@ -1483,9 +1995,21 @@ window.CX = (() => {
       return String(a.title || '').localeCompare(String(b.title || ''), 'zh-Hans-CN');
     });
   }
-  function flattenExams(cache) {
+  function flattenExams(cache, opts = {}) {
+    const { includeArchived = false } = opts;
     const map = (cache && cache.examsByCourse) || {};
-    return Object.values(map).flat().sort((a, b) => {
+    const activeKeys = includeArchived ? null : activeCourseKeySet(cache);
+    const nowMs = Date.now();
+    const out = [];
+    for (const [ck, arr] of Object.entries(map)) {
+      if (activeKeys && !activeKeys.has(String(ck))) continue;
+      if (!Array.isArray(arr)) continue;
+      for (const raw of arr) {
+        if (!raw) continue;
+        out.push(effectiveExam(raw, nowMs));
+      }
+    }
+    return out.sort((a, b) => {
       const rank = s => s === 'todo' ? 0 : s === 'upcoming' ? 1 : s === 'pending' ? 2 : 3;
       const r = rank(a.state) - rank(b.state);
       if (r !== 0) return r;
@@ -1507,6 +2031,7 @@ window.CX = (() => {
   function upsertTaskItem(item, { kind = 'work', dueIso, leadHours } = {}) {
     const tasks = readCampusTasks();
     const sid = `cx:${kind}:${item.id}`;
+    undismissTaskSource(sid);
     const text = kind === 'exam' ? `[考试] ${item.title}` : item.title;
     const due = dueIso || item.dueIso || '';
     const idx = tasks.findIndex(t => t.sourceId === sid);
@@ -1548,6 +2073,7 @@ window.CX = (() => {
   function removeTaskItem(item, kind = 'work') {
     const tasks = readCampusTasks();
     const sid = `cx:${kind}:${item.id}`;
+    dismissTaskSource(sid);
     const idx = tasks.findIndex(t => t.sourceId === sid);
     if (idx < 0) return null;
     const removed = tasks[idx];
@@ -1559,6 +2085,7 @@ window.CX = (() => {
 
   function restoreTaskEntry(entry) {
     if (!entry || typeof entry.text !== 'string') return;
+    if (entry.sourceId) undismissTaskSource(entry.sourceId);
     const tasks = readCampusTasks();
     if (entry.sourceId && tasks.some(t => t.sourceId === entry.sourceId)) return;
     tasks.unshift(entry);
@@ -1597,17 +2124,60 @@ window.CX = (() => {
     return readCampusTasks().some(t => t.sourceId === sid);
   }
 
+  function pruneStaleCampusTasks(works, exams) {
+    const tasks = readCampusTasks();
+    if (!tasks.length) return false;
+    const activePending = new Set();
+    const completedSet = new Set();
+    (works || []).forEach(w => {
+      const sid = `cx:work:${w.id}`;
+      if (w.state === 'todo' && !w.zeroScore && !isWorkIgnored(w)) activePending.add(sid);
+      else if (w.state === 'done' || w.state === 'pending') completedSet.add(sid);
+    });
+    if (getPrefs().includeExams) {
+      (exams || []).forEach(e => {
+        const sid = `cx:exam:${e.id}`;
+        if (e.state === 'todo' || e.state === 'upcoming') activePending.add(sid);
+        else if (e.state === 'done' || e.state === 'pending') completedSet.add(sid);
+      });
+    }
+    let changed = false;
+    const next = [];
+    for (const t of tasks) {
+      if (t.source === 'cx' && typeof t.sourceId === 'string' && /^cx:(work|exam):/.test(t.sourceId)) {
+        if (completedSet.has(t.sourceId)) {
+          if (!t.done) { next.push({ ...t, done: true }); changed = true; }
+          else next.push(t);
+          continue;
+        }
+        // 已结课课程、已过期或已忽略/0分作业不再停留在未完成待办清单中
+        if (!t.done && !activePending.has(t.sourceId)) {
+          changed = true;
+          continue;
+        }
+      }
+      next.push(t);
+    }
+    if (changed) writeCampusTasks(next);
+    return changed;
+  }
+
   function syncToCampusTasks(works, exams) {
     const tasks = readCampusTasks();
     let changed = false;
     const byId = new Map(tasks.map((t, i) => [t.sourceId, i]));
     const leads = getPrefs().remindLeads;
+    const activePending = new Set();
+    const completedSet = new Set();
 
     const apply = (item, kind) => {
       const sid = `cx:${kind}:${item.id}`;
       const idx = byId.get(sid);
-      const isPendingWork = item.state === 'todo' || (kind === 'exam' && item.state === 'upcoming');
+      const isPendingWork = (item.state === 'todo' || (kind === 'exam' && item.state === 'upcoming'))
+        && !item.zeroScore && !(kind === 'work' && isWorkIgnored(item));
       if (isPendingWork) {
+        activePending.add(sid);
+        if (isTaskDismissed(sid)) return;
         const text = kind === 'exam' ? `[考试] ${item.title}` : item.title;
         const ck = item.courseKey || (item.courseId && item.clazzId ? `${item.courseId}:${item.clazzId}` : '');
         if (idx == null) {
@@ -1641,15 +2211,43 @@ window.CX = (() => {
             changed = true;
           }
         }
-      } else if (idx != null && !tasks[idx].done && (item.state === 'done' || item.state === 'pending')) {
-        tasks[idx] = { ...tasks[idx], done: true };
-        changed = true;
+      } else if (item.state === 'done' || item.state === 'pending') {
+        completedSet.add(sid);
+        if (idx != null && !tasks[idx].done) {
+          tasks[idx] = { ...tasks[idx], done: true };
+          changed = true;
+        }
       }
     };
 
     (works || []).forEach(w => apply(w, 'work'));
     if (getPrefs().includeExams) (exams || []).forEach(e => apply(e, 'exam'));
-    if (changed) writeCampusTasks(tasks);
+
+    // 清理往期归档课程、已过期、不计分或被忽略的未完成超星自动待办
+    const cleaned = tasks.filter(t => {
+      if (t.source === 'cx' && typeof t.sourceId === 'string' && /^cx:(work|exam):/.test(t.sourceId)) {
+        if (!t.done && !activePending.has(t.sourceId) && !completedSet.has(t.sourceId)) {
+          changed = true;
+          return false;
+        }
+      }
+      return true;
+    });
+
+    if (changed) writeCampusTasks(cleaned);
+  }
+
+  function reconcileLocalTasks() {
+    const cache = getCache();
+    if (!cache || !Array.isArray(cache.courses) || !cache.courses.length) return;
+    const classified = classifyCourses(cache.courses);
+    const courseChanged = classified.some((c, i) => !!c.archived !== !!cache.courses[i]?.archived);
+    if (courseChanged) patchCache({ courses: classified });
+    const nextCache = { ...cache, courses: classified };
+    const works = flattenWorks(nextCache);
+    const exams = flattenExams(nextCache);
+    pruneStaleCampusTasks(works, exams);
+    scheduleReminders(works, exams);
   }
 
   /* 统一调度 Android AlarmManager 与 Windows 桌面提醒 */
@@ -1861,7 +2459,7 @@ window.CX = (() => {
     const sid = String(task.sourceId || '');
     const m = sid.match(/^cx:work:(.+)$/);
     const wid = String(task.cxWorkId || (m ? m[1] : ''));
-    const works = flattenWorks(cache);
+    const works = flattenWorks(cache, { includeArchived: true, includeIgnored: true });
     if (wid) {
       const byId = works.find(w => String(w.id) === wid);
       if (byId) return byId;
@@ -1877,7 +2475,7 @@ window.CX = (() => {
     const cache = getCache();
     if (!cache) return null;
     const q = String(workId);
-    return flattenWorks(cache).find(w => String(w.id) === q || String(w.workId) === q) || null;
+    return flattenWorks(cache, { includeArchived: true, includeIgnored: true }).find(w => String(w.id) === q || String(w.workId) === q) || null;
   }
 
   function searchLocal(query) {
@@ -1959,6 +2557,13 @@ window.CX = (() => {
     syncAll,
     flattenWorks,
     flattenExams,
+    classifyCourses,
+    isWorkIgnored,
+    ignoreWork,
+    unignoreWork,
+    dismissTaskSource,
+    undismissTaskSource,
+    reconcileLocalTasks,
     upsertTaskItem,
     removeTaskItem,
     restoreTaskEntry,

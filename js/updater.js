@@ -11,7 +11,7 @@
   const RELEASE_API = `https://api.github.com/repos/${REPO}/releases/latest`;
   const RELEASES_URL = `https://github.com/${REPO}/releases`;
   const REPO_URL = `https://github.com/${REPO}`;
-  const desktop = window.HXDesktop && window.chrome.webview;
+  const desktop = window.HXDesktop && window.chrome?.webview;
   const CACHE_KEY = desktop ? 'hfutbox-win-update-v1' : 'hfutbox-update-v1';
   const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
@@ -96,7 +96,7 @@
       const timer = setTimeout(() => {
         delete cbs[id];
         reject(new Error('检查更新超时'));
-      }, 20000);
+      }, 35000);
       cbs[id] = res => {
         clearTimeout(timer);
         delete cbs[id];
@@ -216,9 +216,20 @@
         if (silent && res.hasUpdate && cache.skippedVersion === res.version) {
           return { ...res, suppressed: true };
         }
+        return res;
+      }
+      if (silent && !desktop && cache.info && available(cache.info, currentVersion) && cache.skippedVersion !== cache.info.version) {
+        const fallback = { ...cache.info, ok: true, hasUpdate: true, currentVersion, cached: true };
+        state.latest = fallback;
+        return fallback;
       }
       return res || { ok: false, error: '检查更新失败' };
     } catch (e) {
+      if (silent && !desktop && cache.info && available(cache.info, currentVersion) && cache.skippedVersion !== cache.info.version) {
+        const fallback = { ...cache.info, ok: true, hasUpdate: true, currentVersion, cached: true };
+        state.latest = fallback;
+        return fallback;
+      }
       return { ok: false, error: e?.message || '检查更新失败' };
     } finally {
       state.checking = false;

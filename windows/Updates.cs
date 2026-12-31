@@ -26,7 +26,7 @@ internal sealed partial class Desktop
     {
         if (rel.GetProperty("draft").GetBoolean() || rel.GetProperty("prerelease").GetBoolean()) return null;
         var tag = rel.GetProperty("tag_name").GetString() ?? "";
-        var ver = tag.StartsWith('v') ? tag[1..] : tag;
+        var ver = (tag.StartsWith('v') || tag.StartsWith('V')) ? tag[1..] : tag;
         if (!Version.TryParse(ver, out var v) || v.Build < 0 || ver != v.ToString(3) || v <= Current) return null;
         string name = $"HFUTBox-v{ver}-win-x64-Setup.exe";
         foreach (var a in rel.GetProperty("assets").EnumerateArray())

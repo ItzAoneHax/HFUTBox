@@ -793,12 +793,40 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 if k.strip():
                     jar[k.strip()] = v.strip()
         skip = {'path', 'domain', 'expires', 'max-age', 'samesite', 'secure', 'httponly'}
+        core = {'uid', '_uid', 'vc3', 'uf', '_d', 'fid', 'xxtenc', 'cx_p_token', 'p_auth_token', 'dsstash_log'}
         for line in (set_cookies or []):
-            first = str(line or '').split(';', 1)[0].strip()
-            if '=' in first:
-                k, v = first.split('=', 1)
-                if k.strip() and k.strip().lower() not in skip:
-                    jar[k.strip()] = v.strip()
+            parts = [p.strip() for p in str(line or '').split(';') if p.strip()]
+            if not parts or '=' not in parts[0]:
+                continue
+            k, v = parts[0].split('=', 1)
+            k = k.strip()
+            v = v.strip()
+            lk = k.lower()
+            if not k or lk in skip:
+                continue
+            expired = False
+            for attr in parts[1:]:
+                if '=' not in attr:
+                    continue
+                ak, av = attr.split('=', 1)
+                ak = ak.strip().lower()
+                av = av.strip()
+                if ak == 'max-age':
+                    try:
+                        if int(av) <= 0:
+                            expired = True
+                    except ValueError:
+                        pass
+                elif ak == 'expires' and ('1970' in av or '1969' in av):
+                    expired = True
+            empty_val = not v.strip('"\'') or v.strip('"\'').lower() in ('deleted', 'null', 'undefined')
+            if expired or empty_val:
+                if lk not in core:
+                    jar.pop(k, None)
+                continue
+            if lk == 'fid' and v in ('-1', '0') and jar.get(k) not in (None, '', '-1', '0'):
+                continue
+            jar[k] = v
         return '; '.join(f'{k}={v}' for k, v in jar.items())
 
     def _cx_open(self, url, method='GET', headers=None, data=None, timeout=25, follow=True, max_hops=8):

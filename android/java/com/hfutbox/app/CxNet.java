@@ -59,6 +59,12 @@ public class CxNet {
     return u;
   }
 
+  private static boolean isCoreAuthCookie(String lk) {
+    return "uid".equals(lk) || "_uid".equals(lk) || "vc3".equals(lk) || "uf".equals(lk)
+        || "_d".equals(lk) || "fid".equals(lk) || "xxtenc".equals(lk)
+        || "cx_p_token".equals(lk) || "p_auth_token".equals(lk) || "dsstash_log".equals(lk);
+  }
+
   private static String mergeCookieHeader(String base, List<String> setCookies) {
     Map<String, String> jar = new LinkedHashMap<>();
     if (base != null && !base.isEmpty()) {
@@ -71,16 +77,42 @@ public class CxNet {
     if (setCookies != null) {
       for (String line : setCookies) {
         if (line == null) continue;
-        String first = line.split(";", 2)[0].trim();
+        String[] parts = line.split(";");
+        if (parts.length == 0) continue;
+        String first = parts[0].trim();
         int idx = first.indexOf('=');
-        if (idx > 0) {
-          String k = first.substring(0, idx).trim();
-          String lk = k.toLowerCase(Locale.ROOT);
-          if ("path".equals(lk) || "domain".equals(lk) || "expires".equals(lk)
-              || "max-age".equals(lk) || "samesite".equals(lk)
-              || "secure".equals(lk) || "httponly".equals(lk)) continue;
-          jar.put(k, first.substring(idx + 1).trim());
+        if (idx <= 0) continue;
+        String k = first.substring(0, idx).trim();
+        String v = first.substring(idx + 1).trim();
+        String lk = k.toLowerCase(Locale.ROOT);
+        if ("path".equals(lk) || "domain".equals(lk) || "expires".equals(lk)
+            || "max-age".equals(lk) || "samesite".equals(lk)
+            || "secure".equals(lk) || "httponly".equals(lk)) continue;
+        boolean expired = false;
+        for (int i = 1; i < parts.length; i++) {
+          String attr = parts[i].trim();
+          int ai = attr.indexOf('=');
+          if (ai <= 0) continue;
+          String ak = attr.substring(0, ai).trim().toLowerCase(Locale.ROOT);
+          String av = attr.substring(ai + 1).trim();
+          if ("max-age".equals(ak)) {
+            try { if (Long.parseLong(av) <= 0) expired = true; } catch (Exception ignored) {}
+          } else if ("expires".equals(ak) && (av.contains("1970") || av.contains("1969"))) {
+            expired = true;
+          }
         }
+        String unq = v.replace("\"", "").replace("'", "").trim();
+        boolean emptyVal = unq.isEmpty() || "deleted".equalsIgnoreCase(unq)
+            || "null".equalsIgnoreCase(unq) || "undefined".equalsIgnoreCase(unq);
+        if (expired || emptyVal) {
+          if (!isCoreAuthCookie(lk)) jar.remove(k);
+          continue;
+        }
+        if ("fid".equals(lk) && ("-1".equals(v) || "0".equals(v))) {
+          String old = jar.get(k);
+          if (old != null && !old.isEmpty() && !"-1".equals(old) && !"0".equals(old)) continue;
+        }
+        jar.put(k, v);
       }
     }
     StringBuilder sb = new StringBuilder();
