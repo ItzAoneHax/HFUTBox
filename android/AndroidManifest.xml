@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.hfutbox.app"
-    android:versionCode="86"
-    android:versionName="4.4.4">
+    android:versionCode="87"
+    android:versionName="4.4.5">
     <!-- 版本号唯一出处：js/app.js 顶部的 APP_VERSION / APP_VERSION_CODE，
          打包时由 build_apk.py 读取后经命令行参数覆盖此处的值 -->
 

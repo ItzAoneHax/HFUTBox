@@ -157,7 +157,6 @@
   #page-home .day-column>:is(.campus-wallet,.home-account) { margin:0 0 6px }
   #page-home .day-column>:is(.campus-wallet,.home-account)+.home-widget { border-top:0 }
   #page-home .campus-main>.campus-event.leading { padding-top:18px }
-  .day-column .wallet-head { gap:4px }
   .day-column .wallet-pay { padding-inline:10px }
   .day-column .campus-wallet { padding-inline:12px }
   .day-column .home-account { flex-wrap:wrap }
@@ -167,7 +166,7 @@
 }
 @container content (min-width:900px) {
   .dash { grid-template-columns:minmax(0,1.2fr) minmax(0,1fr); gap:var(--space-2xl) }
-  .day-column .wallet-head { padding-block:12px; min-height:94px; gap:9px }
+  .day-column .wallet-head { padding-block:8px 12px }
   .day-column .wallet-money { font-size:1.9rem }
   .day-column .campus-wallet { padding-inline:18px }
   .day-column .balance-strip { padding-block:14px }
@@ -180,7 +179,6 @@
 }
 @container content (640px <= width < 760px) {
   .campus-wallet { padding-inline:10px }
-  .wallet-head { gap:3px }
   .wallet-pay { padding-inline:9px; gap:4px }
   .campus-wallet .wallet-money { font-size:1.4rem }
   .campus-links button { font-size:min(.8rem,13px) }

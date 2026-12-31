@@ -26,7 +26,7 @@ html[data-scene=plain] .campus-scene { --campus-cover:none!important; background
   .campus-main .campus-scene { margin:0 calc(-1 * var(--gutter)) }
   [data-route=home] .navbar:not(.scrolled) { background:linear-gradient(var(--ios-card),transparent) }
 }
-.campus-event,.campus-alert,.campus-bind,.campus-empty,.wallet-head,.wallet-label,.wallet-money,.wallet-pay { display:flex; align-items:center; gap:9px }
+.campus-event,.campus-alert,.campus-bind,.campus-empty,.wallet-label,.wallet-money,.wallet-pay { display:flex; align-items:center; gap:9px }
 .campus-event,.campus-alert,.campus-bind { width:100%; text-align:left }
 .campus-event { padding:10px 0; gap:13px; align-items:flex-start; font-size:.95rem; line-height:1.44; min-height:52px }
 .campus-event.leading { padding-block:var(--space-md) var(--campus-space); font-size:1.1rem }
@@ -51,21 +51,28 @@ html[data-scene=plain] .campus-scene { --campus-cover:none!important; background
 .campus-alert svg,.campus-bind svg { width:21px; height:21px; vertical-align:middle }
 .campus-wallet { container:wallet / inline-size; background:linear-gradient(135deg,color-mix(in srgb,var(--ios-blue) 2%,var(--ios-card)),color-mix(in srgb,var(--ios-blue) 6%,var(--ios-card))); position:relative; border-radius:var(--radius-panel); border:1px solid var(--campus-line); overflow:hidden; padding:0 15px; font-variant-numeric:tabular-nums }
 .fine { position:absolute; right:0; top:0; width:75%; height:96px; color:var(--ios-blue); opacity:.065; pointer-events:none }
-.wallet-head { position:relative; padding:6px 0 10px; min-height:78px }
-.wallet-label { color:var(--ios-label2); font-size:.82rem; gap:1px }
-.wallet-label button,#hmRefresh { display:grid; place-items:center; width:36px; height:36px; color:var(--ios-label3); border-radius:50%; flex:none }
-.wallet-label svg,#hmRefresh svg { width:17px; height:17px }
-#hmRefresh { margin-left:auto }
-.wallet-head>div { min-width:0 }
-.wallet-money { font-size:1.65rem; font-weight:630; gap:1px; flex-wrap:wrap; align-items:baseline; line-height:1.13; overflow-wrap:anywhere }
+.wallet-head { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; column-gap:9px; position:relative; padding:4px 0 10px }
+.wallet-label { grid-column:1/-1; color:var(--ios-label2); font-size:.84rem; font-weight:550; gap:1px; flex-wrap:wrap }
+#maskBalance,.balance-refresh { display:flex; align-items:center; justify-content:center; min-width:36px; height:36px; flex:none }
+#maskBalance { border-radius:50%; color:var(--ios-label3) }
+#maskBalance svg { width:19px; height:19px }
+.balance-refresh { margin-left:auto; gap:7px; border-radius:var(--radius-action); color:var(--ios-label2) }
+.balance-refresh small { font-size:.76rem; font-weight:400; font-variant-numeric:tabular-nums }
+.balance-refresh small:empty { display:none }
+.balance-refresh svg { width:16px; height:16px }
+.balance-refresh:disabled { opacity:.72; cursor:default }
+.balance-refresh:disabled svg { animation:rot .9s linear infinite }
+.wallet-money { justify-self:start; font-size:1.75rem; font-weight:670; gap:2px; flex-wrap:wrap; align-items:baseline; line-height:1.13; overflow-wrap:anywhere }
 .wallet-money small { font-size:.94rem }
 .wallet-money small:last-child { width:100%; font-size:.78rem; text-align:left; margin-top:4px }
 .wallet-pay { color:white; background:var(--solid); border-radius:var(--radius-action); padding:0 14px; font-size:.9rem; font-weight:600; flex:none; min-height:44px }
 .wallet-pay svg { width:20px; height:20px }
 @container wallet (max-width:290px) {
+  .balance-refresh small { font-size:min(.76rem,13px) }
+  .campus-balance .sh-head { font-size:min(.84rem,14px); column-gap:6px }
   .campus-wallet .wallet-pay { padding-inline:8px; font-size:min(.9rem,15px); gap:5px }
   .campus-wallet .wallet-label { font-size:min(.82rem,14px) }
-  .campus-wallet .wallet-head { gap:2px }
+  .campus-wallet .wallet-head { column-gap:4px }
   .campus-wallet .bal-cell+.bal-cell { padding-left:8px }
   .campus-wallet .balance-strip .bal-cell strong { font-size:min(1rem,16px) }
   .campus-wallet .balance-strip .bal-cell small { font-size:min(.8rem,13px) }
@@ -73,7 +80,6 @@ html[data-scene=plain] .campus-scene { --campus-cover:none!important; background
 .campus-wallet .balance-strip { background:none; margin:0; padding:10px 0; border-radius:0; border-top:1px solid var(--campus-line); box-shadow:none }
 .campus-wallet .bal-cell { display:flex; flex-direction:column; align-items:start; justify-content:flex-start; padding:1px 0; text-align:left }
 .campus-wallet .bal-cell strong { font-weight:600; font-size:1.04rem }
-.campus-wallet .bal-cell.low small.balance-time { color:var(--ios-label3) }
 .campus-wallet .bal-cell+.bal-cell { padding-left:14px }
 .campus-wallet .bal-cell.low :is(small,strong) { color:var(--danger-soft-text) }
 .campus-links { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:12px 2px; margin:0 calc(-1 * var(--space-sm)); padding:min(var(--campus-space),var(--space-md)) 0 }
@@ -103,12 +109,11 @@ html[data-theme=dark] .serviceArt { filter:saturate(.88) brightness(.96) }
   .campus-wallet { padding:0 10px }
   .wallet-pay { padding:0 9px; gap:4px }
   .wallet-money { font-size:1.54rem }
-  .wallet-head { gap:3px }
   .campus-wallet .bal-cell+.bal-cell { padding-left:8px }
   .campus-links button { font-size:.74rem }
 }
 @media(hover:hover) {
-  :is(.campus-links button,.campus-event,.campus-wallet button:not(.wallet-pay),.svc-item,.nav-btn,.menu-row,.tab-item):hover { background-color:color-mix(in srgb,var(--ios-blue) 7%,transparent) }
+  :is(.campus-links button,.campus-event,.campus-wallet button:not(.wallet-pay),.balance-refresh,.svc-item,.nav-btn,.menu-row,.tab-item):hover { background-color:color-mix(in srgb,var(--ios-blue) 7%,transparent) }
 }
 
 .scene-preview { position:relative; border-radius:var(--radius); overflow:hidden }
@@ -138,9 +143,6 @@ html[data-theme=dark] .serviceArt { filter:saturate(.88) brightness(.96) }
 .swatch-custom[aria-pressed=true]::before { outline:2px solid var(--ios-blue); outline-offset:2px }
 @media (min-width:580px) { .theme-choices:not(.classics) { grid-template-columns:repeat(3,minmax(0,1fr)) } }
 
-#hmRefresh { position:static; background:none; backdrop-filter:none }
-#hmRefresh:disabled { opacity:.72; cursor:default }
-#hmRefresh:disabled svg { animation:rot .9s linear infinite }
 .campus-wallet .balance-strip,#page-home .day-column>:is(.day-preview,.home-widget),#page-services .service-section,.look-controls .group { border-inline:0; border-bottom:0 }
 .look-controls .group { border-top:0 }
 #page-overview { --light-bar:#b46813; --ac-bar:#3174c4 }
@@ -255,7 +257,7 @@ html[data-theme=dark] .serviceArt { filter:saturate(.88) brightness(.96) }
 .campus-event.urgent :is(strong,em,.event-time) { color:var(--warm-deep) }
 .campus-alert .hlp-right { min-width:0; overflow-wrap:anywhere; text-align:right }
 .campus-alert .hlp-text { flex:none }
-.campus-wallet .balance-strip .bal-cell { min-height:50px; overflow-wrap:anywhere; text-align:left }
+.campus-wallet .balance-strip .bal-cell { min-height:44px; overflow-wrap:anywhere; text-align:left }
 .campus-wallet .balance-strip .bal-cell.low strong:has(br) { font-size:.81rem; line-height:1.45 }
 .campus-wallet .balance-retry { width:100%; min-height:40px; text-align:left; margin:0; padding:6px 0; font-size:.8rem }
 .card-only { display:block; margin:0 auto; min-height:44px; font-size:.89rem }
@@ -284,12 +286,9 @@ html[data-theme=dark] .serviceArt { filter:saturate(.88) brightness(.96) }
   .campus-alert { padding-inline:8px; gap:5px; font-size:.82rem }
 }
 
-.wallet-label { flex-wrap:wrap }
-.wallet-label small { font-size:.7rem; font-variant-numeric:tabular-nums }
 .campus-wallet .balance-retry svg { width:14px; height:14px; vertical-align:middle }
 .pending-charge .row-main { overflow-wrap:anywhere }
 .pending-charge button { flex:none; min-height:44px }
-.campus-wallet .balance-strip .balance-time { margin-top:3px; font-size:.7rem; font-variant-numeric:tabular-nums; color:var(--ios-label2) }
 .info-rows > button.info-row.clickable { width:100%; text-align:left }
 
 /* 账户与设置沿用首页纸面，分组只在内容之间分隔。 */
@@ -460,8 +459,18 @@ html[data-density=compact] :is(#page-me,#page-settings) .menu-row { min-height:4
   border-radius:var(--radius-panel);
   font-variant-numeric:tabular-nums;
 }
+.campus-balance.washer { --service-ink:#5073cf }
+.campus-balance.bath { --service-ink:#d57445 }
+[data-theme=dark] .campus-balance.washer { --service-ink:#91b6ff }
+[data-theme=dark] .campus-balance.bath { --service-ink:#ffb17d }
 .campus-balance.svc-hero {
+  container:wallet / inline-size;
+  isolation:isolate;
   background:var(--ios-fill);
+  background:linear-gradient(110deg,
+    color-mix(in srgb,var(--service-ink) 4%,var(--ios-card)),
+    color-mix(in srgb,var(--service-ink) 14%,var(--ios-card)));
+  border:1px solid var(--campus-line);
   color:var(--ios-label);
   border-radius:var(--radius-panel);
   box-shadow:none;
@@ -470,10 +479,21 @@ html[data-density=compact] :is(#page-me,#page-settings) .menu-row { min-height:4
   gap:16px;
   min-height:0;
 }
-.campus-balance .fine { pointer-events:none }
+.campus-balance:has(.balance-refresh) { padding-top:8px; gap:8px }
+.service-pattern {
+  position:absolute; right:0; bottom:0; z-index:-1;
+  width:auto; max-width:min(60%,210px); height:100%; pointer-events:none;
+  color:var(--service-ink); opacity:.32;
+  mask-image:linear-gradient(90deg,transparent,#000 42%);
+}
+.bath .service-pattern { max-width:min(68%,220px) }
+.washer:has(.balance-refresh) .service-pattern {
+  mask-image:linear-gradient(90deg,transparent,#000 42%),linear-gradient(transparent 34px,#000 58px);
+  mask-composite:intersect;
+}
 .campus-balance .sh-head,.campus-balance .sh-sub { color:var(--ios-label2); opacity:1 }
-.campus-balance .sh-head svg,.campus-balance .sh-refresh { color:var(--ios-blue) }
-.campus-balance .sh-refresh { background:none }
+.campus-balance .sh-head { flex-wrap:wrap; row-gap:0 }
+.campus-balance .sh-head > svg { color:var(--service-ink) }
 .campus-balance .sh-provider { font-size:1.25rem; font-weight:700 }
 .campus-balance .sh-balance { font-size:1.875rem; font-weight:700 }
 .campus-balance .sh-sub { font-variant-numeric:tabular-nums }

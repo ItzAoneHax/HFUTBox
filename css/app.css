@@ -506,15 +506,11 @@ canvas.chart { width: 100%; display: block; touch-action: pan-y; }
   border-radius: 20px; padding: 18px 18px 16px; color: #fff; position: relative; overflow: hidden;
   margin-bottom: 14px; min-height: 118px; display: flex; flex-direction: column; justify-content: space-between;
 }
-.svc-hero.washer { background: linear-gradient(150deg, #3EC3D8 0%, #0E9DB8 85%); box-shadow: 0 12px 28px rgba(14,157,184,.32); }
-.svc-hero.bath { background: linear-gradient(150deg, #FF93AC 0%, #F5527B 85%); box-shadow: 0 12px 28px rgba(245,82,123,.32); }
 .svc-hero .sh-head { display: flex; align-items: center; gap: 8px; font-size: 0.84375rem; font-weight: 600; opacity: .96; }
-.svc-hero .sh-head svg { width: 18px; height: 18px; }
+.svc-hero .sh-head > svg { width: 18px; height: 18px; }
 .svc-hero .sh-balance { font-size: 2.125rem; font-weight: 800; letter-spacing: -.8px; font-variant-numeric: tabular-nums; }
 .svc-hero .sh-balance small { font-size: 0.9375rem; font-weight: 600; opacity: .9; margin-right: 2px; }
 .svc-hero .sh-sub { font-size: 0.71875rem; opacity: .82; margin-top: 2px; }
-.sh-refresh { margin-left: auto; display: flex; align-items: center; opacity: .9; padding: 5px; border-radius: 9px; background: rgba(255,255,255,.16); }
-.sh-refresh:active { opacity: .5; }
 
 .info-rows { background: var(--ios-card); border-radius: 14px; overflow: hidden; margin-bottom: 16px; box-shadow: 0 1px 2px rgba(20,20,40,.04); }
 .info-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; font-size: 0.90625rem; position: relative; }
@@ -1038,10 +1034,6 @@ html[data-theme="dark"] .seg-thumb {
 .campus-banner h2 { font-size:1.4375rem; margin:9px 0 18px; letter-spacing:.4px; }
 .banner-date { font-size:0.8125rem; font-weight:500; opacity:.95; }
 .balance-heading { display:flex; align-items:center; font-size:0.875rem; margin-top:14px; }
-#maskBalance,#hmRefresh { display:grid; place-items:center; width:36px; height:36px; border-radius:50%; }
-#maskBalance svg,#hmRefresh svg { width:19px; height:19px; }
-#hmRefresh { position:absolute; top:12px; right:12px; background:#163d943d; }
-#hmRefresh:disabled svg { animation:rot .9s linear infinite; }
 .campus-money { display:flex; gap:4px; align-items:center; font-size:1.8125rem; font-weight:750; }
 .campus-pending { display:block; margin-top:1px; font-size:0.8125rem; font-weight:600; color:inherit; opacity:.9; font-variant-numeric:tabular-nums; }
 .balance-strip { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); padding:26px 4px 12px; background:var(--ios-card); margin-top:-16px; border-radius:0 0 20px 20px; text-align:center; }
@@ -1162,9 +1154,6 @@ html[data-theme=dark] .svc-ico { color:color-mix(in srgb,var(--ink) 56%,white); 
 html[data-theme=dark] .seg-thumb { background:#374863; }
 html[data-theme=dark] .seg-item.active { color:white; }
 #page-settings .group-row:focus-visible { border-radius:16px; }
-.svc-hero .sh-refresh { position:absolute; top:14px; right:14px; width:36px; height:36px; justify-content:center; }
-.svc-hero.washer { background:linear-gradient(130deg,#0d728e,#119bab); box-shadow:none; }
-.svc-hero.bath { background:linear-gradient(130deg,#ac3164,#df5475); box-shadow:none; }
 .svc-hero .sh-sub { opacity:1; font-size:0.8125rem; }
 .scan-wash { margin-bottom:16px; }
 

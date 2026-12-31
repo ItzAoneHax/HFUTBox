@@ -6,8 +6,8 @@
   'use strict';
 
   /* 版本号唯一出处：改这里，build_apk.py 会解析后注入 APK 的 versionCode/Name */
-  const APP_VERSION = '4.4.4';
-  const APP_VERSION_CODE = 86;
+  const APP_VERSION = '4.4.5';
+  const APP_VERSION_CODE = 87;
 
   const $ = s => document.querySelector(s);
   const $$ = s => Array.from(document.querySelectorAll(s));
@@ -2720,6 +2720,17 @@
       column.append(card);
     }
   }
+  function balanceRefreshButton(id, timeId, label = '') {
+    return `<button id="${id}" class="balance-refresh" aria-label="刷新余额" aria-describedby="${timeId}">
+      <small id="${timeId}">${label}</small>${I.refresh}</button>`;
+  }
+
+  function setBalanceRefreshing(button, busy, label = '') {
+    button.disabled = busy;
+    const time = button.querySelector('small');
+    if (time) time.textContent = busy ? '更新中' : label;
+  }
+
   function renderHome(p, opts = {}) {
     const s = st(), r = s.real, bound = isReal(), hidden = s.settings.hideBalances;
     const now = new Date(), today = fmtDate(now);
@@ -2794,13 +2805,11 @@
           ${bound ? `<section class="campus-wallet">
             ${CampusUI.engraving()}
             <div class="wallet-head">
-              <div>
-                <div class="wallet-label">校园卡余额<button id="maskBalance" aria-label="${hidden?'显示':'隐藏'}余额">${hidden ? I.hidden : I.eye}</button>
-                  ${r.cardSyncedAt ? `<small>${fmtTs(r.cardSyncedAt)} 更新</small>` : ''}</div>
-                <button class="wallet-money" data-act="cardyue">${amount(r.cardYue).replace('¥','<small>¥</small>')} ${TT_CHEV_R}
-                  ${r.cardPending>0 ? `<small>待圈存 ${amount(r.cardPending)}</small>` : ''}</button>
+              <div class="wallet-label">校园卡余额<button id="maskBalance" aria-label="${hidden?'显示':'隐藏'}余额">${hidden ? I.hidden : I.eye}</button>
+                ${balanceRefreshButton('hmRefresh','walletUpdated')}
               </div>
-              <button id="hmRefresh" aria-label="刷新余额">${I.refresh}</button>
+              <button class="wallet-money" data-act="cardyue">${amount(r.cardYue).replace('¥','<small>¥</small>')} ${TT_CHEV_R}
+                ${r.cardPending>0 ? `<small>待圈存 ${amount(r.cardPending)}</small>` : ''}</button>
               ${showPay ? `<button class="wallet-pay" data-act="paycode">${I.qrcode} 付款码</button>`:''}
             </div>
             ${r.pendingCharges?.length ? `<button class="sync-note balance-retry" data-act="bills">${r.pendingCharges.length} 笔充值待核对 · 查看缴费记录 ${TT_CHEV_R}</button>` : ''}
@@ -3005,13 +3014,23 @@
     for (const [key,cfg] of Object.entries(FEE_SVC)) {
       if (s.settings[cfg.phoneKey]?.trim()) sources[key] = () => Real.queryFeeService(key);
     }
+    const activeKeys = Object.keys(sources);
+    const failedKeys = activeKeys.filter(key => failed.has(key));
     const times = {card:r.cardSyncedAt,elec:r.lastSync,washer:r.washer?.ts,bath:r.bath?.ts};
+    // 整卡共用已启用服务最近一次成功的时间，单项重试也会更新它。
+    const updatedAt = Math.max(...activeKeys.map(key => times[key] || 0));
+    let updateLabel = '';
+    if (updatedAt) {
+      const stamp = fmtTs(updatedAt);
+      updateLabel = failedKeys.length === activeKeys.length ? '上次更新 '+stamp
+        : stamp + (failedKeys.length ? ' 部分更新' : ' 更新');
+    }
     const refBtn = p.querySelector('#hmRefresh');
-    refBtn.disabled = Real.homeRefreshing === r;
-    const refresh = async (loud,keys=Object.keys(sources)) => {
+    setBalanceRefreshing(refBtn,Real.homeRefreshing === r,updateLabel);
+    const refresh = async (loud,keys=activeKeys) => {
       if (Real.homeRefreshing === r) return;
       Real.homeRefreshing = r;
-      refBtn.disabled = true;
+      setBalanceRefreshing(refBtn,true);
       const live = () => currentTab === 'home' && r === st().real;
       try {
         await Promise.all(keys.map(async key => {
@@ -3028,23 +3047,11 @@
       renderHome(p,{auto:false});
       if (loud && keys.every(k => !failed.has(k))) toast('余额已更新');
     };
-    for (const key of Object.keys(sources)) {
-      const el = key === 'card' ? p.querySelector('.wallet-money') : p.querySelector(`[data-bal-act="${key}"]`);
-      const stamp = times[key] ? fmtTs(times[key]) : '';
-      if (el && stamp) {
-        el.title = `${labels[key]} · ${stamp} 更新`;
-        if (key!=='card' && !failed.has(key)) {
-          const time = document.createElement('small');
-          time.className = 'balance-time';
-          time.textContent = stamp;
-          el.append(time);
-        }
-      }
-      if (!failed.has(key)) continue;
+    for (const key of failedKeys) {
       const retry = document.createElement('button');
       retry.className = 'sync-note balance-retry';
       retry.dataset.retry = key;
-      retry.textContent = `${labels[key]}未更新${stamp ? ' · 上次 '+stamp : ''} · 重试`;
+      retry.textContent = `${labels[key]}未更新 · 重试`;
       retry.onclick = () => refresh(true,[key]);
       retry.disabled = refBtn.disabled;
       p.querySelector('.campus-wallet').append(retry);
@@ -3407,10 +3414,10 @@
     const cached = r[cfg.cacheKey];
     const cache = cached && cached.phone === phone && cached.feeitemid === feeitemIdFor(kind) ? cached : null;
     const sel = opts?.selection || { amount:50,custom:'' };
-    const hero = inner => `
+    const hero = (inner, action = '') => `
       <div class="svc-hero campus-balance ${kind}">
-        ${CampusUI.engraving()}
-        <div class="sh-head">${iconSvg}<span>${cfg.name}</span></div>
+        ${CampusUI.servicePattern(kind)}
+        <div class="sh-head">${iconSvg}<span>${cfg.name}</span>${action}</div>
         ${inner}
       </div>`;
 
@@ -3452,12 +3459,13 @@
     /* 主视图：余额 + 账户信息 + 充值 */
     const showRows = cache && cache.show
       ? Object.keys(cache.show).map(k => ({ k, v: String(cache.show[k]) })) : [];
+    const updated = cache?.ts ? fmtTs(cache.ts) : '';
+    const updateLabel = updated ? (opts?.err ? '上次更新 '+updated : updated+' 更新') : '';
     p.innerHTML = hero(`
         <div>
           <div class="sh-balance">${cache && cache.yue != null ? `<small>¥</small>${money(cache.yue)}` : '—'}</div>
-          <div class="sh-sub">${phone}${cache ? ' · 更新于 ' + new Date(cache.ts).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) : ''}</div>
-        </div>
-        <button class="sh-refresh" id="fsRefresh" title="刷新">${I.refresh.replace('<svg', '<svg width="17" height="17"')}</button>`)
+          <div class="sh-sub">${phone}</div>
+        </div>`, balanceRefreshButton('fsRefresh',kind+'Updated',updateLabel))
       + (showRows.length ? `
         <div class="info-rows">
           ${showRows.map(row2 => `<div class="info-row"><span class="ik">${escHtml(row2.k)}</span><span class="iv">${escHtml(row2.v)}</span></div>`).join('')}
@@ -3479,7 +3487,7 @@
       const marker = p.querySelector('.svc-hero');
       const button = p.querySelector('#fsRefresh,#fsRetry');
       if (button?.disabled) return;
-      if (button) button.disabled = true;
+      if (button) setBalanceRefreshing(button,true);
       try {
         await Real.queryFeeService(kind);
         if (currentTab !== cfg.key || !marker?.isConnected) return;
@@ -3490,7 +3498,7 @@
       } catch (e) {
         if (currentTab !== cfg.key || !marker?.isConnected) return;
         if (!cache && sel.custom) {
-          if (button) button.disabled = false;
+          if (button) setBalanceRefreshing(button,false);
           toast(e.message || '余额查询失败',false);
           return;
         }

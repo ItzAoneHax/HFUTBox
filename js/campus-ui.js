@@ -61,6 +61,32 @@ window.CampusUI = (() => {
   }
   function engraving(){return `<svg class="fine" aria-hidden="true" viewBox="0 0 250 93" preserveAspectRatio="none" fill="none" stroke="currentColor" stroke-width=".55">${Array.from({length:29},(_,i)=>`<path d="M0 ${45+i*3} C${77+i*2} ${118-i*4},${155-i*1.2} ${-95+i*8},260 ${10+i*3}"/>`).join('')}</svg>`}
 
+  // 滚筒和花洒贴右下角绘制，给上方的更新时间留白。
+  function servicePattern(kind) {
+    const drawing = kind === 'washer' ? `
+      <circle cx="126" cy="106" r="72" fill="currentColor" fill-opacity=".12"/>
+      <circle cx="126" cy="106" r="68" stroke-opacity=".6"/>
+      <circle cx="126" cy="106" r="56"/>
+      <path d="M40 106a86 86 0 0 1 106-84M202 66a86 86 0 0 1 10 40M78 77a56 56 0 0 1 36-26" stroke-width="2.5"/>
+      <path d="M70 110c34-37 73 23 112-10a56 56 0 0 1-112 10Z" fill="currentColor" fill-opacity=".26"/>
+      <path d="M72 121c31-34 66 23 109-12m-98 25c27-23 59 14 95-9"/>
+      <circle cx="143" cy="87" r="8"/><circle cx="157" cy="74" r="3"/>
+      <circle cx="26" cy="78" r="6"/><path d="M40 45q0 10-10 10 10 0 10 10 0-10 10-10-10 0-10-10Z" fill="currentColor"/>` : `
+      <path d="M224 46h-49q-19 0-28 16l6 3q7-12 22-12h49" fill="currentColor" fill-opacity=".18"/>
+      <g transform="translate(140 81) rotate(27)">
+        <path d="M-6-17v-6H6v6M-24-3q4-15 24-15T24-3Z" fill="currentColor" fill-opacity=".22"/>
+        <path d="M-16-7q4-6 12-7" stroke-width="2"/>
+        <rect x="-28" y="-3" width="56" height="7" rx="3.5" fill="currentColor" fill-opacity=".42"/>
+        ${[-3,-2,-1,0,1,2,3].map(i=>`<path d="M${i*7} 10l${i*4} ${37-i*3}" stroke-width="2" stroke-dasharray="${i%2?'3 6':'9 6'}"/>`).join('')}
+      </g>
+      <path d="M0 125Q51 105 114 120T224 108V136H0Z" fill="currentColor" fill-opacity=".19"/>
+      <path d="M0 134Q51 114 114 129T224 117" stroke-opacity=".75"/>
+      <path d="M84 57q0 10-10 10 10 0 10 10 0-10 10-10-10 0-10-10Z" fill="currentColor"/>
+      <circle cx="187" cy="92" r="5"/><circle cx="199" cy="79" r="2.5"/>`;
+    return `<svg class="service-pattern" aria-hidden="true" viewBox="0 0 220 136" preserveAspectRatio="xMaxYMax meet" fill="none"
+      stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">${drawing}</svg>`;
+  }
+
   function scene(date, week = '') {
     const h = date.getHours();
     return `<div class="campus-scene${h >= 17 && h < 19 ? ' dusk' : ''}">
@@ -78,5 +104,5 @@ window.CampusUI = (() => {
       <span aria-hidden="true">${icon(key)}</span><h2>${title}</h2>
     </div>`;
   }
-  return { scene, icon, engraving, accessHeader };
+  return { scene, icon, engraving, servicePattern, accessHeader };
 })();

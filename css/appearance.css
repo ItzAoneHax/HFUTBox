@@ -121,7 +121,6 @@ html[data-theme=dark] .campus-banner::before {
 .balance-heading { margin-top:12px; }
 .campus-money { font-size:1.95rem; letter-spacing:-.02em; line-height:1.38; }
 .campus-money svg { width:20px; }
-#hmRefresh { background:rgba(8,14,28,.26); backdrop-filter:blur(8px); }
 .balance-strip { padding:32px 4px 17px; box-shadow:var(--shadow); }
 .balance-strip strong { font-size:clamp(13px,4.2vw,1rem); overflow-wrap:anywhere; }
 .sync-note { font-size:.82rem; color:var(--warm-deep); margin:10px 4px; }
@@ -443,7 +442,7 @@ html[data-density=compact] .service-column .service-section { margin:0; }
 .mp-item { min-width:0; box-shadow:none; }
 .mp-item.selected { box-shadow:none; }
 .mp-check { stroke:var(--ios-blue); }
-#fsRefresh:disabled svg,#navRefresh:disabled svg,#washProbeBtn:disabled svg { animation:rot .9s linear infinite; }
+#navRefresh:disabled svg,#washProbeBtn:disabled svg { animation:rot .9s linear infinite; }
 #meCheckUpd .spin { border-color:color-mix(in srgb,var(--ios-blue) 26%,transparent); border-top-color:var(--ios-blue); }
 .bill-filters select { background:var(--ios-fill); padding:7px; border:0; border-radius:8px; color:var(--ios-label); }
 #cbStats { margin-bottom:12px; }
